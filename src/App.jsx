@@ -563,7 +563,7 @@ const SearchView = ({ featuredGames }) => {
         {/* Results Area */}
         <div className={`w-full transition-opacity duration-150 ${isFilterOpen ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
           {results.length > 0 && (
-            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 min-[1400px]:grid-cols-4 min-[1750px]:grid-cols-5 sm:gap-6 xl:gap-8">
+            <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
               {results.map(game => (
                 <article
                   key={game.id}
@@ -923,7 +923,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
           </div>
 
           {libraryGames.length > 0 ? (
-            <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
+            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 min-[1400px]:grid-cols-4 min-[1750px]:grid-cols-5 sm:gap-6 xl:gap-8">
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 return (
