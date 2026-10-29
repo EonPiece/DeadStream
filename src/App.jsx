@@ -1,0 +1,1308 @@
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy } from 'lucide-react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+
+// --- Fluid Functionalism Typography Simulation ---
+// Simulating the `@/lib/type-scale` module for this single-file environment.
+const typeScale = {
+  default: {
+    display: "text-4xl leading-tight font-bold",
+    title: "text-2xl leading-snug font-bold",
+    subtitle: "text-[16px] leading-snug font-bold",
+    body: "text-base leading-normal font-normal",
+    caption: "text-[14px] leading-tight font-medium",
+    micro: "text-[12px] leading-tight font-normal",
+  },
+  compact: {
+    display: "text-3xl leading-tight font-bold",
+    title: "text-xl leading-snug font-bold",
+    subtitle: "text-[15px] leading-snug font-semibold",
+    body: "text-[14px] leading-normal font-normal",
+    caption: "text-[13px] leading-tight font-medium",
+    micro: "text-[11px] leading-tight font-normal",
+  }
+};
+
+export function typeClass(role, variant = "default") {
+  return typeScale[variant]?.[role] || typeScale.default[role];
+}
+// -------------------------------------------------
+
+// --- Fluid Functionalism Hover Simulation ---
+export function useFluidHover(containerRef) {
+  const [activeIndex, setActiveIndex] = useState(null);
+  const [style, setStyle] = useState({ opacity: 0 });
+  const itemsRef = useRef(new Map());
+
+  const registerItem = useCallback((index, el) => {
+    if (el) itemsRef.current.set(index, el);
+    else itemsRef.current.delete(index);
+  }, []);
+
+  const setHovered = useCallback((index) => {
+    setActiveIndex(index);
+    const el = itemsRef.current.get(index);
+    const container = containerRef.current;
+    if (el && container) {
+      const elRect = el.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      setStyle(prev => ({
+        opacity: 1,
+        top: elRect.top - containerRect.top,
+        left: elRect.left - containerRect.left,
+        width: elRect.width,
+        height: elRect.height,
+        // Track if this is a fresh entry (opacity was 0)
+        isFresh: prev.opacity === 0
+      }));
+    }
+  }, [containerRef]);
+
+  const handlers = {
+    onMouseLeave: () => {
+      setStyle(prev => ({ ...prev, opacity: 0, isFresh: false }));
+      setActiveIndex(null);
+    }
+  };
+
+  return { activeIndex, setHovered, registerItem, style, handlers };
+}
+
+export function useRegisterFluidHoverItem(registerItem, index, ref) {
+  useEffect(() => {
+    registerItem(index, ref.current);
+  }, [index, registerItem, ref]);
+}
+
+export function FluidHoverHighlight({ hover, className }) {
+  const { opacity, top, left, width, height, isFresh } = hover.style;
+  
+  let transitionStyle = 'none';
+  if (opacity === 0) {
+    // Fade out without moving
+    transitionStyle = 'opacity 0.1s ease-out';
+  } else if (isFresh) {
+    // Fade in fresh (prevents sliding over from last spot on re-entry)
+    transitionStyle = 'opacity 0.1s ease-out';
+  } else {
+    // Spring to that row's rect fast when moving between items
+    transitionStyle = 'all 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.1)';
+  }
+
+  return (
+    <div
+      className={`absolute pointer-events-none z-0 ${className}`}
+      style={{
+        top,
+        left,
+        width,
+        height,
+        opacity,
+        transition: transitionStyle
+      }}
+    />
+  );
+}
+// --------------------------------------------
+
+// --- Fluid Functionalism Button Simulation ---
+export const Button = React.forwardRef(({
+  className = "",
+  variant = "primary",
+  size = "default",
+  loading = false,
+  active = false,
+  leadingIcon: LeadingIcon,
+  trailingIcon: TrailingIcon,
+  asChild = false,
+  disabled,
+  children,
+  ...props
+}, ref) => {
+  const baseStyles = "inline-flex items-center justify-center transition-[color,background-color,border-color,transform,opacity] duration-150 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 whitespace-nowrap";
+  
+  const variants = {
+    primary: "bg-white text-black hover:bg-gray-200 active:scale-95",
+    secondary: "bg-white/10 text-white hover:bg-white/20 active:scale-95",
+    tertiary: "bg-transparent text-white hover:bg-white/10 active:scale-95",
+    ghost: "bg-transparent text-white hover:bg-white/5 active:scale-95",
+  };
+  
+  const sizes = {
+    default: "h-9 px-4 rounded-md text-[14px] font-medium",
+    compact: "h-7 px-3 rounded-md text-[13px] font-medium",
+    icon: "h-9 w-9 rounded-md",
+    "icon-compact": "h-7 w-7 rounded-md",
+  };
+
+  const variantClass = variants[variant] || variants.primary;
+  const sizeClass = sizes[size] || sizes.default;
+  const activeClass = active ? "brightness-90 scale-95" : "";
+
+  return (
+    <button
+      ref={ref}
+      disabled={disabled || loading}
+      className={`${baseStyles} ${variantClass} ${sizeClass} ${activeClass} ${className}`}
+      {...props}
+    >
+      {loading && (
+        <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-current" fill="none" viewBox="0 0 24 24">
+          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+      )}
+      {!loading && LeadingIcon && <LeadingIcon size={16} strokeWidth={2.5} className="mr-2" />}
+      {children}
+      {!loading && TrailingIcon && <TrailingIcon size={16} strokeWidth={2.5} className="ml-2" />}
+    </button>
+  );
+});
+Button.displayName = "Button";
+// ----------------------------------------------
+
+const bundledGameArt = {
+  1172710: { background: "/steam-games/1172710-background.jpg", header: "/steam-games/1172710-header.jpg", poster: "/steam-games/1172710-poster.jpg" },
+  1144200: { background: "/steam-games/1144200-background.png", header: "/steam-games/1144200-header.jpg", poster: "/steam-games/1144200-poster.jpg" },
+  4115450: { background: "/steam-games/4115450-background.jpg", header: "/steam-games/4115450-header.jpg" },
+  2417610: { background: "/steam-games/2417610-background.jpg", header: "/steam-games/2417610-header.jpg", poster: "/steam-games/2417610-poster.jpg" },
+  287700: { background: "/steam-games/287700-background.webp", header: "/steam-games/287700-header.jpg", poster: "/steam-games/287700-poster.jpg" },
+  4435490: { background: "/steam-games/4435490-background.png", header: "/steam-games/4435490-header.jpg" },
+  1091500: { background: "/steam-games/1091500-background.png", header: "/steam-games/1091500-header.jpg", poster: "/steam-games/1091500-poster.jpg" },
+  1245620: { background: "/steam-games/1245620-background.png", header: "/steam-games/1245620-header.jpg", poster: "/steam-games/1245620-poster.jpg" },
+  1086940: { background: "/steam-games/1086940-background.png", header: "/steam-games/1086940-header.jpg", poster: "/steam-games/1086940-poster.jpg" },
+  553850: { background: "/steam-games/553850-background.jpg", header: "/steam-games/553850-header.jpg", poster: "/steam-games/553850-poster.jpg" },
+  2358720: { background: "/steam-games/2358720-background.png", header: "/steam-games/2358720-header.jpg", poster: "/steam-games/2358720-poster.jpg" },
+  1174180: { background: "/steam-games/1174180-background.jpg", header: "/steam-games/1174180-header.jpg", poster: "/steam-games/1174180-poster.jpg" },
+};
+
+const FALLBACK_GAMES = [
+  { appId: 1144200, name: "Ready or Not", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
+  { appId: 4115450, name: "Phantom Blade Zero", genres: ["Action", "RPG"], playtime: "18.2 hrs", players: ["Single player"], playState: ["Installed locally", "Played"], features: ["Achievements"], hardware: ["Controller Preferred"], description: "A fast, cinematic action RPG set in a world of martial arts and mystery." },
+  { appId: 2417610, name: "METAL GEAR SOLID Δ: SNAKE EATER", genres: ["Action", "Adventure"], playtime: "36.8 hrs", players: ["Single player"], playState: ["Ready to play", "Unplayed"], features: ["Achievements"], hardware: ["Full Controller Support"], description: "A remake of the origin story of Big Boss, set in a jungle survival mission." },
+  { appId: 287700, name: "METAL GEAR SOLID V: THE PHANTOM PAIN", genres: ["Action", "Adventure"], playtime: "91.4 hrs", players: ["Single player", "Multiplayer"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "A sprawling open-world stealth action game from Hideo Kojima." },
+  { appId: 4435490, name: "Call of Duty®: Modern Warfare® 4", genres: ["Action"], playtime: "56.3 hrs", players: ["Single player", "Multiplayer"], playState: ["Installed locally", "Played"], features: ["Achievements"], hardware: ["Controller Preferred"], description: "A cinematic first-person shooter campaign and competitive multiplayer." },
+  { appId: 1091500, name: "Cyberpunk 2077", genres: ["Action", "RPG"], playtime: "86.5 hrs", players: ["Single player"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "An open-world action RPG set in the streets of Night City." },
+  { appId: 1245620, name: "ELDEN RING", genres: ["Action", "RPG"], playtime: "130.1 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played"], features: ["Achievements", "Trading cards"], hardware: ["Controller Preferred"], description: "Explore the Lands Between in a vast dark-fantasy action RPG." },
+  { appId: 1086940, name: "Baldur's Gate 3", genres: ["RPG", "Strategy"], playtime: "72.8 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Gather your party for a story-rich adventure in the world of Dungeons & Dragons." },
+  { appId: 1172710, name: "Dune: Awakening", genres: ["Action", "Adventure", "Massively Multiplayer", "RPG"], playtime: "42.5 hrs", players: ["Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Survive the vast desert world of Arrakis and shape your own path." },
+  { appId: 553850, name: "HELLDIVERS 2", genres: ["Action"], playtime: "103.2 hrs", players: ["Multiplayer", "Cooperative"], playState: ["Installed locally", "Played"], features: ["Achievements", "Trading cards"], hardware: ["Controller Preferred"], description: "Join the fight for Super Earth in a cooperative third-person shooter." },
+  { appId: 2358720, name: "Black Myth: Wukong", genres: ["Action", "RPG"], playtime: "38.7 hrs", players: ["Single player"], playState: ["Installed locally", "Played"], features: ["Achievements", "Trading cards"], hardware: ["Controller Preferred"], description: "An action RPG inspired by the classic Journey to the West." },
+  { appId: 1174180, name: "Red Dead Redemption 2", genres: ["Action", "Adventure"], playtime: "98.7 hrs", players: ["Single player", "Multiplayer"], playState: ["Installed locally", "Played"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "An epic tale of life in America at the end of the Wild West era." },
+];
+
+const toGame = (game) => {
+  const appId = Number(game.appId ?? game.id);
+  const title = game.name ?? game.title ?? "Steam game";
+  const bundledArt = bundledGameArt[appId] || {};
+  return {
+    ...game,
+    id: appId,
+    appId,
+    name: title,
+    title,
+    description: game.description || `Explore ${title}.`,
+    image: bundledArt.background || bundledArt.header,
+    poster: bundledArt.poster || bundledArt.header || bundledArt.background,
+    headerImage: bundledArt.header || bundledArt.background,
+    localBackground: bundledArt.background,
+    localHeader: bundledArt.header,
+    localPoster: bundledArt.poster,
+    genres: game.genres || [],
+  };
+};
+
+const handleGameImageError = (event, game) => {
+  const image = event.currentTarget;
+  const failed = new Set((image.dataset.failedSources || "").split("|").filter(Boolean));
+  failed.add(image.currentSrc || image.src);
+  image.dataset.failedSources = Array.from(failed).join("|");
+  const fallback = [game.localBackground, game.localHeader, game.localPoster, game.headerImage]
+    .filter(Boolean)
+    .find((source) => !failed.has(new URL(source, document.baseURI).href));
+  if (fallback) {
+    image.src = fallback;
+    return;
+  }
+  image.style.visibility = "hidden";
+};
+
+const REAL_GAME_FALLBACK = FALLBACK_GAMES.map(toGame);
+const HERO_GAME_IDS = [1172710, 1144200, 4115450, 2417610, 1245620];
+const MOCK_NEWS_ITEMS = [
+  { id: "dune-spotlight", appId: 1172710, game: "Dune: Awakening", title: "Explore Arrakis and build your place in the desert", category: "Featured", image: REAL_GAME_FALLBACK.find((game) => game.appId === 1172710)?.headerImage },
+  { id: "ready-spotlight", appId: 1144200, game: "Ready or Not", title: "Plan your next tactical operation", category: "Spotlight", image: REAL_GAME_FALLBACK.find((game) => game.appId === 1144200)?.headerImage },
+  { id: "phantom-spotlight", appId: 4115450, game: "Phantom Blade Zero", title: "Step into a fast-paced martial arts adventure", category: "Featured", image: REAL_GAME_FALLBACK.find((game) => game.appId === 4115450)?.headerImage },
+];
+
+const useOverlayScrollbar = (scrollRef) => {
+  const trackRef = useRef(null);
+  const thumbRef = useRef(null);
+  const metricsRef = useRef({ hasOverflow: false, thumbHeight: 0 });
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return undefined;
+
+    let hideTimer;
+    let measureFrame = 0;
+    let isScrolling = false;
+    const updateVisibility = () => {
+      if (!trackRef.current || !thumbRef.current) return;
+      const visible = isScrolling && metricsRef.current.hasOverflow;
+      trackRef.current.style.opacity = visible ? '1' : '0';
+      thumbRef.current.style.pointerEvents = visible ? 'auto' : 'none';
+    };
+    const measure = () => {
+      const viewportHeight = element.clientHeight;
+      const maxScroll = Math.max(0, element.scrollHeight - viewportHeight);
+      const thumbHeight = maxScroll > 0
+        ? Math.min(viewportHeight, Math.max(28, (viewportHeight * viewportHeight) / element.scrollHeight))
+        : viewportHeight;
+      const travel = Math.max(0, viewportHeight - thumbHeight);
+      const thumbTop = maxScroll > 0 ? (element.scrollTop / maxScroll) * travel : 0;
+      metricsRef.current = { hasOverflow: maxScroll > 1, thumbHeight };
+      if (thumbRef.current) {
+        thumbRef.current.style.height = `${thumbHeight}px`;
+        thumbRef.current.style.transform = `translateY(${thumbTop}px)`;
+      }
+      updateVisibility();
+    };
+    const scheduleMeasure = () => {
+      if (measureFrame) return;
+      measureFrame = window.requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+      });
+    };
+    const onScroll = () => {
+      scheduleMeasure();
+      isScrolling = true;
+      updateVisibility();
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        isScrolling = false;
+        updateVisibility();
+      }, 650);
+    };
+
+    element.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
+    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    resizeObserver.observe(element);
+    if (element.firstElementChild) resizeObserver.observe(element.firstElementChild);
+    scheduleMeasure();
+
+    return () => {
+      element.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", scheduleMeasure);
+      resizeObserver.disconnect();
+      window.clearTimeout(hideTimer);
+      window.cancelAnimationFrame(measureFrame);
+    };
+  }, [scrollRef]);
+
+  const onThumbPointerDown = (event) => {
+    const element = scrollRef.current;
+    const { hasOverflow, thumbHeight } = metricsRef.current;
+    if (!element || !hasOverflow || thumbHeight >= element.clientHeight) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startY = event.clientY;
+    const startScrollTop = element.scrollTop;
+    const travel = element.clientHeight - thumbHeight;
+    const maxScroll = element.scrollHeight - element.clientHeight;
+    const onPointerMove = (pointerEvent) => {
+      if (travel > 0) element.scrollTop = startScrollTop + ((pointerEvent.clientY - startY) / travel) * maxScroll;
+    };
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp, { once: true });
+    window.addEventListener("pointercancel", onPointerUp, { once: true });
+  };
+
+  return { trackRef, thumbRef, onThumbPointerDown };
+};
+
+const OverlayScrollbar = ({ trackRef, thumbRef, onThumbPointerDown }) => (
+  <div
+    ref={trackRef}
+    aria-hidden="true"
+    className="pointer-events-none absolute inset-y-0 right-0 z-30 w-3 opacity-0 transition-opacity duration-150"
+  >
+    <div
+      ref={thumbRef}
+      onPointerDown={onThumbPointerDown}
+      className="pointer-events-none absolute right-[3px] w-[4px] rounded-full bg-white/40 hover:bg-white/70 cursor-grab active:cursor-grabbing"
+      style={{ height: 0, transform: "translateY(0)", touchAction: "none" }}
+    />
+  </div>
+);
+
+const FilterCheckbox = ({ label, checked, onToggle }) => (
+  <label
+    className="flex items-center gap-3 cursor-pointer group mb-2.5"
+    onClick={(event) => {
+      event.preventDefault();
+      onToggle();
+    }}
+  >
+    <div className={`w-4 h-4 rounded-[3px] flex items-center justify-center border transition-colors duration-150 ${checked ? 'bg-white border-white' : 'border-white/20 group-hover:border-white/40 bg-black/20'}`}>
+      {checked && <Check size={12} strokeWidth={4} className="text-black" />}
+    </div>
+    <span className={`${typeClass('caption')} ${checked ? 'text-white font-medium' : 'text-gray-400 group-hover:text-gray-200'} transition-colors select-none`}>{label}</span>
+  </label>
+);
+
+const FilterSelect = ({ placeholder }) => (
+  <div className="w-full flex items-center justify-between bg-black/40 border border-white/10 rounded-md px-3 py-2 cursor-pointer hover:border-white/20 transition-colors mb-3">
+    <span className={`${typeClass('caption')} text-gray-300`}>{placeholder}</span>
+    <ChevronDown size={16} className="text-gray-500" />
+  </div>
+);
+
+const SearchView = ({ featuredGames }) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  
+  // Reference for the click-outside logic
+  const filterContainerRef = useRef(null);
+
+  // Advanced Filter State
+  const [activeFilters, setActiveFilters] = useState({
+    players: [],
+    playState: [],
+    features: [],
+    genre: [],
+    hardware: []
+  });
+
+  const toggleFilter = (category, value) => {
+    setActiveFilters(prev => ({
+      ...prev,
+      [category]: prev[category].includes(value)
+        ? prev[category].filter(v => v !== value)
+        : [...prev[category], value]
+    }));
+  };
+
+  const renderFilterCheckbox = (category, label) => (
+    <FilterCheckbox
+      key={`${category}-${label}`}
+      label={label}
+      checked={activeFilters[category].includes(label)}
+      onToggle={() => toggleFilter(category, label)}
+    />
+  );
+
+  // The local catalog is small, so filter synchronously and avoid a fake loading delay.
+  const results = useMemo(() => {
+    const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+    return featuredGames.filter((game) => {
+      const searchableText = [game.title, game.description, ...game.genres].join(" ").toLocaleLowerCase();
+      const matchesQuery = !normalizedQuery || searchableText.includes(normalizedQuery);
+      const matchesFilters = Object.entries(activeFilters).every(([category, selected]) => {
+        if (!selected.length) return true;
+        const values = category === "genre" ? game.genres : game[category];
+        return selected.some((value) => values?.includes(value));
+      });
+      return matchesQuery && matchesFilters;
+    });
+  }, [featuredGames, searchQuery, activeFilters]);
+
+  // Click outside listener for the filter menu
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (filterContainerRef.current && !filterContainerRef.current.contains(event.target)) {
+        setIsFilterOpen(false);
+      }
+    };
+
+    if (isFilterOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isFilterOpen]);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden">
+      <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto px-4 pt-14 pb-8 sm:px-6 sm:pt-16 sm:pb-10 lg:px-12">
+      <div className="w-full max-w-[1400px] mx-auto flex flex-col">
+        
+        {/* Refined Search Header & Input */}
+        <div className="flex flex-col w-full mb-12 relative z-20">
+            <div className="flex items-center gap-2 relative sm:gap-4">
+            <input
+              type="text"
+              className="min-w-0 flex-1 bg-transparent text-2xl font-bold tracking-tight text-white placeholder-white/20 focus:outline-none transition-colors duration-150 sm:text-3xl md:text-5xl"
+              placeholder="Search games..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              autoFocus
+            />
+            
+            {/* Filter Button & Connected Popover Container */}
+            <div className="relative flex flex-col justify-end z-30" ref={filterContainerRef}>
+              <button
+                onClick={() => setIsFilterOpen(!isFilterOpen)}
+                className={`flex items-center justify-center w-12 h-12 transition-colors duration-150 flex-shrink-0 relative z-30 focus:outline-none ${
+                  isFilterOpen 
+                    ? 'bg-[#2F3030] text-white border border-white/10 border-b-transparent rounded-t-lg' 
+                    : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white rounded-lg border border-transparent'
+                }`}
+              >
+                {isFilterOpen ? <X size={24} strokeWidth={2.5} /> : <SlidersHorizontal size={24} strokeWidth={2.5} />}
+                
+                {/* Seamless Connection Block - Covers the dropdown's top border exactly under the button */}
+                {isFilterOpen && (
+                  <div className="absolute -bottom-[2px] left-0 right-0 h-[3px] bg-[#2F3030] z-40"></div>
+                )}
+              </button>
+
+              {/* Advanced Filter Popover - Seamlessly connects to button */}
+              <div className={`filter-popover absolute top-full right-0 -mt-[1px] w-[800px] max-w-[calc(100vw-96px)] max-h-[calc(100vh-4.5rem)] overflow-y-auto overscroll-contain bg-[#2F3030] border border-white/10 rounded-xl rounded-tr-none shadow-2xl transition-opacity duration-200 ease-out origin-[top_right] z-20 ${
+                isFilterOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+              }`}>
+                
+                {/* Inner Content - Smooth slide while the outer container stays rigidly connected */}
+                <div className={`p-4 transition-[transform,opacity] duration-200 ease-out sm:p-6 lg:p-8 ${
+                  isFilterOpen ? 'translate-y-0 opacity-100' : '-translate-y-6 opacity-0'
+                }`}>
+                  <h3 className={`${typeClass('title')} text-white mb-8`}>Library Filters</h3>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
+                    
+                    {/* Column 1 */}
+                    <div className="flex flex-col gap-8">
+                      <div>
+                        <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Players</h4>
+                        {renderFilterCheckbox("players", "Single player")}
+                        {renderFilterCheckbox("players", "Multiplayer")}
+                        {renderFilterCheckbox("players", "Cooperative")}
+                        {renderFilterCheckbox("players", "Local Multiplayer")}
+                      </div>
+                      <div>
+                        <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Hardware Support</h4>
+                        <FilterSelect placeholder="Gamepad Support" />
+                        <FilterSelect placeholder="Steam Deck Support" />
+                        <div className="mt-4">
+                          {renderFilterCheckbox("hardware", "Controller Preferred")}
+                          {renderFilterCheckbox("hardware", "Full Controller Support")}
+                          {renderFilterCheckbox("hardware", "VR")}
+                          {renderFilterCheckbox("hardware", "Non-VR Games")}
+                        </div>
+                      </div>
+                    </div>
+
+                  {/* Column 2 */}
+                  <div className="flex flex-col gap-8">
+                    <div>
+                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Play State</h4>
+                      {renderFilterCheckbox("playState", "Ready to play")}
+                      {renderFilterCheckbox("playState", "Installed locally")}
+                      {renderFilterCheckbox("playState", "Played")}
+                      {renderFilterCheckbox("playState", "Unplayed")}
+                      {renderFilterCheckbox("playState", "Private")}
+                    </div>
+                    <div>
+                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Features</h4>
+                      {renderFilterCheckbox("features", "Trading cards")}
+                      {renderFilterCheckbox("features", "Workshop")}
+                      {renderFilterCheckbox("features", "Achievements")}
+                      {renderFilterCheckbox("features", "Remote Play Together")}
+                      {renderFilterCheckbox("features", "Family Sharing")}
+                    </div>
+                  </div>
+
+                  {/* Column 3 */}
+                  <div className="flex flex-col gap-8">
+                    <div>
+                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Language</h4>
+                      <FilterSelect placeholder="Any language" />
+                    </div>
+                    <div>
+                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Genre</h4>
+                      {renderFilterCheckbox("genre", "Action")}
+                      {renderFilterCheckbox("genre", "Adventure")}
+                      {renderFilterCheckbox("genre", "Casual")}
+                      {renderFilterCheckbox("genre", "Indie")}
+                      {renderFilterCheckbox("genre", "Massively Multiplayer")}
+                      {renderFilterCheckbox("genre", "Racing")}
+                      {renderFilterCheckbox("genre", "RPG")}
+                      {renderFilterCheckbox("genre", "Simulation")}
+                      {renderFilterCheckbox("genre", "Sports")}
+                      {renderFilterCheckbox("genre", "Strategy")}
+                    </div>
+                  </div>
+                </div>
+                </div> {/* End of sliding inner content wrapper */}
+              </div>
+            </div>
+          </div>
+          
+        </div>
+
+        {/* Results Area */}
+        <div className={`w-full transition-opacity duration-150 ${isFilterOpen ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
+          {results.length > 0 && (
+            <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
+              {results.map(game => (
+                <article
+                  key={game.id}
+                  className="flex flex-col group text-left"
+                >
+                  <div className="relative aspect-[3/4] rounded-sm overflow-hidden mb-3 bg-[#111] shadow-xl">
+                    <img
+                      src={game.poster || game.image}
+                      onError={(event) => handleGameImageError(event, game)}
+                      alt={game.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover group-hover:scale-105 group-hover:brightness-110 transition-[transform,filter] duration-200 ease-out"
+                    />
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <span className={`${typeClass('body')} font-medium text-gray-300 group-hover:text-white transition-colors leading-snug truncate`}>
+                      {game.title}
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {results.length === 0 && (
+            <div className="w-full pt-10 text-gray-500">
+              <p className={typeClass('title')}>No results found</p>
+              <p className="mt-2 text-gray-600">Try adjusting your search terms or genre filter.</p>
+            </div>
+          )}
+        </div>
+
+      </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};
+
+const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary }) => {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isRecentOpen, setIsRecentOpen] = useState(true);
+  const [isNewsOpen, setIsNewsOpen] = useState(true);
+  const [activeRecentGame, setActiveRecentGame] = useState(1144200);
+  const pageScrollRef = useRef(null);
+  const carouselRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const recentGames = featuredGames.slice(0, 6);
+  const bannerGames = HERO_GAME_IDS.map((appId) => featuredGames.find((game) => game.appId === appId)).filter(Boolean);
+
+  const handleScroll = (direction) => {
+    if (carouselRef.current) {
+      const scrollAmount = direction === 'left' ? -400 : 400;
+      carouselRef.current.scrollBy({ left: scrollAmount, behavior: 'smooth' });
+    }
+  };
+
+  useEffect(() => {
+    if (bannerGames.length < 2) return undefined;
+    const timer = setInterval(() => {
+      setCurrentIndex((prev) => (prev + 1) % bannerGames.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [bannerGames.length]);
+
+  useEffect(() => {
+    if (!featuredGames.some((game) => game.id === activeRecentGame)) {
+      setActiveRecentGame(featuredGames[0]?.id ?? null);
+    }
+    if (currentIndex >= bannerGames.length) setCurrentIndex(0);
+  }, [featuredGames, activeRecentGame, currentIndex]);
+
+
+  return (
+    <div className="relative w-full h-full overflow-hidden">
+      <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto pb-10">
+      {/* Featured Games Banner */}
+      <div className="relative w-full h-[clamp(360px,75vh,760px)] flex-shrink-0 overflow-hidden">
+        {bannerGames.map((game, index) => (
+          <div
+            key={game.id}
+          className={`absolute inset-0 transition-opacity duration-300 ${
+              index === currentIndex ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            {/* Background Image */}
+            <img 
+              src={game.image} 
+              onError={(event) => handleGameImageError(event, game)}
+              alt={game.title}
+              loading="eager"
+              decoding="async"
+              fetchPriority={index === currentIndex ? "high" : "auto"}
+              className="w-full h-full object-cover"
+            />
+            
+            <div className="absolute inset-x-0 bottom-0 h-4/5 bg-gradient-to-t from-black via-black/55 to-transparent pointer-events-none" />
+            
+            {/* Banner Content */}
+            <div className="absolute bottom-0 left-0 max-w-2xl pl-4 pr-4 pt-10 pb-6 flex flex-col gap-3 z-10 sm:pl-6 sm:pr-10 sm:pb-8 lg:pl-8 lg:pr-12">
+              <h1 className={`${typeClass('display')} text-white drop-shadow-lg tracking-tight`}>
+                {game.title}
+              </h1>
+              <p className={`${typeClass('body')} text-gray-300 drop-shadow-md mb-2`}>
+                {game.description}
+              </p>
+              
+              <div className="flex items-center gap-4 mt-2">
+                <Button
+                  variant="primary"
+                  leadingIcon={Plus}
+                  className="shadow-lg pointer-events-auto"
+                  onClick={() => onToggleLibrary(game.appId)}
+                >
+                  {libraryGameIds.has(game.appId) ? "In Library" : "Add to Library"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ))}
+
+        {/* Carousel Indicators */}
+        <div className="absolute bottom-6 right-4 flex gap-2 z-20 sm:bottom-10 sm:right-10">
+          {bannerGames.map((_, index) => (
+            <button
+              key={index}
+              onClick={() => setCurrentIndex(index)}
+              className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ${
+                index === currentIndex ? 'w-8 bg-white' : 'w-2 bg-white/40 hover:bg-white/80'
+              }`}
+              aria-label={`Go to slide ${index + 1}`}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Recent Games Shelf */}
+      <div className="px-4 mt-8 sm:px-6 sm:mt-10 lg:px-10">
+        {/* Header Row */}
+        <div className="flex items-center gap-2 mb-2">
+          <h2 
+            onClick={() => setIsRecentOpen(!isRecentOpen)}
+            className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
+          >
+            Recent Games <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isRecentOpen ? '-rotate-90' : ''}`} />
+          </h2>
+          <div className="flex-1 h-px bg-white/10 mx-2"></div>
+          <div className="flex items-center gap-1">
+            <button onClick={() => handleScroll('left')} className="p-1 text-gray-500 hover:text-white hover:bg-white/10 rounded transition-colors">
+              <ChevronLeft size={20} />
+            </button>
+            <button onClick={() => handleScroll('right')} className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors">
+              <ChevronRight size={20} />
+            </button>
+          </div>
+        </div>
+        
+        {/* Collapsible Content */}
+        <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isRecentOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+          <div className="overflow-hidden">
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Your recent playtime · Demo data</div>
+            {/* Horizontal Games Row */}
+            <div 
+              ref={carouselRef}
+              className="flex gap-4 overflow-x-auto pb-6 pt-4 px-10 -mx-10 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden after:content-[''] after:w-px after:flex-shrink-0"
+            >
+              {recentGames.map((game) => {
+                const isActive = game.id === activeRecentGame;
+
+                return (
+                  <div 
+                    key={game.id} 
+                    onClick={() => {
+                      if (!isActive) setActiveRecentGame(game.id);
+                    }}
+              className={`flex-shrink-0 h-[225px] flex flex-col group cursor-pointer rounded-sm overflow-hidden bg-[#111] relative shadow-lg transition-[width,transform,box-shadow] duration-200 ease-out ${isActive ? 'w-[min(360px,calc(100vw-120px))]' : 'w-[150px]'}`}
+                  >
+                    {/* Background Image */}
+                    <img 
+                      src={game.image} 
+                      onError={(event) => handleGameImageError(event, game)}
+                      alt={game.title} 
+                      loading="lazy"
+                      decoding="async"
+                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-200 ease-out" 
+                    />
+                    
+                    {/* Active State Overlay (Frosted Glass & Controls) */}
+                    <div className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
+                      <div className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/95 via-black/60 to-transparent pointer-events-none -z-10" />
+                      <div className="p-4 flex items-center justify-between gap-3">
+                        <div className="flex flex-col overflow-hidden">
+                          <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
+                          {runningGameIds.has(game.appId) ? (
+                            <span className={`${typeClass('micro')} text-[#77B12C] font-semibold drop-shadow-md`}>Running</span>
+                          ) : (
+                            <span className={`${typeClass('micro')} text-gray-300 drop-shadow-md`}>Total: {game.playtime}</span>
+                          )}
+                        </div>
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleRunning(game.appId);
+                          }}
+                          aria-label={runningGameIds.has(game.appId) ? `Stop ${game.title}` : `Start ${game.title}`}
+                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md ${runningGameIds.has(game.appId) ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-[#77B12C] hover:scale-105 text-white'}`}
+                        >
+                          {runningGameIds.has(game.appId) ? <Square size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Portrait State Overlay (Simple Title on Hover) */}
+                    <div className={`absolute inset-0 bg-gradient-to-t from-black/80 via-black/0 to-black/0 flex items-end p-4 pointer-events-none transition-opacity duration-300 ${isActive ? 'opacity-0' : 'opacity-0 group-hover:opacity-100 z-10'}`}>
+                      <span className={`${typeClass('caption')} text-white font-medium truncate drop-shadow-md`}>{game.title}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* DeadSteam News Section */}
+      <div className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
+        {/* Header Row */}
+        <div className="flex items-center gap-2 mb-2">
+          <h2 
+            onClick={() => setIsNewsOpen(!isNewsOpen)}
+            className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
+          >
+            DeadSteam News
+            <button onClick={(e) => e.stopPropagation()} className="text-gray-400 hover:text-white transition-colors mt-0.5 ml-1">
+              <Settings size={18} />
+            </button>
+            <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isNewsOpen ? '-rotate-90' : ''}`} />
+          </h2>
+          <div className="flex-1 h-px bg-white/10 mx-2"></div>
+        </div>
+        
+        {/* Collapsible Content */}
+        <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isNewsOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+          <div className="overflow-hidden">
+            {/* Subheader */}
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Game spotlights · Demo data</div>
+
+            {/* News Grid */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-6">
+              {newsItems.map((item) => (
+                <div key={item.id} className="flex flex-col group bg-[#111] rounded-sm overflow-hidden shadow-lg">
+                  {/* News Image Thumbnail */}
+                  <div className="relative aspect-[16/9] overflow-hidden bg-black">
+                    <img 
+                      src={item.image} 
+                      onError={(event) => handleGameImageError(event, item)}
+                      loading="lazy"
+                      decoding="async"
+                      alt={item.title} 
+                      className="w-full h-full object-cover group-hover:scale-105 transition-[transform,opacity] duration-200 ease-out opacity-90 group-hover:opacity-100" 
+                    />
+                    
+                    {/* Category Badge */}
+                    <div className="absolute top-3 left-3 px-2.5 py-1 bg-black/70 rounded-sm">
+                      <span className={`${typeClass('micro')} text-white font-medium tracking-wide`}>
+                        {item.category}
+                      </span>
+                    </div>
+                  </div>
+                  
+                  {/* Text Content */}
+                  <div className="p-4 flex flex-col gap-1 border-t border-white/5 relative">
+                    <span className={`${typeClass('caption')} text-[#77B12C] font-semibold uppercase tracking-wider`}>
+                      {item.game}
+                    </span>
+                    <span className={`${typeClass('body')} text-gray-200 font-medium group-hover:text-white transition-colors leading-snug line-clamp-2`}>
+                      {item.title}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              {newsItems.length === 0 && <p className="text-sm text-gray-500">Game spotlights will appear here.</p>}
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};
+
+const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
+  const navRef = useRef(null);
+  const homeRef = useRef(null);
+  const searchRef = useRef(null);
+  const libRef = useRef(null);
+  const hover = useFluidHover(navRef);
+
+  useRegisterFluidHoverItem(hover.registerItem, 0, homeRef);
+  useRegisterFluidHoverItem(hover.registerItem, 1, searchRef);
+  useRegisterFluidHoverItem(hover.registerItem, 2, libRef);
+
+  return (
+    <div ref={navRef} {...hover.handlers} className="px-3 space-y-0.5 relative">
+      <FluidHoverHighlight hover={hover} className="rounded-lg bg-white/10" />
+      <button
+        ref={homeRef}
+        onClick={() => { setActiveTab('home'); hover.handlers.onMouseLeave(); }}
+        onMouseEnter={() => activeTab === 'home' ? hover.handlers.onMouseLeave() : hover.setHovered(0)}
+        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+      >
+        <Home className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'home' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Home</span>}
+      </button>
+      <button
+        ref={searchRef}
+        onClick={() => { setActiveTab('search'); hover.handlers.onMouseLeave(); }}
+        onMouseEnter={() => activeTab === 'search' ? hover.handlers.onMouseLeave() : hover.setHovered(1)}
+        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+      >
+        <Search className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'search' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
+      </button>
+      <button
+        ref={libRef}
+        onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
+        onMouseEnter={() => activeTab === 'library' ? hover.handlers.onMouseLeave() : hover.setHovered(2)}
+        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+      >
+        <Library className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
+      </button>
+    </div>
+  );
+};
+
+const SettingsView = ({ frostedSidebar, onFrostedSidebarChange }) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
+      <div ref={pageScrollRef} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16">
+        <div className="mx-auto max-w-4xl">
+          <div className="mb-8 border-b border-white/10 pb-6">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.22em] text-[#9ca3af]">DeadSteam</p>
+            <h1 className={`${typeClass('display')} text-white`}>Settings</h1>
+            <p className="mt-2 text-sm text-gray-400">Tune the look and feel of your launcher.</p>
+          </div>
+
+          <section aria-labelledby="appearance-heading">
+            <h2 id="appearance-heading" className="mb-4 text-lg font-semibold text-white">Appearance</h2>
+            <div className="flex flex-col gap-6 rounded-xl border border-white/10 bg-white/[0.035] p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="max-w-xl">
+                <h3 className="text-sm font-semibold text-gray-100">Frosted glass sidebar</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-gray-400">Give the sidebar a translucent, softly blurred glass finish.</p>
+                <p className="mt-3 text-xs text-gray-500">This preference is saved on this device.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={frostedSidebar}
+                aria-label="Frosted glass sidebar"
+                onClick={() => onFrostedSidebarChange(!frostedSidebar)}
+                className={`relative h-7 w-12 flex-shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3cf69] focus-visible:ring-offset-2 focus-visible:ring-offset-[#161616] ${frostedSidebar ? 'border-[#92bd59] bg-[#77a83c]' : 'border-white/15 bg-white/10'}`}
+              >
+                <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${frostedSidebar ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            <div className="mt-4 flex items-center gap-4 rounded-xl border border-white/5 bg-black/15 p-4">
+              <div className={`flex h-24 w-40 flex-shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-3 shadow-xl transition-[border-color,background-color] duration-200 ${frostedSidebar ? 'border-white/20 bg-white/[0.12] backdrop-blur-md' : 'border-white/10 bg-[#2F3030]'}`}>
+                <span className="flex items-center gap-2 text-xs font-semibold text-white"><span className="h-2 w-2 rounded-full bg-[#8dbb4f]" /> DeadSteam</span>
+                <span className="rounded-md bg-white/10 px-2 py-1 text-[10px] text-gray-200">Home</span>
+                <span className="text-[10px] text-gray-400">Library</span>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-200">Sidebar preview</p>
+                <p className="mt-1 text-xs text-gray-500">{frostedSidebar ? 'Frosted glass is on' : 'Solid charcoal is on'}</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
+  const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [windowMotion, setWindowMotion] = useState('');
+  const [frostedSidebar, setFrostedSidebar] = useState(() => {
+    try { return window.localStorage.getItem('deadsteam:frosted-sidebar') === 'true'; }
+    catch { return false; }
+  });
+  const [runningGameIds, setRunningGameIds] = useState(() => new Set());
+  const [libraryGameIds, setLibraryGameIds] = useState(() => new Set([1144200]));
+  const featuredGames = REAL_GAME_FALLBACK;
+  const newsItems = MOCK_NEWS_ITEMS;
+  
+  const appRootRef = useRef(null);
+  const windowMotionTimer = useRef(null);
+  const resizeStatusTimer = useRef(null);
+
+  useEffect(() => {
+    const root = appRootRef.current;
+    if (!root) return undefined;
+    let measureFrame = 0;
+    const measureWindow = () => {
+      if (measureFrame) return;
+      measureFrame = window.requestAnimationFrame(() => {
+        measureFrame = 0;
+        setIsCompactWindow((current) => {
+          const compact = current ? root.clientWidth < 980 : root.clientWidth < 920;
+          return current === compact ? current : compact;
+        });
+      });
+    };
+    const observer = new ResizeObserver(measureWindow);
+    observer.observe(root);
+    measureWindow();
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(measureFrame);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten;
+    const appWindow = getCurrentWindow();
+    appWindow.isMaximized().then((maximized) => { if (active) setIsMaximized(maximized); });
+    appWindow.onResized(() => {
+      window.clearTimeout(resizeStatusTimer.current);
+      resizeStatusTimer.current = window.setTimeout(() => {
+        appWindow.isMaximized().then((maximized) => { if (active) setIsMaximized(maximized); }).catch((error) => {
+          console.error('Unable to read window state:', error);
+        });
+      }, 160);
+    }).then((dispose) => {
+      if (active) unlisten = dispose;
+      else dispose();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+      clearTimeout(windowMotionTimer.current);
+      clearTimeout(resizeStatusTimer.current);
+    };
+  }, []);
+
+  const toggleMaximize = async () => {
+    const appWindow = getCurrentWindow();
+    const direction = isMaximized ? 'restoring' : 'maximizing';
+    try {
+      await appWindow.toggleMaximize();
+      setIsMaximized(await appWindow.isMaximized());
+      clearTimeout(windowMotionTimer.current);
+      setWindowMotion('');
+      requestAnimationFrame(() => setWindowMotion(direction));
+      windowMotionTimer.current = setTimeout(() => setWindowMotion(''), 220);
+    } catch (error) {
+      console.error('Unable to toggle window size:', error);
+    }
+  };
+
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:frosted-sidebar', String(frostedSidebar)); }
+    catch { /* Keep the setting usable for this session if storage is unavailable. */ }
+  }, [frostedSidebar]);
+
+  const minimizeWindow = () => getCurrentWindow().minimize();
+  const closeWindow = () => getCurrentWindow().close();
+  const toggleRunning = (appId) => {
+    setRunningGameIds((current) => {
+      const next = new Set(current);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
+  const toggleLibrary = (appId) => {
+    setLibraryGameIds((current) => {
+      const next = new Set(current);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
+  const startWindowResize = async (event, direction) => {
+    if (event.button !== 0 || isMaximized) return;
+    event.preventDefault();
+    try {
+      await getCurrentWindow().startResizeDragging(direction);
+    } catch (error) {
+      console.error('Unable to resize window:', error);
+    }
+  };
+  const favoriteGame = featuredGames.find((game) => game.appId === 1144200) || featuredGames[0];
+  const favoriteIsRunning = Boolean(favoriteGame && runningGameIds.has(favoriteGame.appId));
+  const resizeHandles = [
+    { direction: 'North', edge: 'north' }, { direction: 'South', edge: 'south' },
+    { direction: 'East', edge: 'east' }, { direction: 'West', edge: 'west' },
+    { direction: 'NorthEast', edge: 'north-east' }, { direction: 'NorthWest', edge: 'north-west' },
+    { direction: 'SouthEast', edge: 'south-east' }, { direction: 'SouthWest', edge: 'south-west' },
+  ];
+
+  return (
+    // Background colors inverted: Main is #161616, Sidebar is #2F3030
+    <div ref={appRootRef} className="relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans">
+      <div
+        data-tauri-drag-region
+        onDoubleClick={toggleMaximize}
+        aria-hidden="true"
+        style={{ left: sidebarCollapsed ? "72px" : "256px" }}
+        className="absolute right-[144px] top-0 z-40 h-10 cursor-move"
+      />
+
+      {/* Custom Scrollbar Styles for the entire app */}
+      <style>{`
+        ::-webkit-scrollbar {
+          display: none;
+          width: 0;
+          height: 0;
+        }
+        * {
+          scrollbar-width: none;
+        }
+        .filter-popover { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.24) transparent; }
+        .filter-popover::-webkit-scrollbar { display: block; width: 6px; }
+        .filter-popover::-webkit-scrollbar-thumb { background: rgba(255,255,255,.24); border-radius: 999px; }
+        .window-resize-handle { position: absolute; z-index: 60; touch-action: none; }
+        .window-resize-north, .window-resize-south { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+        .window-resize-north { top: 0; cursor: n-resize; }
+        .window-resize-south { bottom: 0; cursor: s-resize; }
+        .window-resize-east, .window-resize-west { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+        .window-resize-east { right: 0; cursor: e-resize; }
+        .window-resize-west { left: 0; cursor: w-resize; }
+        .window-resize-north-east, .window-resize-north-west, .window-resize-south-east, .window-resize-south-west { width: 10px; height: 10px; z-index: 61; }
+        .window-resize-north-east { top: 0; right: 0; cursor: ne-resize; }
+        .window-resize-north-west { top: 0; left: 0; cursor: nw-resize; }
+        .window-resize-south-east { bottom: 0; right: 0; cursor: se-resize; }
+        .window-resize-south-west { bottom: 0; left: 0; cursor: sw-resize; }
+        @keyframes deadsteam-window-settle {
+          from { opacity: 0.9; transform: scale(0.997); }
+          to { opacity: 1; transform: scale(1); }
+        }
+        .window-stage[data-window-motion="maximizing"],
+        .window-stage[data-window-motion="restoring"] {
+          animation: deadsteam-window-settle 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          *, *::before, *::after {
+            animation-duration: 0.01ms !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+          }
+        }
+      `}</style>
+
+      {/* Sidebar - Now collapsible */}
+      <aside className={`h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'bg-white/[0.075] backdrop-blur-md border-white/15 shadow-[8px_0_32px_rgba(0,0,0,0.2)]' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
+        
+        {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
+        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-1.5 animate-in fade-in duration-150">
+              <button className="text-gray-400 hover:text-white transition-colors">
+                <ChevronLeft size={20} strokeWidth={2.5} />
+              </button>
+              <button className="text-gray-400 hover:text-white transition-colors">
+                <ChevronRight size={20} strokeWidth={2.5} />
+              </button>
+            </div>
+          )}
+
+          <button 
+            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            disabled={isCompactWindow}
+            title={isCompactWindow ? 'Widen the window to expand the sidebar' : undefined}
+            className="text-gray-400 hover:text-white transition-colors flex-shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Sidebar size={18} strokeWidth={2.5} />
+          </button>
+        </div>
+
+        {/* DeadSteam Logo & Profile Switcher */}
+        <div className={`flex items-center mb-4 h-12 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
+          
+          {/* Left Aligned: Logo & Title */}
+          <div className="flex items-center gap-0.5">
+            <img 
+              src="https://media.discordapp.net/attachments/1552780483245375619/1564999006721933532/bf940a8a-f683-4056-b0ec-e3972a570bca.png?ex=6ae34e67&is=6ae1fce7&hm=27867ddc79febbd462c378ebacd671afe3ecf50e655a9af784c44bb22ed730e6&=&format=webp&quality=lossless&width=768&height=768" 
+              alt="DeadSteam Logo" 
+              className="w-7 h-7 object-contain flex-shrink-0"
+            />
+            {!sidebarCollapsed && (
+              <span className={`${typeClass("subtitle")} text-white tracking-tight -ml-1 animate-in fade-in duration-150`}>
+                DeadSteam
+              </span>
+            )}
+          </div>
+
+          {/* Right Aligned: Profile Switcher */}
+          {!sidebarCollapsed && (
+            <button 
+              aria-label="Profile switcher"
+              className="flex items-center gap-2 hover:bg-white/5 p-1 -mr-1 rounded-md transition-colors animate-in fade-in duration-150"
+            >
+              <img 
+                src="https://images-ext-1.discordapp.net/external/165uc7FfbQo8551v1KFxJjxaVg0LDnjOhxQ0U3-KfsQ/%3Fsize%3D4096/https/cdn.discordapp.com/avatars/607399373638205450/cfe64d8529cd1313f8894724d7493016.png?format=webp&quality=lossless" 
+                alt="Profile"
+                className="w-6 h-6 rounded-full object-cover"
+              />
+              <div className="flex flex-col items-center justify-center gap-[2px]">
+                <ChevronUp size={10} strokeWidth={3} className="text-gray-400" />
+                <ChevronDown size={10} strokeWidth={3} className="text-gray-400" />
+              </div>
+            </button>
+          )}
+        </div>
+
+        {/* Navigation hover updates stay inside this small component instead of rerendering the whole app. */}
+        <SidebarNavigation activeTab={activeTab} setActiveTab={setActiveTab} sidebarCollapsed={sidebarCollapsed} />
+
+        {/* Content Below Nav */}
+        <div className="flex-1 px-3 overflow-hidden">
+          {/* Separator */}
+          <div className="py-2.5 -mx-3">
+            <div className="h-px bg-white/5 w-full"></div>
+          </div>
+
+          {/* Favorite Game */}
+          <div className="flex flex-col mt-1 overflow-hidden whitespace-nowrap">
+            {!sidebarCollapsed && (
+              <span className={`px-3 ${typeClass("caption", "compact")} font-medium text-gray-400 mb-2 animate-in fade-in duration-150`}>
+                Favorite Game
+              </span>
+            )}
+            <div
+              className={`w-full flex items-center rounded-lg hover:bg-white/10 transition-colors group ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}
+            >
+              <img
+                src={favoriteGame?.poster || favoriteGame?.image}
+                onError={(event) => favoriteGame && handleGameImageError(event, favoriteGame)}
+                alt={favoriteGame?.title || "Steam game"}
+                className={`rounded-md object-cover shadow-sm group-hover:brightness-110 transition-[width,height,filter] duration-150 flex-shrink-0 ${sidebarCollapsed ? 'w-10 h-10' : 'w-12 h-16'}`}
+              />
+              {!sidebarCollapsed && (
+                <>
+                  <div className="flex flex-col overflow-hidden flex-1 animate-in fade-in duration-150">
+                    <span className={`${typeClass("caption")} text-gray-300 group-hover:text-white transition-colors truncate`}>{favoriteGame?.title}</span>
+                    <span className={`${typeClass("micro")} ${favoriteIsRunning ? 'text-[#77B12C] font-semibold' : 'text-gray-400'} truncate mt-0.5`}>
+                      {favoriteIsRunning ? "Running" : favoriteGame?.playtime || "42.5 hrs"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (favoriteGame) toggleRunning(favoriteGame.appId);
+                    }}
+                    className={`flex items-center justify-center w-8 h-8 rounded-full transition-[color,background-color,transform] duration-150 flex-shrink-0 animate-in fade-in duration-150 ${favoriteIsRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'hover:bg-white/20 text-gray-400 group-hover:text-white'}`}
+                    aria-label={`${favoriteIsRunning ? "Stop" : "Start"} ${favoriteGame?.title || "game"}`}
+                  >
+                    {favoriteIsRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+        </div>
+
+        {/* Fixed Bottom Settings */}
+        <div className="w-full flex flex-col mt-auto pb-2 overflow-hidden whitespace-nowrap">
+          <div className="h-px bg-white/5 w-full mb-2"></div>
+          <div className="px-3">
+            <button
+              type="button"
+              onClick={() => { setActiveTab('settings'); hover.handlers.onMouseLeave(); }}
+              title={sidebarCollapsed ? 'Settings' : undefined}
+              className={`w-full flex items-center rounded-lg transition-colors group ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'settings' ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/10 hover:text-white'}`}
+            >
+              <Settings size={18} className="text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
+              {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150`}>Settings</span>}
+            </button>
+          </div>
+        </div>
+
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="relative z-10 flex-1 h-full min-w-0 overflow-hidden">
+
+        <div className="window-stage absolute inset-0 z-0" data-window-motion={windowMotion}>
+          {activeTab === 'home' && (
+            <HomeView
+              featuredGames={featuredGames}
+              newsItems={newsItems}
+              runningGameIds={runningGameIds}
+              onToggleRunning={toggleRunning}
+              libraryGameIds={libraryGameIds}
+              onToggleLibrary={toggleLibrary}
+            />
+          )}
+          {activeTab === 'search' && <SearchView featuredGames={featuredGames} />}
+          {activeTab === 'library' && (
+            <div className="flex items-center justify-center h-full text-gray-500">
+              <h2 className={typeClass('title')}>Library View (Coming Soon)</h2>
+            </div>
+          )}
+          {activeTab === 'settings' && <SettingsView frostedSidebar={frostedSidebar} onFrostedSidebarChange={setFrostedSidebar} />}
+        </div>
+        
+        {/* In-app Window Controls */}
+        <div className="absolute top-0 right-0 z-50 flex items-center">
+          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
+            <Minus size={16} strokeWidth={2} />
+          </button>
+          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
+            <span className="relative h-4 w-4" aria-hidden="true">
+              <Square size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-75 opacity-0' : 'scale-100 opacity-100'}`} />
+              <Copy size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`} />
+            </span>
+          </button>
+          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
+            <X size={16} strokeWidth={2} />
+          </button>
+        </div>
+
+      </main>
+
+      {!isMaximized && resizeHandles.map(({ direction, edge }) => (
+        <div
+          key={direction}
+          aria-hidden="true"
+          className={`window-resize-handle window-resize-${edge}`}
+          onPointerDown={(event) => startWindowResize(event, direction)}
+        />
+      ))}
+      
+    </div>
+  );
+}

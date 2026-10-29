@@ -1,0 +1,22 @@
+[package]
+name = "deadsteam"
+version = "0.1.0"
+description = "A desktop Steam game discovery and collection app"
+authors = ["DeadSteam"]
+edition = "2021"
+
+[lib]
+name = "deadsteam_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+urlencoding = "2"
