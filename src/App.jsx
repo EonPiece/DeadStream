@@ -903,7 +903,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onGoHome }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
@@ -920,9 +920,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                 {libraryGames.length} {libraryGames.length === 1 ? 'game' : 'games'} in your collection
               </p>
             </div>
-            <Button variant="secondary" leadingIcon={Home} onClick={onGoHome}>
-              Go to Home
-            </Button>
           </div>
 
           {libraryGames.length > 0 ? (
@@ -930,8 +927,8 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 return (
-                  <article key={game.id} className="group min-w-0">
-                    <div className="relative mb-3 aspect-[3/4] overflow-hidden rounded-sm bg-[#111] shadow-xl">
+                  <article key={game.id} className="group min-w-0 overflow-hidden rounded-sm bg-[#1b1b1b] shadow-xl">
+                    <div className="relative aspect-[3/4] overflow-hidden bg-[#111]">
                       <img
                         src={game.poster || game.image}
                         onError={(event) => handleGameImageError(event, game)}
@@ -950,18 +947,24 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         <X size={15} />
                       </button>
                     </div>
-                    <h2 className={`${typeClass('body')} truncate font-medium text-gray-100`} title={game.title}>{game.title}</h2>
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      <span className={`${typeClass('micro')} truncate ${isRunning ? 'font-semibold text-[#9ac65c]' : 'text-gray-400'}`}>
-                        {isRunning ? 'Running' : `${game.playtime} played`}
-                      </span>
+                    <div className="flex min-h-[76px] items-center justify-between gap-3 border-t border-white/10 px-3 py-3">
+                      <div className="min-w-0">
+                        <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#b8dc83]' : 'text-gray-100'}`} title={game.title}>
+                          {game.title}
+                        </h2>
+                        <p className={`${typeClass('micro')} mt-1 truncate text-gray-400`}>
+                          {game.playtime} played
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => onToggleRunning(game.appId)}
-                        aria-label={isRunning ? `Stop ${game.title}` : `Play ${game.title}`}
-                        className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors ${isRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'bg-white/10 text-white hover:bg-[#77B12C]'}`}
+                        aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                        title={isRunning ? 'Stop game' : 'Launch game'}
+                        className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-2 rounded-none bg-[#f2f2f2] px-3 text-xs font-semibold text-[#171717] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b]"
                       >
-                        {isRunning ? <Square size={12} fill="currentColor" strokeWidth={0} /> : <Play size={13} fill="currentColor" className="ml-0.5" />}
+                        {isRunning ? <X size={14} strokeWidth={2.2} /> : <Play size={13} fill="currentColor" strokeWidth={0} />}
+                        <span>{isRunning ? 'Stop' : 'Launch'}</span>
                       </button>
                     </div>
                   </article>
@@ -977,9 +980,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
               <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">
                 Add a game from the featured banner on Home to start your collection.
               </p>
-              <Button variant="secondary" leadingIcon={Home} className="mt-6" onClick={onGoHome}>
-                Go to Home
-              </Button>
             </div>
           )}
         </div>
@@ -1375,7 +1375,6 @@ export default function App() {
               runningGameIds={runningGameIds}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
-              onGoHome={() => setActiveTab('home')}
             />
           )}
           {activeTab === 'settings' && <SettingsView frostedSidebar={frostedSidebar} onFrostedSidebarChange={setFrostedSidebar} />}
