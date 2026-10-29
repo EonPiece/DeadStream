@@ -374,7 +374,7 @@ const FilterSelect = ({ placeholder }) => (
   </div>
 );
 
-const SearchView = ({ featuredGames }) => {
+const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [searchQuery, setSearchQuery] = useState("");
@@ -564,7 +564,9 @@ const SearchView = ({ featuredGames }) => {
         <div className={`w-full transition-opacity duration-150 ${isFilterOpen ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
           {results.length > 0 && (
             <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
-              {results.map(game => (
+              {results.map(game => {
+                const isInLibrary = libraryGameIds.has(game.appId);
+                return (
                 <article
                   key={game.id}
                   className="flex flex-col group text-left"
@@ -576,8 +578,17 @@ const SearchView = ({ featuredGames }) => {
                       alt={game.title}
                       loading="lazy"
                       decoding="async"
-                      className="w-full h-full object-cover group-hover:scale-105 group-hover:brightness-110 transition-[transform,filter] duration-200 ease-out"
+                      className="h-full w-full object-cover"
                     />
+                    <button
+                      type="button"
+                      onClick={() => onToggleLibrary(game.appId)}
+                      aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
+                      title={isInLibrary ? 'Remove from library' : 'Add to library'}
+                      className={`absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-sm shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] ${isInLibrary ? 'bg-red-600 text-white hover:bg-red-500' : 'bg-[#303234]/95 text-gray-100 hover:bg-[#3e4042]'}`}
+                    >
+                      {isInLibrary ? <Minus size={17} strokeWidth={2.5} /> : <Plus size={18} strokeWidth={2.4} />}
+                    </button>
                   </div>
                   <div className="flex items-start gap-3">
                     <span className={`${typeClass('body')} font-medium text-gray-300 group-hover:text-white transition-colors leading-snug truncate`}>
@@ -585,7 +596,8 @@ const SearchView = ({ featuredGames }) => {
                     </span>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -988,7 +1000,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         onClick={() => onToggleRunning(game.appId)}
                         aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
                         title={isRunning ? 'Stop game' : 'Launch game'}
-                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'border-[#cc5a5a]/40 bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'border-white/10 bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
+                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
                       >
                         {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
                       </button>
@@ -1393,7 +1405,13 @@ export default function App() {
               onToggleLibrary={toggleLibrary}
             />
           )}
-          {activeTab === 'search' && <SearchView featuredGames={featuredGames} />}
+          {activeTab === 'search' && (
+            <SearchView
+              featuredGames={featuredGames}
+              libraryGameIds={libraryGameIds}
+              onToggleLibrary={toggleLibrary}
+            />
+          )}
           {activeTab === 'library' && (
             <LibraryView
               featuredGames={featuredGames}
