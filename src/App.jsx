@@ -966,7 +966,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                           <summary
                             aria-label={`More options for ${game.title}`}
                             title="More options"
-                            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full bg-white/[0.06] text-gray-300 transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] [&::-webkit-details-marker]:hidden"
+                            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] [&::-webkit-details-marker]:hidden"
                           >
                             <MoreHorizontal size={18} />
                           </summary>
@@ -991,7 +991,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                           title={isRunning ? 'Stop game' : 'Launch game'}
                           className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'border-[#cc5a5a]/40 bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'border-white/10 bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
                         >
-                          {isRunning ? <X size={18} strokeWidth={2.2} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
+                          {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
                         </button>
                       </div>
                     </div>
