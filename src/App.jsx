@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import steamGridDbArt from './steamgriddb-art.json';
 
 // --- Fluid Functionalism Typography Simulation ---
 // Simulating the `@/lib/type-scale` module for this single-file environment.
@@ -176,6 +177,10 @@ const bundledGameArt = {
   1174180: { background: "/steam-games/1174180-background.jpg", header: "/steam-games/1174180-header.jpg", poster: "/steam-games/1174180-poster.jpg" },
 };
 
+const steamImageTimestamp = Math.floor(Date.now() / 1000);
+const getSteamHeaderImage = (appId) =>
+  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg?t=${steamImageTimestamp}`;
+
 const FALLBACK_GAMES = [
   { appId: 1144200, name: "Ready or Not", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
   { appId: 4115450, name: "Phantom Blade Zero", genres: ["Action", "RPG"], playtime: "18.2 hrs", players: ["Single player"], playState: ["Installed locally", "Played"], features: ["Achievements"], hardware: ["Controller Preferred"], description: "A fast, cinematic action RPG set in a world of martial arts and mystery." },
@@ -195,6 +200,10 @@ const toGame = (game) => {
   const appId = Number(game.appId ?? game.id);
   const title = game.name ?? game.title ?? "Steam game";
   const bundledArt = bundledGameArt[appId] || {};
+  const sgdbArt = steamGridDbArt[appId] || {};
+  const sgdbHero = sgdbArt.hero?.path;
+  const sgdbGrid = sgdbArt.grid?.path;
+  const steamHeaderImage = getSteamHeaderImage(appId);
   return {
     ...game,
     id: appId,
@@ -202,12 +211,12 @@ const toGame = (game) => {
     name: title,
     title,
     description: game.description || `Explore ${title}.`,
-    image: bundledArt.background || bundledArt.header,
-    poster: bundledArt.poster || bundledArt.header || bundledArt.background,
-    headerImage: bundledArt.header || bundledArt.background,
-    localBackground: bundledArt.background,
+    image: sgdbHero || steamHeaderImage,
+    poster: sgdbGrid || bundledArt.poster || bundledArt.header || bundledArt.background,
+    headerImage: steamHeaderImage,
+    localBackground: sgdbHero || bundledArt.background,
     localHeader: bundledArt.header,
-    localPoster: bundledArt.poster,
+    localPoster: sgdbGrid || bundledArt.poster,
     genres: game.genres || [],
   };
 };
@@ -217,7 +226,7 @@ const handleGameImageError = (event, game) => {
   const failed = new Set((image.dataset.failedSources || "").split("|").filter(Boolean));
   failed.add(image.currentSrc || image.src);
   image.dataset.failedSources = Array.from(failed).join("|");
-  const fallback = [game.localBackground, game.localHeader, game.localPoster, game.headerImage]
+  const fallback = [game.localHeader, game.localBackground, game.localPoster, game.headerImage]
     .filter(Boolean)
     .find((source) => !failed.has(new URL(source, document.baseURI).href));
   if (fallback) {
@@ -229,10 +238,10 @@ const handleGameImageError = (event, game) => {
 
 const REAL_GAME_FALLBACK = FALLBACK_GAMES.map(toGame);
 const HERO_GAME_IDS = [1172710, 1144200, 4115450, 2417610, 1245620];
-const MOCK_NEWS_ITEMS = [
-  { id: "dune-spotlight", appId: 1172710, game: "Dune: Awakening", title: "Explore Arrakis and build your place in the desert", category: "Featured", image: REAL_GAME_FALLBACK.find((game) => game.appId === 1172710)?.headerImage },
-  { id: "ready-spotlight", appId: 1144200, game: "Ready or Not", title: "Plan your next tactical operation", category: "Spotlight", image: REAL_GAME_FALLBACK.find((game) => game.appId === 1144200)?.headerImage },
-  { id: "phantom-spotlight", appId: 4115450, game: "Phantom Blade Zero", title: "Step into a fast-paced martial arts adventure", category: "Featured", image: REAL_GAME_FALLBACK.find((game) => game.appId === 4115450)?.headerImage },
+const DEADSTEAM_NEWS_ITEMS = [
+  { ...REAL_GAME_FALLBACK.find((game) => game.appId === 1172710), id: "dune-added", game: "Dune: Awakening", title: "Added to your library", category: "COLLECTION UPDATE" },
+  { ...REAL_GAME_FALLBACK.find((game) => game.appId === 1144200), id: "ready-added", game: "Ready or Not", title: "Ready to launch from your collection", category: "LIBRARY UPDATE" },
+  { ...REAL_GAME_FALLBACK.find((game) => game.appId === 287700), id: "metal-gear-added", game: "METAL GEAR SOLID V: THE PHANTOM PAIN", title: "Added to your library", category: "NEW ARRIVAL" },
 ];
 
 const useOverlayScrollbar = (scrollRef) => {
@@ -643,7 +652,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
           >
             {/* Background Image */}
             <img 
-              src={game.image} 
+              src={game.localBackground || game.image}
               onError={(event) => handleGameImageError(event, game)}
               alt={game.title}
               loading="eager"
@@ -652,7 +661,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
               className="w-full h-full object-cover"
             />
             
-            <div className="absolute inset-x-0 bottom-0 h-4/5 bg-gradient-to-t from-black via-black/55 to-transparent pointer-events-none" />
+            <div aria-hidden="true" className="frosted-fade hero-frosted-fade" />
             
             {/* Banner Content */}
             <div className="absolute bottom-0 left-0 max-w-2xl pl-4 pr-4 pt-10 pb-6 flex flex-col gap-3 z-10 sm:pl-6 sm:pr-10 sm:pb-8 lg:pl-8 lg:pr-12">
@@ -716,7 +725,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
         {/* Collapsible Content */}
         <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isRecentOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
           <div className="overflow-hidden">
-            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Your recent playtime · Demo data</div>
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Recently played · Hours on record</div>
             {/* Horizontal Games Row */}
             <div 
               ref={carouselRef}
@@ -735,18 +744,19 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   >
                     {/* Background Image */}
                     <img 
-                      src={game.image} 
+                      src={game.localBackground || game.image}
                       onError={(event) => handleGameImageError(event, game)}
                       alt={game.title} 
                       loading="lazy"
                       decoding="async"
                       className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-200 ease-out" 
                     />
+
+                    <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
                     
                     {/* Active State Overlay (Frosted Glass & Controls) */}
                     <div className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
-                      <div className="absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-black/95 via-black/60 to-transparent pointer-events-none -z-10" />
-                      <div className="p-4 flex items-center justify-between gap-3">
+                      <div className="relative z-10 p-4 flex items-center justify-between gap-3">
                         <div className="flex flex-col overflow-hidden">
                           <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
                           {runningGameIds.has(game.appId) ? (
@@ -768,9 +778,9 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                       </div>
                     </div>
 
-                    {/* Portrait State Overlay (Simple Title on Hover) */}
-                    <div className={`absolute inset-0 bg-gradient-to-t from-black/80 via-black/0 to-black/0 flex items-end p-4 pointer-events-none transition-opacity duration-300 ${isActive ? 'opacity-0' : 'opacity-0 group-hover:opacity-100 z-10'}`}>
-                      <span className={`${typeClass('caption')} text-white font-medium truncate drop-shadow-md`}>{game.title}</span>
+                    {/* Portrait State Overlay (Always-Visible Title) */}
+                    <div className={`absolute inset-0 flex items-end p-4 pointer-events-none transition-opacity duration-200 ${isActive ? 'opacity-0' : 'opacity-100 z-10'}`}>
+                      <span title={game.title} className={`recent-game-title relative z-10 w-full ${typeClass('caption')} text-white font-medium drop-shadow-md`}>{game.title}</span>
                     </div>
                   </div>
                 );
@@ -801,9 +811,9 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
         <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isNewsOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
           <div className="overflow-hidden">
             {/* Subheader */}
-            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Game spotlights · Demo data</div>
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Library additions and updates</div>
 
-            {/* News Grid */}
+            {/* App News Grid */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-6">
               {newsItems.map((item) => (
                 <div key={item.id} className="flex flex-col group bg-[#111] rounded-sm overflow-hidden shadow-lg">
@@ -828,7 +838,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   
                   {/* Text Content */}
                   <div className="p-4 flex flex-col gap-1 border-t border-white/5 relative">
-                    <span className={`${typeClass('caption')} text-[#77B12C] font-semibold uppercase tracking-wider`}>
+                    <span className={`${typeClass('caption')} text-white font-semibold uppercase tracking-wider`}>
                       {item.game}
                     </span>
                     <span className={`${typeClass('body')} text-gray-200 font-medium group-hover:text-white transition-colors leading-snug line-clamp-2`}>
@@ -837,7 +847,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   </div>
                 </div>
               ))}
-              {newsItems.length === 0 && <p className="text-sm text-gray-500">Game spotlights will appear here.</p>}
+              {newsItems.length === 0 && <p className="text-sm text-gray-500">DeadSteam news will appear here.</p>}
             </div>
           </div>
         </div>
@@ -889,6 +899,92 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
         <Library className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
       </button>
+    </div>
+  );
+};
+
+const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onGoHome }) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
+      <div ref={pageScrollRef} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+        <div className="mx-auto max-w-[1400px]">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.22em] text-gray-400">Collection</p>
+              <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
+              <p className="mt-2 text-sm text-gray-400">
+                {libraryGames.length} {libraryGames.length === 1 ? 'game' : 'games'} in your collection
+              </p>
+            </div>
+            <Button variant="secondary" leadingIcon={Home} onClick={onGoHome}>
+              Go to Home
+            </Button>
+          </div>
+
+          {libraryGames.length > 0 ? (
+            <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
+              {libraryGames.map((game) => {
+                const isRunning = runningGameIds.has(game.appId);
+                return (
+                  <article key={game.id} className="group min-w-0">
+                    <div className="relative mb-3 aspect-[3/4] overflow-hidden rounded-sm bg-[#111] shadow-xl">
+                      <img
+                        src={game.poster || game.image}
+                        onError={(event) => handleGameImageError(event, game)}
+                        alt={game.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onToggleLibrary(game.appId)}
+                        aria-label={`Remove ${game.title} from your library`}
+                        title="Remove from library"
+                        className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm bg-black/70 text-gray-200 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500 hover:text-white"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                    <h2 className={`${typeClass('body')} truncate font-medium text-gray-100`} title={game.title}>{game.title}</h2>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className={`${typeClass('micro')} truncate ${isRunning ? 'font-semibold text-[#9ac65c]' : 'text-gray-400'}`}>
+                        {isRunning ? 'Running' : `${game.playtime} played`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleRunning(game.appId)}
+                        aria-label={isRunning ? `Stop ${game.title}` : `Play ${game.title}`}
+                        className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors ${isRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'bg-white/10 text-white hover:bg-[#77B12C]'}`}
+                      >
+                        {isRunning ? <Square size={12} fill="currentColor" strokeWidth={0} /> : <Play size={13} fill="currentColor" className="ml-0.5" />}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-gray-300">
+                <Library size={24} />
+              </div>
+              <h2 className={`${typeClass('title')} text-white`}>Your library is empty</h2>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">
+                Add a game from the featured banner on Home to start your collection.
+              </p>
+              <Button variant="secondary" leadingIcon={Home} className="mt-6" onClick={onGoHome}>
+                Go to Home
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
     </div>
   );
 };
@@ -952,7 +1048,6 @@ export default function App() {
   const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
   const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
   const [isMaximized, setIsMaximized] = useState(false);
-  const [windowMotion, setWindowMotion] = useState('');
   const [frostedSidebar, setFrostedSidebar] = useState(() => {
     try { return window.localStorage.getItem('deadsteam:frosted-sidebar') === 'true'; }
     catch { return false; }
@@ -960,17 +1055,22 @@ export default function App() {
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(() => new Set([1144200]));
   const featuredGames = REAL_GAME_FALLBACK;
-  const newsItems = MOCK_NEWS_ITEMS;
+  const newsItems = DEADSTEAM_NEWS_ITEMS;
   
   const appRootRef = useRef(null);
-  const windowMotionTimer = useRef(null);
   const resizeStatusTimer = useRef(null);
 
   useEffect(() => {
     const root = appRootRef.current;
     if (!root) return undefined;
     let measureFrame = 0;
+    let resizeEndTimer = 0;
     const measureWindow = () => {
+      if (root.dataset.windowResizing !== 'true') root.setAttribute('data-window-resizing', 'true');
+      window.clearTimeout(resizeEndTimer);
+      resizeEndTimer = window.setTimeout(() => {
+        root.removeAttribute('data-window-resizing');
+      }, 140);
       if (measureFrame) return;
       measureFrame = window.requestAnimationFrame(() => {
         measureFrame = 0;
@@ -986,6 +1086,8 @@ export default function App() {
     return () => {
       observer.disconnect();
       window.cancelAnimationFrame(measureFrame);
+      window.clearTimeout(resizeEndTimer);
+      root.removeAttribute('data-window-resizing');
     };
   }, []);
 
@@ -1008,21 +1110,15 @@ export default function App() {
     return () => {
       active = false;
       unlisten?.();
-      clearTimeout(windowMotionTimer.current);
       clearTimeout(resizeStatusTimer.current);
     };
   }, []);
 
   const toggleMaximize = async () => {
     const appWindow = getCurrentWindow();
-    const direction = isMaximized ? 'restoring' : 'maximizing';
     try {
       await appWindow.toggleMaximize();
       setIsMaximized(await appWindow.isMaximized());
-      clearTimeout(windowMotionTimer.current);
-      setWindowMotion('');
-      requestAnimationFrame(() => setWindowMotion(direction));
-      windowMotionTimer.current = setTimeout(() => setWindowMotion(''), 220);
     } catch (error) {
       console.error('Unable to toggle window size:', error);
     }
@@ -1105,13 +1201,17 @@ export default function App() {
         .window-resize-north-west { top: 0; left: 0; cursor: nw-resize; }
         .window-resize-south-east { bottom: 0; right: 0; cursor: se-resize; }
         .window-resize-south-west { bottom: 0; left: 0; cursor: sw-resize; }
-        @keyframes deadsteam-window-settle {
-          from { opacity: 0.9; transform: scale(0.997); }
-          to { opacity: 1; transform: scale(1); }
+        [data-window-resizing="true"] .app-sidebar,
+        [data-window-resizing="true"] .app-sidebar *,
+        [data-window-resizing="true"] .window-stage,
+        [data-window-resizing="true"] .window-stage * {
+          animation: none !important;
+          transition-duration: 0ms !important;
         }
-        .window-stage[data-window-motion="maximizing"],
-        .window-stage[data-window-motion="restoring"] {
-          animation: deadsteam-window-settle 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+        [data-window-resizing="true"] .app-sidebar {
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+          box-shadow: none !important;
         }
         @media (prefers-reduced-motion: reduce) {
           *, *::before, *::after {
@@ -1123,7 +1223,7 @@ export default function App() {
       `}</style>
 
       {/* Sidebar - Now collapsible */}
-      <aside className={`h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'bg-white/[0.075] backdrop-blur-md border-white/15 shadow-[8px_0_32px_rgba(0,0,0,0.2)]' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
+      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'bg-white/[0.075] backdrop-blur-md border-white/15 shadow-[8px_0_32px_rgba(0,0,0,0.2)]' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
         
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
         <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
@@ -1154,8 +1254,8 @@ export default function App() {
           {/* Left Aligned: Logo & Title */}
           <div className="flex items-center gap-0.5">
             <img 
-              src="https://media.discordapp.net/attachments/1552780483245375619/1564999006721933532/bf940a8a-f683-4056-b0ec-e3972a570bca.png?ex=6ae34e67&is=6ae1fce7&hm=27867ddc79febbd462c378ebacd671afe3ecf50e655a9af784c44bb22ed730e6&=&format=webp&quality=lossless&width=768&height=768" 
-              alt="DeadSteam Logo" 
+              src="/deadsteam-logo.png"
+              alt="DeadSteam emblem"
               className="w-7 h-7 object-contain flex-shrink-0"
             />
             {!sidebarCollapsed && (
@@ -1256,7 +1356,7 @@ export default function App() {
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 h-full min-w-0 overflow-hidden">
 
-        <div className="window-stage absolute inset-0 z-0" data-window-motion={windowMotion}>
+        <div className="window-stage absolute inset-0 z-0">
           {activeTab === 'home' && (
             <HomeView
               featuredGames={featuredGames}
@@ -1269,9 +1369,14 @@ export default function App() {
           )}
           {activeTab === 'search' && <SearchView featuredGames={featuredGames} />}
           {activeTab === 'library' && (
-            <div className="flex items-center justify-center h-full text-gray-500">
-              <h2 className={typeClass('title')}>Library View (Coming Soon)</h2>
-            </div>
+            <LibraryView
+              featuredGames={featuredGames}
+              libraryGameIds={libraryGameIds}
+              runningGameIds={runningGameIds}
+              onToggleRunning={toggleRunning}
+              onToggleLibrary={toggleLibrary}
+              onGoHome={() => setActiveTab('home')}
+            />
           )}
           {activeTab === 'settings' && <SettingsView frostedSidebar={frostedSidebar} onFrostedSidebarChange={setFrostedSidebar} />}
         </div>
