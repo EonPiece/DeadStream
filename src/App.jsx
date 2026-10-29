@@ -937,6 +937,33 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         decoding="async"
                         className="h-full w-full object-cover"
                       />
+                      <details
+                        className="absolute left-2 top-2 z-10"
+                        onBlur={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                        }}
+                      >
+                        <summary
+                          aria-label={`More options for ${game.title}`}
+                          title="More options"
+                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        >
+                          <MoreHorizontal size={19} />
+                        </summary>
+                        <div className="absolute left-0 top-full mt-1 min-w-[11rem] overflow-hidden rounded-md border border-white/10 bg-[#242424] p-1 shadow-xl">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              onToggleLibrary(game.appId);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                          >
+                            <X size={14} />
+                            Remove from library
+                          </button>
+                        </div>
+                      </details>
                       <button
                         type="button"
                         onClick={() => onToggleLibrary(game.appId)}
@@ -947,7 +974,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         <X size={15} />
                       </button>
                     </div>
-                    <div className="flex min-h-[112px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
+                    <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
                       <div className="min-w-0">
                         <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#b8dc83]' : 'text-gray-100'}`} title={game.title}>
                           {game.title}
@@ -956,44 +983,15 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                           {game.playtime} played
                         </p>
                       </div>
-                      <div className="relative flex flex-shrink-0 flex-col items-center gap-2">
-                        <details
-                          className="relative"
-                          onBlur={(event) => {
-                            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                          }}
-                        >
-                          <summary
-                            aria-label={`More options for ${game.title}`}
-                            title="More options"
-                            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] [&::-webkit-details-marker]:hidden"
-                          >
-                            <MoreHorizontal size={18} />
-                          </summary>
-                          <div className="absolute bottom-full right-0 z-20 mb-1 min-w-[11rem] overflow-hidden rounded-md border border-white/10 bg-[#242424] p-1 shadow-xl">
-                            <button
-                              type="button"
-                              onClick={(event) => {
-                                event.currentTarget.closest('details').open = false;
-                                onToggleLibrary(game.appId);
-                              }}
-                              className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
-                            >
-                              <X size={14} />
-                              Remove from library
-                            </button>
-                          </div>
-                        </details>
-                        <button
-                          type="button"
-                          onClick={() => onToggleRunning(game.appId)}
-                          aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                          title={isRunning ? 'Stop game' : 'Launch game'}
-                          className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'border-[#cc5a5a]/40 bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'border-white/10 bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
-                        >
-                          {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleRunning(game.appId)}
+                        aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                        title={isRunning ? 'Stop game' : 'Launch game'}
+                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'border-[#cc5a5a]/40 bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'border-white/10 bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
+                      >
+                        {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
+                      </button>
                     </div>
                   </article>
                 );
