@@ -563,7 +563,7 @@ const SearchView = ({ featuredGames }) => {
         {/* Results Area */}
         <div className={`w-full transition-opacity duration-150 ${isFilterOpen ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
           {results.length > 0 && (
-            <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
+            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 min-[1400px]:grid-cols-4 min-[1750px]:grid-cols-5 sm:gap-6 xl:gap-8">
               {results.map(game => (
                 <article
                   key={game.id}
@@ -947,7 +947,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         <X size={15} />
                       </button>
                     </div>
-                    <div className="flex min-h-[76px] items-center justify-between gap-3 border-t border-white/10 px-3 py-3">
+                    <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
                       <div className="min-w-0">
                         <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#b8dc83]' : 'text-gray-100'}`} title={game.title}>
                           {game.title}
@@ -961,10 +961,9 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         onClick={() => onToggleRunning(game.appId)}
                         aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
                         title={isRunning ? 'Stop game' : 'Launch game'}
-                        className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-2 rounded-none bg-[#f2f2f2] px-3 text-xs font-semibold text-[#171717] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b]"
+                        className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-none bg-[#f2f2f2] text-[#171717] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b]"
                       >
-                        {isRunning ? <X size={14} strokeWidth={2.2} /> : <Play size={13} fill="currentColor" strokeWidth={0} />}
-                        <span>{isRunning ? 'Stop' : 'Launch'}</span>
+                        {isRunning ? <X size={18} strokeWidth={2.2} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
                       </button>
                     </div>
                   </article>
