@@ -585,7 +585,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
                       onClick={() => onToggleLibrary(game.appId)}
                       aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
                       title={isInLibrary ? 'Remove from library' : 'Add to library'}
-                      className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
+                      className={`absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
                     >
                       {isInLibrary ? <Minus size={14} strokeWidth={2.4} /> : <Plus size={15} strokeWidth={2.2} />}
                     </button>
