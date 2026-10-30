@@ -181,7 +181,7 @@ const getSteamHeaderImage = (appId) =>
   `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
 
 const FALLBACK_GAMES = [
-  { appId: 1144200, name: "Ready or Not", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
+  { appId: 1144200, name: "Ready or Not", developer: "VOID Interactive", publisher: "VOID Interactive", releaseDate: "Dec 13, 2023", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
   { appId: 4115450, name: "Phantom Blade Zero", genres: ["Action", "RPG"], playtime: "18.2 hrs", players: ["Single player"], playState: ["Installed locally", "Played"], features: ["Achievements"], hardware: ["Controller Preferred"], description: "A fast, cinematic action RPG set in a world of martial arts and mystery." },
   { appId: 2417610, name: "METAL GEAR SOLID Δ: SNAKE EATER", genres: ["Action", "Adventure"], playtime: "36.8 hrs", players: ["Single player"], playState: ["Ready to play", "Unplayed"], features: ["Achievements"], hardware: ["Full Controller Support"], description: "A remake of the origin story of Big Boss, set in a jungle survival mission." },
   { appId: 287700, name: "METAL GEAR SOLID V: THE PHANTOM PAIN", genres: ["Action", "Adventure"], playtime: "91.4 hrs", players: ["Single player", "Multiplayer"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "A sprawling open-world stealth action game from Hideo Kojima." },
@@ -325,9 +325,9 @@ const loadLastPlayedAt = () => {
 };
 
 const formatLastPlayed = (timestamp) => {
-  if (!timestamp) return 'Not yet played';
+  if (!timestamp) return 'Not recorded';
   const playedOn = new Date(Number(timestamp));
-  if (Number.isNaN(playedOn.getTime())) return 'Not yet played';
+  if (Number.isNaN(playedOn.getTime())) return 'Not recorded';
   const today = new Date();
   if (playedOn.toDateString() === today.toDateString()) return 'Today';
   return playedOn.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -1154,11 +1154,17 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, la
   const isInLibrary = libraryGameIds.has(game.appId);
   const isFavorite = favoriteGameIds.has(game.appId);
   const gameCollections = collections.filter((collection) => collection.gameIds.includes(game.appId));
-  const information = [
-    { icon: Tags, label: 'Genres', values: game.genres || [] },
-    { icon: Users, label: 'Players', values: game.players || [] },
-    { icon: BadgeCheck, label: 'Features', values: game.features || [] },
-    { icon: Gamepad2, label: 'Controller', values: game.hardware || [] },
+  const identityDetails = game.developer || game.publisher || game.releaseDate
+    ? [
+        { label: 'Developer', value: game.developer },
+        { label: 'Publisher', value: game.publisher },
+        { label: 'Release date', value: game.releaseDate },
+      ].filter(({ value }) => value)
+    : [{ label: 'Genres', value: game.genres?.join(' · ') || 'Not listed' }];
+  const capabilities = [
+    ...(game.players || []).map((label) => ({ icon: Users, label })),
+    ...(game.features || []).map((label) => ({ icon: BadgeCheck, label })),
+    ...(game.hardware || []).map((label) => ({ icon: Gamepad2, label })),
   ];
 
   useEffect(() => {
@@ -1406,7 +1412,6 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, la
                   {isRunning ? 'Stop game' : 'Launch'}
                 </button>
                 <div className="flex items-center gap-2.5">
-                  <Clock3 size={21} className="flex-shrink-0 text-gray-400" />
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-gray-400">Last played</p>
                     <p className="text-sm font-medium text-gray-200">{formatLastPlayed(lastPlayedAt?.[game.appId])}</p>
@@ -1453,23 +1458,31 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, la
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 xl:grid-cols-1">
-                {information.slice(0, 2).map(({ icon: Icon, label, values }) => (
-                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 xl:first:border-t-0 xl:first:pt-0">
-                    <p className="flex items-center gap-2 text-xs font-semibold text-gray-400"><Icon size={15} className="text-gray-500" />{label}</p>
-                    <p className="mt-1.5 text-sm leading-relaxed text-gray-200">{values.join(' · ') || 'Not listed'}</p>
+              <dl className="divide-y divide-white/10">
+                {identityDetails.map(({ label, value }) => (
+                  <div key={label} className="py-2.5 first:pt-0">
+                    <dt className="text-xs font-medium text-gray-400">{label}</dt>
+                    <dd className="mt-1 text-sm leading-relaxed text-gray-200">{value}</dd>
                   </div>
                 ))}
-              </div>
+                {gameCollections.length > 0 && (
+                  <div className="py-2.5">
+                    <dt className="text-xs font-medium text-gray-400">Collections</dt>
+                    <dd className="mt-1 flex flex-wrap gap-1.5">
+                      {gameCollections.map((collection) => <span key={collection.id} className="border border-white/10 px-2 py-0.5 text-xs text-gray-300">{collection.name}</span>)}
+                    </dd>
+                  </div>
+                )}
+              </dl>
 
-              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 xl:grid-cols-1">
-                {information.slice(2).map(({ icon: Icon, label, values }) => (
-                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 xl:first:border-t-0 xl:first:pt-0">
-                    <p className="flex items-center gap-2 text-xs font-semibold text-gray-400"><Icon size={15} className="text-gray-500" />{label}</p>
-                    <p className="mt-1.5 text-sm leading-relaxed text-gray-200">{values.join(' · ') || 'Not listed'}</p>
-                  </div>
+              <ul aria-label="Game features and support" className="space-y-3">
+                {capabilities.map(({ icon: Icon, label }, index) => (
+                  <li key={`${label}-${index}`} className="flex items-center gap-2.5 text-sm text-gray-300">
+                    <Icon size={17} className="flex-shrink-0 text-gray-400" />
+                    <span>{label}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           </section>
         )}
