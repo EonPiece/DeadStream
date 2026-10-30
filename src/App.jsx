@@ -310,6 +310,29 @@ const loadGameCollections = () => {
   return DEFAULT_GAME_COLLECTIONS;
 };
 
+const loadLastPlayedAt = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      return Object.fromEntries(
+        Object.entries(saved).filter(([appId, timestamp]) => KNOWN_GAME_IDS.has(Number(appId)) && Number.isFinite(Number(timestamp))),
+      );
+    }
+  } catch {
+    // Last-played labels are optional; empty state is used if storage is unavailable.
+  }
+  return {};
+};
+
+const formatLastPlayed = (timestamp) => {
+  if (!timestamp) return 'Not yet played';
+  const playedOn = new Date(Number(timestamp));
+  if (Number.isNaN(playedOn.getTime())) return 'Not yet played';
+  const today = new Date();
+  if (playedOn.toDateString() === today.toDateString()) return 'Today';
+  return playedOn.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+
 const useOverlayScrollbar = (scrollRef) => {
   const trackRef = useRef(null);
   const thumbRef = useRef(null);
@@ -1116,7 +1139,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
   );
 };
 
-const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, runningGameIds, onBack, onToggleRunning, onToggleLibrary, onToggleFavorite, onToggleCollection, onCreateCollection, sidebarInset = false }) => {
+const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, lastPlayedAt, runningGameIds, onBack, onToggleRunning, onToggleLibrary, onToggleFavorite, onToggleCollection, onCreateCollection, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const menuRef = useRef(null);
   const settingsButtonRef = useRef(null);
@@ -1132,6 +1155,7 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, ru
   const isFavorite = favoriteGameIds.has(game.appId);
   const gameCollections = collections.filter((collection) => collection.gameIds.includes(game.appId));
   const information = [
+    { icon: Tags, label: 'Genres', values: game.genres || [] },
     { icon: Users, label: 'Players', values: game.players || [] },
     { icon: BadgeCheck, label: 'Features', values: game.features || [] },
     { icon: Gamepad2, label: 'Controller', values: game.hardware || [] },
@@ -1233,19 +1257,8 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, ru
           </button>
         </section>
 
-        <section className="relative z-10 border-y border-white/10 bg-[#161616]" aria-labelledby="game-detail-title">
-          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative min-h-[182px] px-4 pb-5 pt-[54px] sm:min-h-[164px] sm:px-6 sm:py-5">
-            <div className="absolute -top-10 left-4 w-[104px] overflow-hidden rounded-sm border border-white/15 bg-[#161616] shadow-2xl sm:-top-[72px] sm:left-6 sm:w-[164px]">
-              <img
-                src={game.localPoster || game.poster || game.image}
-                onError={(event) => handleGameImageError(event, game)}
-                alt={`${game.title} poster`}
-                loading="lazy"
-                decoding="async"
-                className="aspect-[3/4] w-full object-cover"
-              />
-            </div>
-
+        <section className="relative z-10 border-y border-white/10 bg-[#161616]" aria-label={`${game.title} library actions`}>
+          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative flex min-h-[92px] items-center px-4 py-3 sm:min-h-[82px] sm:px-6">
             <div className="absolute right-4 top-3 z-30 flex items-center gap-2 sm:right-6 sm:top-4" ref={menuRef}>
               <button
                 ref={settingsButtonRef}
@@ -1382,61 +1395,76 @@ const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, ru
               )}
             </div>
 
-            <div className="min-w-0 pl-[124px] pr-2 sm:pl-[190px] sm:pr-40">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-                <h1 id="game-detail-title" className={`${typeClass('title')} min-w-0 text-white sm:text-2xl`}>
-                  {game.title}
-                </h1>
-                <span className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold ${isRunning ? 'border-[#739a49]/40 bg-[#739a49]/15 text-[#90bf5c]' : isInLibrary ? 'border-white/10 bg-white/[0.06] text-gray-300' : 'border-white/10 text-gray-400'}`}>
-                  {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-[#90bf5c]" />}
-                  {isRunning ? 'Running' : isInLibrary ? 'In library' : 'Not in library'}
-                </span>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-7 gap-y-3 pr-36 sm:pr-40">
                 <button
                   type="button"
                   onClick={() => onToggleRunning(game.appId)}
                   aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                  className={`inline-flex h-10 flex-shrink-0 items-center gap-2 rounded-sm px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white'}`}
+                  className={`inline-flex h-12 min-w-[190px] flex-shrink-0 items-center gap-2.5 rounded-sm px-5 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white'}`}
                 >
-                  {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={15} fill="currentColor" strokeWidth={0} />}
-                  {isRunning ? 'Stop game' : 'Launch game'}
+                  {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
+                  {isRunning ? 'Stop game' : 'Launch'}
                 </button>
+                <div className="flex items-center gap-2.5">
+                  <Clock3 size={21} className="flex-shrink-0 text-gray-400" />
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-gray-400">Last played</p>
+                    <p className="text-sm font-medium text-gray-200">{formatLastPlayed(lastPlayedAt?.[game.appId])}</p>
+                  </div>
+                </div>
                 <div className="flex items-center gap-2.5">
                   <Clock3 size={19} className="flex-shrink-0 text-gray-400" />
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-gray-400">Play time</p>
-                    <p className="text-xs font-medium text-gray-200">{game.playtime || 'Not recorded'}</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-gray-400">Play time</p>
+                    <p className="text-sm font-medium text-gray-200">{game.playtime || 'Not recorded'}</p>
                   </div>
                 </div>
-              </div>
             </div>
           </div>
         </section>
 
         {showGameDetails && (
           <section id="game-detail-info" aria-label={`${game.title} information`} className="border-b border-white/10 bg-[#161616]">
-            <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full grid-cols-1 gap-7 px-5 py-6 sm:px-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(260px,0.9fr)] lg:gap-10">
+            <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full grid-cols-1 items-start gap-6 px-5 py-4 sm:px-6 md:grid-cols-[128px_minmax(0,1fr)] xl:grid-cols-[136px_minmax(280px,1.3fr)_minmax(190px,0.85fr)_minmax(220px,0.9fr)] xl:gap-8">
+              <img
+                src={game.localPoster || game.poster || game.image}
+                onError={(event) => handleGameImageError(event, game)}
+                alt={`${game.title} poster`}
+                loading="lazy"
+                decoding="async"
+                className="mx-auto aspect-[2/3] w-[136px] border border-white/10 object-cover shadow-lg md:mx-0"
+              />
+
               <div className="min-w-0">
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">About this game</p>
-                <p className="max-w-4xl text-sm leading-6 text-gray-300">{game.description}</p>
-                <div className="mt-5">
-                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">Collections</p>
-                  {gameCollections.length ? (
-                    <div className="flex flex-wrap gap-2">
-                      {gameCollections.map((collection) => (
-                        <span key={collection.id} className="inline-flex items-center border border-white/10 px-2.5 py-1 text-xs text-gray-300">{collection.name}</span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-gray-500">No collection groups yet. Use the settings menu to add one.</p>
-                  )}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 id="game-detail-title" className={`${typeClass('title')} min-w-0 text-white`}>{game.title}</h1>
+                  <span className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold ${isRunning ? 'border-[#739a49]/40 bg-[#739a49]/15 text-[#90bf5c]' : isInLibrary ? 'border-white/10 bg-white/[0.06] text-gray-300' : 'border-white/10 text-gray-400'}`}>
+                    {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-[#90bf5c]" />}
+                    {isRunning ? 'Running' : isInLibrary ? 'In library' : 'Not in library'}
+                  </span>
                 </div>
+                <p className="mt-3 max-w-4xl text-sm leading-6 text-gray-300">{game.description}</p>
+                {gameCollections.length > 0 && (
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    {gameCollections.map((collection) => (
+                      <span key={collection.id} className="inline-flex items-center border border-white/10 px-2.5 py-1 text-xs text-gray-300">{collection.name}</span>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 lg:grid-cols-1">
-                {information.map(({ icon: Icon, label, values }) => (
-                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 lg:first:border-t-0 lg:first:pt-0">
+
+              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 xl:grid-cols-1">
+                {information.slice(0, 2).map(({ icon: Icon, label, values }) => (
+                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 xl:first:border-t-0 xl:first:pt-0">
+                    <p className="flex items-center gap-2 text-xs font-semibold text-gray-400"><Icon size={15} className="text-gray-500" />{label}</p>
+                    <p className="mt-1.5 text-sm leading-relaxed text-gray-200">{values.join(' · ') || 'Not listed'}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 xl:grid-cols-1">
+                {information.slice(2).map(({ icon: Icon, label, values }) => (
+                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 xl:first:border-t-0 xl:first:pt-0">
                     <p className="flex items-center gap-2 text-xs font-semibold text-gray-400"><Icon size={15} className="text-gray-500" />{label}</p>
                     <p className="mt-1.5 text-sm leading-relaxed text-gray-200">{values.join(' · ') || 'Not listed'}</p>
                   </div>
@@ -1592,6 +1620,7 @@ export default function App() {
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
   const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
   const [collections, setCollections] = useState(loadGameCollections);
+  const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [selectedGameId, setSelectedGameId] = useState(null);
   const featuredGames = REAL_GAME_FALLBACK;
   const newsItems = DEADSTEAM_NEWS_ITEMS;
@@ -1719,15 +1748,22 @@ export default function App() {
     catch { /* Keep collection controls usable for this session if storage is unavailable. */ }
   }, [collections]);
 
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:last-played', JSON.stringify(lastPlayedAt)); }
+    catch { /* Keep last-played labels usable for this session if storage is unavailable. */ }
+  }, [lastPlayedAt]);
+
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
   const toggleRunning = (appId) => {
+    const isLaunching = !runningGameIds.has(appId);
     setRunningGameIds((current) => {
       const next = new Set(current);
       if (next.has(appId)) next.delete(appId);
       else next.add(appId);
       return next;
     });
+    if (isLaunching) setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
   };
   const toggleLibrary = (appId) => {
     setLibraryGameIds((current) => {
@@ -1962,6 +1998,7 @@ export default function App() {
                 libraryGameIds={libraryGameIds}
                 favoriteGameIds={favoriteGameIds}
                 collections={collections}
+                lastPlayedAt={lastPlayedAt}
                 runningGameIds={runningGameIds}
                 onBack={() => setSelectedGameId(null)}
                 onToggleRunning={toggleRunning}
