@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Users, Gamepad2, Tags, BadgeCheck } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 
@@ -949,7 +949,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onOpenGame, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
@@ -975,14 +975,23 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                 return (
                   <article key={game.id} className="group min-w-0 overflow-hidden rounded-sm bg-[#1b1b1b] shadow-xl">
                     <div className="relative aspect-[3/4] overflow-hidden bg-[#111]">
-                      <img
-                        src={game.poster || game.image}
-                        onError={(event) => handleGameImageError(event, game)}
-                        alt={game.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={(event) => { if (event.detail === 0) onOpenGame(game); }}
+                        onDoubleClick={() => onOpenGame(game)}
+                        aria-label={`Double-click to view ${game.title} details`}
+                        title={`Double-click to view ${game.title} details`}
+                        className="absolute inset-0 z-0 block h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80"
+                      >
+                        <img
+                          src={game.poster || game.image}
+                          onError={(event) => handleGameImageError(event, game)}
+                          alt={game.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
                       <details
                         className="absolute left-2 top-2 z-10"
                         onBlur={(event) => {
@@ -1022,8 +1031,16 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                     </div>
                     <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
                       <div className="min-w-0">
-                        <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-gray-100'}`} title={game.title}>
-                          {game.title}
+                        <h2 className={`${typeClass('body')} min-w-0 font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-gray-100'}`}>
+                          <button
+                            type="button"
+                            onClick={() => onOpenGame(game)}
+                            aria-label={`Open ${game.title} details`}
+                            className="group/title flex max-w-full items-center gap-1 text-left transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                          >
+                            <span className="truncate" title={game.title}>{game.title}</span>
+                            <ChevronRight size={15} className="flex-shrink-0 text-gray-500 transition-transform duration-150 group-hover/title:translate-x-0.5 group-hover/title:text-gray-200" />
+                          </button>
                         </h2>
                         <p className={`${typeClass('micro')} mt-1 truncate text-gray-400`}>
                           {game.playtime} played
@@ -1054,6 +1071,123 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
               </p>
             </div>
           )}
+        </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};
+
+const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const isRunning = runningGameIds.has(game.appId);
+  const isInLibrary = libraryGameIds.has(game.appId);
+  const details = [
+    { icon: Tags, label: 'Genres', value: game.genres?.join(' · ') || 'Not listed' },
+    { icon: Users, label: 'Players', value: game.players?.join(' · ') || 'Not listed' },
+    { icon: Gamepad2, label: 'Controller', value: game.hardware?.join(' · ') || 'Not listed' },
+    { icon: BadgeCheck, label: 'Features', value: game.features?.join(' · ') || 'Not listed' },
+  ];
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
+      <div ref={pageScrollRef} className="h-full overflow-y-auto pb-10">
+        <section className="relative isolate h-[min(390px,48vh)] min-h-[310px] overflow-hidden bg-[#202020] sm:min-h-[360px]" aria-labelledby="game-detail-title">
+          <img
+            src={game.localBackground || game.image}
+            onError={(event) => handleGameImageError(event, game)}
+            alt=""
+            aria-hidden="true"
+            decoding="async"
+            fetchPriority="high"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+          <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-[#161616]/35 via-transparent to-transparent" />
+          <div aria-hidden="true" className="frosted-fade detail-frosted-fade" />
+
+          <button
+            type="button"
+            onClick={onBack}
+            style={sidebarInset ? { left: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined}
+            className="absolute left-5 top-14 z-20 inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-[#1b1d1e]/55 px-3 text-sm font-medium text-gray-100 backdrop-blur-md transition-colors hover:bg-[#1b1d1e]/75 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:top-16"
+          >
+            <ArrowLeft size={16} />
+            <span>Back to library</span>
+          </button>
+
+          <div style={sidebarInset ? { left: 'var(--sidebar-width)' } : undefined} className="absolute bottom-0 left-0 z-10 max-w-3xl px-5 pb-7 pt-16 sm:px-8 sm:pb-9">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-200/80">Game details</p>
+            <h1 id="game-detail-title" className={`${typeClass('display')} max-w-3xl text-white drop-shadow-lg sm:text-5xl`}>
+              {game.title}
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-100 drop-shadow-md sm:text-base">{game.description}</p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onToggleRunning(game.appId)}
+                aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                className={`inline-flex h-11 items-center gap-2.5 rounded-md px-5 text-sm font-semibold shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white'}`}
+              >
+                {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" strokeWidth={0} />}
+                {isRunning ? 'Stop game' : 'Launch game'}
+              </button>
+              <span className={`inline-flex h-9 items-center rounded-full border border-white/15 bg-[#1b1d1e]/45 px-3 text-xs font-medium backdrop-blur-sm ${isRunning ? 'text-[#83bb4b]' : 'text-gray-100'}`}>
+                {isRunning ? 'Running' : isInLibrary ? 'In your library' : 'Not in your library'}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1.5rem' } : undefined} className="mx-auto grid max-w-[1400px] grid-cols-1 gap-8 px-5 pt-7 sm:px-8 sm:pt-9 md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
+          <aside className="mx-auto w-full max-w-[220px] md:mx-0">
+            <div className="overflow-hidden rounded-sm bg-[#202020] shadow-xl">
+              <img
+                src={game.localPoster || game.poster || game.image}
+                onError={(event) => handleGameImageError(event, game)}
+                alt={`${game.title} poster`}
+                loading="lazy"
+                decoding="async"
+                className="aspect-[3/4] w-full object-cover"
+              />
+            </div>
+            <div className="mt-4 border-t border-white/10 pt-4">
+              <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">
+                <Clock3 size={14} /> Total playtime
+              </p>
+              <p className="mt-1 text-lg font-semibold text-gray-100">{game.playtime || 'No playtime recorded'}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleLibrary(game.appId)}
+              aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
+              className={`mt-4 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isInLibrary ? 'border-white/10 text-gray-300 hover:border-white/20 hover:bg-white/[0.06] hover:text-white' : 'border-white/15 bg-white/[0.06] text-white hover:bg-white/10'}`}
+            >
+              {isInLibrary ? <Minus size={15} /> : <Plus size={15} />}
+              {isInLibrary ? 'Remove from library' : 'Add to library'}
+            </button>
+          </aside>
+
+          <div className="min-w-0">
+            <section aria-labelledby="about-game-heading">
+              <h2 id="about-game-heading" className={`${typeClass('title')} text-white`}>About this game</h2>
+              <p className="mt-3 max-w-4xl text-sm leading-7 text-gray-300">{game.description}</p>
+            </section>
+
+            <section aria-labelledby="game-info-heading" className="mt-8">
+              <h2 id="game-info-heading" className={`${typeClass('title')} text-white`}>Game information</h2>
+              <dl className="mt-2 grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+                {details.map(({ icon: Icon, label, value }) => (
+                  <div key={label} className="border-t border-white/10 py-4">
+                    <dt className="flex items-center gap-2 text-xs font-semibold text-gray-400">
+                      <Icon size={15} className="text-gray-500" /> {label}
+                    </dt>
+                    <dd className="mt-2 text-sm leading-relaxed text-gray-200">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </div>
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
@@ -1186,11 +1320,17 @@ export default function App() {
   const [reduceMotion, setReduceMotion] = useState(() => loadBooleanPreference('deadsteam:reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
+  const [selectedGameId, setSelectedGameId] = useState(null);
   const featuredGames = REAL_GAME_FALLBACK;
   const newsItems = DEADSTEAM_NEWS_ITEMS;
   
   const appRootRef = useRef(null);
   const resizeStatusTimer = useRef(null);
+
+  const navigateToTab = (tab) => {
+    setActiveTab(tab);
+    setSelectedGameId(null);
+  };
 
   useEffect(() => {
     const root = appRootRef.current;
@@ -1408,7 +1548,7 @@ export default function App() {
         </div>
 
         {/* Navigation hover updates stay inside this small component instead of rerendering the whole app. */}
-        <SidebarNavigation activeTab={activeTab} setActiveTab={setActiveTab} sidebarCollapsed={sidebarCollapsed} />
+        <SidebarNavigation activeTab={activeTab} setActiveTab={navigateToTab} sidebarCollapsed={sidebarCollapsed} />
 
         {/* Content Below Nav */}
         <div className="flex-1 px-3 overflow-hidden">
@@ -1464,7 +1604,7 @@ export default function App() {
           <div className="px-3">
             <button
               type="button"
-              onClick={() => { setActiveTab('settings'); hover.handlers.onMouseLeave(); }}
+              onClick={() => { navigateToTab('settings'); hover.handlers.onMouseLeave(); }}
               title={sidebarCollapsed ? 'Settings' : undefined}
               className={`w-full flex items-center rounded-lg transition-colors group ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'settings' ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/10 hover:text-white'}`}
             >
@@ -1501,14 +1641,27 @@ export default function App() {
             />
           )}
           {activeTab === 'library' && (
-            <LibraryView
-              featuredGames={featuredGames}
-              libraryGameIds={libraryGameIds}
-              runningGameIds={runningGameIds}
-              onToggleRunning={toggleRunning}
-              onToggleLibrary={toggleLibrary}
-              sidebarInset={frostedSidebar}
-            />
+            selectedGameId ? (
+              <GameDetailView
+                game={featuredGames.find((game) => game.appId === selectedGameId) || featuredGames[0]}
+                libraryGameIds={libraryGameIds}
+                runningGameIds={runningGameIds}
+                onBack={() => setSelectedGameId(null)}
+                onToggleRunning={toggleRunning}
+                onToggleLibrary={toggleLibrary}
+                sidebarInset={frostedSidebar}
+              />
+            ) : (
+              <LibraryView
+                featuredGames={featuredGames}
+                libraryGameIds={libraryGameIds}
+                runningGameIds={runningGameIds}
+                onToggleRunning={toggleRunning}
+                onToggleLibrary={toggleLibrary}
+                onOpenGame={(game) => setSelectedGameId(game.appId)}
+                sidebarInset={frostedSidebar}
+              />
+            )
           )}
           {activeTab === 'settings' && (
             <SettingsView
