@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Users, Gamepad2, Tags, BadgeCheck } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Users, Gamepad2, Tags, BadgeCheck, Info, Heart, Trash2 } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 
@@ -270,6 +270,44 @@ const loadLibraryGameIds = () => {
     // Keep the default collection available if local storage is unavailable or malformed.
   }
   return new Set([1144200]);
+};
+
+const loadFavoriteGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:favorites') || 'null');
+    if (Array.isArray(saved)) {
+      return new Set(saved.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)));
+    }
+  } catch {
+    // Keep the default favorite available if local storage is unavailable or malformed.
+  }
+  return new Set([1144200]);
+};
+
+const DEFAULT_GAME_COLLECTIONS = [
+  { id: 'backlog', name: 'Backlog', gameIds: [] },
+  { id: 'playing', name: 'Currently Playing', gameIds: [] },
+  { id: 'completed', name: 'Completed', gameIds: [] },
+];
+
+const loadGameCollections = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:collections') || 'null');
+    if (Array.isArray(saved)) {
+      return saved
+        .filter((collection) => collection && typeof collection.name === 'string' && collection.name.trim())
+        .map((collection, index) => ({
+          id: String(collection.id || `collection-${index}`),
+          name: collection.name.trim().slice(0, 32),
+          gameIds: Array.isArray(collection.gameIds)
+            ? [...new Set(collection.gameIds.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)))]
+            : [],
+        }));
+    }
+  } catch {
+    // Use the default groups if local storage is unavailable or malformed.
+  }
+  return DEFAULT_GAME_COLLECTIONS;
 };
 
 const useOverlayScrollbar = (scrollRef) => {
@@ -1078,32 +1116,94 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
   );
 };
 
-const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
+const GameDetailView = ({ game, libraryGameIds, favoriteGameIds, collections, runningGameIds, onBack, onToggleRunning, onToggleLibrary, onToggleFavorite, onToggleCollection, onCreateCollection, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
-  const [activeSection, setActiveSection] = useState('overview');
+  const menuRef = useRef(null);
+  const settingsButtonRef = useRef(null);
+  const [showGameDetails, setShowGameDetails] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [openSubmenu, setOpenSubmenu] = useState(null);
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const isRunning = runningGameIds.has(game.appId);
   const isInLibrary = libraryGameIds.has(game.appId);
-  const details = [
-    { icon: Tags, label: 'Genres', value: game.genres?.join(' · ') || 'Not listed' },
-    { icon: Users, label: 'Players', value: game.players?.join(' · ') || 'Not listed' },
-    { icon: Gamepad2, label: 'Controller', value: game.hardware?.join(' · ') || 'Not listed' },
-    { icon: BadgeCheck, label: 'Features', value: game.features?.join(' · ') || 'Not listed' },
+  const isFavorite = favoriteGameIds.has(game.appId);
+  const gameCollections = collections.filter((collection) => collection.gameIds.includes(game.appId));
+  const information = [
+    { icon: Users, label: 'Players', values: game.players || [] },
+    { icon: BadgeCheck, label: 'Features', values: game.features || [] },
+    { icon: Gamepad2, label: 'Controller', values: game.hardware || [] },
   ];
-  const railStats = [
-    { icon: Clock3, label: 'Play time', value: game.playtime || 'Not recorded' },
-    { icon: Users, label: 'Players', value: game.players?.join(' · ') || 'Not listed' },
-    { icon: Tags, label: 'Genres', value: game.genres?.join(' · ') || 'Not listed' },
-  ];
-  const jumpToSection = (section) => {
-    const id = section === 'overview' ? 'game-overview' : section === 'about' ? 'game-about' : 'game-details';
-    const scroller = pageScrollRef.current;
-    const target = scroller?.querySelector(`#${id}`);
-    if (!scroller || !target) return;
-    setActiveSection(section);
-    const scrollTop = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
-    const reduceMotion = document.documentElement.dataset.reduceMotion === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    scroller.scrollTo({ top: Math.max(0, scrollTop), behavior: reduceMotion ? 'auto' : 'smooth' });
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (!menuRef.current?.contains(event.target)) {
+        setMenuOpen(false);
+        setOpenSubmenu(null);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setOpenSubmenu(null);
+        settingsButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [menuOpen]);
+
+  const scrollToDetails = () => {
+    requestAnimationFrame(() => {
+      const scroller = pageScrollRef.current;
+      const target = scroller?.querySelector('#game-detail-info');
+      if (!scroller || !target) return;
+      const offset = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const reduceMotion = document.documentElement.dataset.reduceMotion === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scroller.scrollTo({ top: scroller.scrollTop + offset, behavior: reduceMotion ? 'auto' : 'smooth' });
+    });
+  };
+
+  const toggleGameDetails = () => {
+    if (!showGameDetails) {
+      setShowGameDetails(true);
+      scrollToDetails();
+    } else {
+      setShowGameDetails(false);
+    }
+  };
+
+  const openProperties = () => {
+    setMenuOpen(false);
+    setOpenSubmenu(null);
+    if (!showGameDetails) setShowGameDetails(true);
+    scrollToDetails();
+  };
+
+  const createCollection = (event) => {
+    event.preventDefault();
+    const name = newCollectionName.trim();
+    if (!name) return;
+    onCreateCollection(game.appId, name);
+    setNewCollectionName('');
+    setCreatingCollection(false);
+    setOpenSubmenu(null);
+    setMenuOpen(false);
+  };
+
+  const finishUninstall = () => {
+    if (isRunning) onToggleRunning(game.appId);
+    if (isInLibrary) onToggleLibrary(game.appId);
+    setConfirmUninstall(false);
+    setMenuOpen(false);
+    setOpenSubmenu(null);
   };
 
   return (
@@ -1133,9 +1233,9 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
           </button>
         </section>
 
-        <section className="relative z-10 border-y border-white/10 bg-[#252729]/95 shadow-[0_10px_32px_rgba(0,0,0,0.2)] backdrop-blur-xl" aria-labelledby="game-detail-title">
-          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative min-h-[150px] px-4 py-5 sm:min-h-[164px] sm:px-6">
-            <div className="absolute -top-10 left-4 w-[104px] overflow-hidden rounded-sm border border-white/15 bg-[#171819] shadow-2xl sm:-top-[72px] sm:left-6 sm:w-[164px]">
+        <section className="relative z-10 border-y border-white/10 bg-[#161616]" aria-labelledby="game-detail-title">
+          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative min-h-[182px] px-4 pb-5 pt-[54px] sm:min-h-[164px] sm:px-6 sm:py-5">
+            <div className="absolute -top-10 left-4 w-[104px] overflow-hidden rounded-sm border border-white/15 bg-[#161616] shadow-2xl sm:-top-[72px] sm:left-6 sm:w-[164px]">
               <img
                 src={game.localPoster || game.poster || game.image}
                 onError={(event) => handleGameImageError(event, game)}
@@ -1146,7 +1246,143 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
               />
             </div>
 
-            <div className="min-w-0 pl-[124px] sm:pl-[190px]">
+            <div className="absolute right-4 top-3 z-30 flex items-center gap-2 sm:right-6 sm:top-4" ref={menuRef}>
+              <button
+                ref={settingsButtonRef}
+                type="button"
+                onClick={() => { setMenuOpen((open) => !open); setOpenSubmenu(null); }}
+                aria-label="Game settings"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title="Game settings"
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#303234] text-gray-300 transition-colors hover:bg-[#3c3e40] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${menuOpen ? 'bg-[#3c3e40] text-white' : ''}`}
+              >
+                <Settings size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={toggleGameDetails}
+                aria-label={showGameDetails ? 'Hide game details' : 'Show game details'}
+                aria-expanded={showGameDetails}
+                aria-controls={showGameDetails ? 'game-detail-info' : undefined}
+                title={showGameDetails ? 'Hide game details' : 'Show game details'}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#303234] text-gray-300 transition-colors hover:bg-[#3c3e40] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${showGameDetails ? 'bg-[#3c3e40] text-white' : ''}`}
+              >
+                <Info size={19} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(game.appId)}
+                aria-label={isFavorite ? `Remove ${game.title} from favorites` : `Add ${game.title} to favorites`}
+                aria-pressed={isFavorite}
+                title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#303234] transition-colors hover:bg-[#3c3e40] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isFavorite ? 'text-white' : 'text-gray-300 hover:text-white'}`}
+              >
+                <Heart size={18} fill={isFavorite ? 'currentColor' : 'none'} />
+              </button>
+
+              {menuOpen && (
+                <div role="menu" aria-label={`${game.title} options`} className="absolute right-0 top-full mt-2 w-[232px] overflow-hidden border border-white/10 bg-[#25272a] py-1 text-sm shadow-2xl">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={openSubmenu === 'add'}
+                    onClick={() => { setOpenSubmenu((current) => current === 'add' ? null : 'add'); setCreatingCollection(false); }}
+                    className="flex w-full items-center justify-between px-4 py-2.5 text-left text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                  >
+                    Add to <ChevronRight size={15} className={`text-gray-400 transition-transform ${openSubmenu === 'add' ? 'rotate-90' : ''}`} />
+                  </button>
+                  {openSubmenu === 'add' && (
+                    <div role="group" aria-label="Collections" className="border-y border-white/10 bg-[#1d1f21] py-1">
+                      {collections.map((collection) => {
+                        const isInCollection = collection.gameIds.includes(game.appId);
+                        return (
+                          <button
+                            key={collection.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={isInCollection}
+                            onClick={() => onToggleCollection(collection.id, game.appId)}
+                            className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-xs text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                          >
+                            <span className="truncate">{collection.name}</span>
+                            {isInCollection && <Check size={14} className="flex-shrink-0 text-gray-100" />}
+                          </button>
+                        );
+                      })}
+                      {creatingCollection ? (
+                        <form onSubmit={createCollection} className="flex gap-1.5 px-2 py-2">
+                          <input
+                            autoFocus
+                            value={newCollectionName}
+                            onChange={(event) => setNewCollectionName(event.target.value)}
+                            maxLength={32}
+                            aria-label="New collection name"
+                            placeholder="Collection name"
+                            className="min-w-0 flex-1 rounded-sm border border-white/10 bg-[#111213] px-2 py-1.5 text-xs text-white outline-none placeholder:text-gray-500 focus:border-white/30"
+                          />
+                          <button type="submit" aria-label="Create collection" className="flex h-7 w-7 flex-shrink-0 items-center justify-center bg-[#343638] text-gray-100 transition-colors hover:bg-[#444648] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
+                            <Plus size={14} />
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => setCreatingCollection(true)}
+                          className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                        >
+                          <Plus size={13} /> Create collection
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={openSubmenu === 'manage'}
+                    onClick={() => setOpenSubmenu((current) => current === 'manage' ? null : 'manage')}
+                    className="flex w-full items-center justify-between px-4 py-2.5 text-left text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                  >
+                    Manage <ChevronRight size={15} className={`text-gray-400 transition-transform ${openSubmenu === 'manage' ? 'rotate-90' : ''}`} />
+                  </button>
+                  {openSubmenu === 'manage' && (
+                    <div role="group" aria-label="Manage game" className="border-y border-white/10 bg-[#1d1f21] py-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setOpenSubmenu(null);
+                          if (isInLibrary) setConfirmUninstall(true);
+                          else onToggleLibrary(game.appId);
+                        }}
+                        className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                      >
+                        <Trash2 size={13} /> {isInLibrary ? 'Uninstall…' : 'Add to library'}
+                      </button>
+                      <div title="Local file management is not connected in this prototype." className="flex w-full cursor-not-allowed items-center px-4 py-2 text-xs text-gray-600">
+                        Browse local files
+                      </div>
+                    </div>
+                  )}
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={openProperties}
+                    className="flex w-full items-center px-4 py-2.5 text-left text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]"
+                  >
+                    Properties…
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 pl-[124px] pr-2 sm:pl-[190px] sm:pr-40">
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
                 <h1 id="game-detail-title" className={`${typeClass('title')} min-w-0 text-white sm:text-2xl`}>
                   {game.title}
@@ -1157,7 +1393,7 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
                 </span>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3">
                 <button
                   type="button"
                   onClick={() => onToggleRunning(game.appId)}
@@ -1167,73 +1403,63 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
                   {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={15} fill="currentColor" strokeWidth={0} />}
                   {isRunning ? 'Stop game' : 'Launch game'}
                 </button>
-
-                {railStats.map(({ icon: Icon, label, value }) => (
-                  <div key={label} className="flex min-w-0 items-center gap-2.5">
-                    <Icon size={19} className="flex-shrink-0 text-gray-400" />
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-gray-400">{label}</p>
-                      <p className="max-w-[190px] truncate text-xs font-medium text-gray-200" title={value}>{value}</p>
-                    </div>
+                <div className="flex items-center gap-2.5">
+                  <Clock3 size={19} className="flex-shrink-0 text-gray-400" />
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-gray-400">Play time</p>
+                    <p className="text-xs font-medium text-gray-200">{game.playtime || 'Not recorded'}</p>
                   </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => onToggleLibrary(game.appId)}
-                  aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
-                  title={isInLibrary ? 'Remove from library' : 'Add to library'}
-                  className="inline-flex h-9 items-center gap-2 rounded-sm border border-white/10 px-3 text-xs font-medium text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                >
-                  {isInLibrary ? <Minus size={14} /> : <Plus size={14} />}
-                  <span className="hidden min-[560px]:inline">{isInLibrary ? 'Remove from library' : 'Add to library'}</span>
-                </button>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <nav className="border-b border-white/10 bg-[#191a1b]" aria-label="Game sections">
-          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="flex h-12 items-stretch gap-6 overflow-x-auto px-4 sm:gap-8 sm:px-6">
-            {[
-              { id: 'overview', label: 'Overview' },
-              { id: 'about', label: 'About' },
-              { id: 'details', label: 'Game information' },
-            ].map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => jumpToSection(id)}
-                aria-current={activeSection === id ? 'location' : undefined}
-                className={`flex-shrink-0 border-b-2 px-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 ${activeSection === id ? 'border-[#8fb95b] text-white' : 'border-transparent text-gray-400 hover:text-gray-100'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </nav>
-
-        <div id="game-overview" style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full max-w-[1400px] grid-cols-1 gap-10 px-5 py-8 sm:px-6 sm:py-10 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,1fr)] lg:gap-12">
-          <section id="game-about" aria-labelledby="about-game-heading" className="scroll-mt-4">
-            <h2 id="about-game-heading" className={`${typeClass('title')} text-white`}>About this game</h2>
-            <p className="mt-3 max-w-4xl text-sm leading-7 text-gray-300">{game.description}</p>
-          </section>
-
-          <section id="game-details" aria-labelledby="game-info-heading" className="scroll-mt-4 border-t border-white/10 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
-            <h2 id="game-info-heading" className={`${typeClass('title')} text-white`}>Game information</h2>
-            <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1">
-              {details.map(({ icon: Icon, label, value }) => (
-                <div key={label} className="border-t border-white/10 py-4">
-                  <dt className="flex items-center gap-2 text-xs font-semibold text-gray-400">
-                    <Icon size={15} className="text-gray-500" /> {label}
-                  </dt>
-                  <dd className="mt-2 text-sm leading-relaxed text-gray-200">{value}</dd>
+        {showGameDetails && (
+          <section id="game-detail-info" aria-label={`${game.title} information`} className="border-b border-white/10 bg-[#161616]">
+            <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full grid-cols-1 gap-7 px-5 py-6 sm:px-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(260px,0.9fr)] lg:gap-10">
+              <div className="min-w-0">
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">About this game</p>
+                <p className="max-w-4xl text-sm leading-6 text-gray-300">{game.description}</p>
+                <div className="mt-5">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">Collections</p>
+                  {gameCollections.length ? (
+                    <div className="flex flex-wrap gap-2">
+                      {gameCollections.map((collection) => (
+                        <span key={collection.id} className="inline-flex items-center border border-white/10 px-2.5 py-1 text-xs text-gray-300">{collection.name}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-500">No collection groups yet. Use the settings menu to add one.</p>
+                  )}
                 </div>
-              ))}
-            </dl>
+              </div>
+              <div className="grid grid-cols-1 gap-0 sm:grid-cols-2 lg:grid-cols-1">
+                {information.map(({ icon: Icon, label, values }) => (
+                  <div key={label} className="border-t border-white/10 py-3 first:border-t-0 first:pt-0 sm:first:border-t sm:first:pt-3 lg:first:border-t-0 lg:first:pt-0">
+                    <p className="flex items-center gap-2 text-xs font-semibold text-gray-400"><Icon size={15} className="text-gray-500" />{label}</p>
+                    <p className="mt-1.5 text-sm leading-relaxed text-gray-200">{values.join(' · ') || 'Not listed'}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+
+      {confirmUninstall && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmUninstall(false); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="uninstall-title" className="w-full max-w-md border border-white/10 bg-[#202123] p-5 shadow-2xl">
+            <h2 id="uninstall-title" className="text-base font-semibold text-white">Uninstall {game.title}?</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">DeadSteam is a library prototype and does not manage game files. This will remove the game from your DeadSteam library only.</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmUninstall(false)} className="h-9 px-3 text-sm text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">Cancel</button>
+              <button type="button" onClick={finishUninstall} className="h-9 bg-[#743d3d] px-3 text-sm font-medium text-white transition-colors hover:bg-[#8b4545] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">Remove from library</button>
+            </div>
           </section>
         </div>
-      </div>
+      )}
+
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
     </div>
   );
@@ -1364,6 +1590,8 @@ export default function App() {
   const [reduceMotion, setReduceMotion] = useState(() => loadBooleanPreference('deadsteam:reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
+  const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
+  const [collections, setCollections] = useState(loadGameCollections);
   const [selectedGameId, setSelectedGameId] = useState(null);
   const featuredGames = REAL_GAME_FALLBACK;
   const newsItems = DEADSTEAM_NEWS_ITEMS;
@@ -1481,6 +1709,16 @@ export default function App() {
     catch { /* Keep library controls usable for this session if storage is unavailable. */ }
   }, [libraryGameIds]);
 
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:favorites', JSON.stringify([...favoriteGameIds])); }
+    catch { /* Keep favorite controls usable for this session if storage is unavailable. */ }
+  }, [favoriteGameIds]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:collections', JSON.stringify(collections)); }
+    catch { /* Keep collection controls usable for this session if storage is unavailable. */ }
+  }, [collections]);
+
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
   const toggleRunning = (appId) => {
@@ -1499,6 +1737,34 @@ export default function App() {
       return next;
     });
   };
+  const toggleFavorite = (appId) => {
+    setFavoriteGameIds((current) => {
+      const next = new Set(current);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
+  const toggleGameCollection = (collectionId, appId) => {
+    setCollections((current) => current.map((collection) => {
+      if (collection.id !== collectionId) return collection;
+      const hasGame = collection.gameIds.includes(appId);
+      return { ...collection, gameIds: hasGame ? collection.gameIds.filter((id) => id !== appId) : [...collection.gameIds, appId] };
+    }));
+  };
+  const createGameCollection = (appId, name) => {
+    const normalizedName = name.trim().slice(0, 32);
+    if (!normalizedName) return;
+    const id = `collection-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setCollections((current) => {
+      const existing = current.find((collection) => collection.name.toLowerCase() === normalizedName.toLowerCase());
+      if (existing) {
+        if (existing.gameIds.includes(appId)) return current;
+        return current.map((collection) => collection.id === existing.id ? { ...collection, gameIds: [...collection.gameIds, appId] } : collection);
+      }
+      return [...current, { id, name: normalizedName, gameIds: [appId] }];
+    });
+  };
   const startWindowResize = async (event, direction) => {
     if (event.button !== 0 || isMaximized) return;
     event.preventDefault();
@@ -1508,7 +1774,7 @@ export default function App() {
       console.error('Unable to resize window:', error);
     }
   };
-  const favoriteGame = featuredGames.find((game) => game.appId === 1144200) || featuredGames[0];
+  const favoriteGame = featuredGames.find((game) => favoriteGameIds.has(game.appId));
   const favoriteIsRunning = Boolean(favoriteGame && runningGameIds.has(favoriteGame.appId));
   const resizeHandles = [
     { direction: 'North', edge: 'north' }, { direction: 'South', edge: 'south' },
@@ -1601,43 +1867,48 @@ export default function App() {
             <div className="h-px bg-white/5 w-full"></div>
           </div>
 
-          {/* Favorite Game */}
+          {/* Favorites */}
           <div className="flex flex-col mt-1 overflow-hidden whitespace-nowrap">
             {!sidebarCollapsed && (
               <span className={`px-3 ${typeClass("caption", "compact")} font-medium text-gray-400 mb-2 animate-in fade-in duration-150`}>
-                Favorite Game
+                Favorites
               </span>
             )}
-            <div
-              className={`w-full flex items-center rounded-lg hover:bg-white/10 transition-colors group ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}
-            >
-              <img
-                src={favoriteGame?.poster || favoriteGame?.image}
-                onError={(event) => favoriteGame && handleGameImageError(event, favoriteGame)}
-                alt={favoriteGame?.title || "Steam game"}
-                className={`rounded-md object-cover shadow-sm group-hover:brightness-110 transition-[width,height,filter] duration-150 flex-shrink-0 ${sidebarCollapsed ? 'w-10 h-10' : 'w-12 h-16'}`}
-              />
-              {!sidebarCollapsed && (
-                <>
-                  <div className="flex flex-col overflow-hidden flex-1 animate-in fade-in duration-150">
-                    <span className={`${typeClass("caption")} text-gray-300 group-hover:text-white transition-colors truncate`}>{favoriteGame?.title}</span>
-                    <span className={`${typeClass("micro")} ${favoriteIsRunning ? 'text-[#77B12C] font-semibold' : 'text-gray-400'} truncate mt-0.5`}>
-                      {favoriteIsRunning ? "Running" : favoriteGame?.playtime || "42.5 hrs"}
-                    </span>
-                  </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (favoriteGame) toggleRunning(favoriteGame.appId);
-                    }}
-                    className={`flex items-center justify-center w-8 h-8 rounded-full transition-[color,background-color,transform] duration-150 flex-shrink-0 animate-in fade-in duration-150 ${favoriteIsRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'hover:bg-white/20 text-gray-400 group-hover:text-white'}`}
-                    aria-label={`${favoriteIsRunning ? "Stop" : "Start"} ${favoriteGame?.title || "game"}`}
-                  >
-                    {favoriteIsRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
-                  </button>
-                </>
-              )}
-            </div>
+            {favoriteGame ? (
+              <div className={`w-full flex items-center rounded-lg hover:bg-white/10 transition-colors group ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}>
+                <img
+                  src={favoriteGame.poster || favoriteGame.image}
+                  onError={(event) => handleGameImageError(event, favoriteGame)}
+                  alt={favoriteGame.title}
+                  className={`rounded-md object-cover shadow-sm group-hover:brightness-110 transition-[width,height,filter] duration-150 flex-shrink-0 ${sidebarCollapsed ? 'w-10 h-10' : 'w-12 h-16'}`}
+                />
+                {!sidebarCollapsed && (
+                  <>
+                    <div className="flex flex-col overflow-hidden flex-1 animate-in fade-in duration-150">
+                      <span className={`${typeClass("caption")} text-gray-300 group-hover:text-white transition-colors truncate`}>{favoriteGame.title}</span>
+                      <span className={`${typeClass("micro")} ${favoriteIsRunning ? 'text-[#77B12C] font-semibold' : 'text-gray-400'} truncate mt-0.5`}>
+                        {favoriteIsRunning ? "Running" : favoriteGame.playtime || "No playtime recorded"}
+                      </span>
+                    </div>
+                    <button
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleRunning(favoriteGame.appId);
+                      }}
+                      className={`flex items-center justify-center w-8 h-8 rounded-full transition-[color,background-color,transform] duration-150 flex-shrink-0 animate-in fade-in duration-150 ${favoriteIsRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'hover:bg-white/20 text-gray-400 group-hover:text-white'}`}
+                      aria-label={`${favoriteIsRunning ? "Stop" : "Start"} ${favoriteGame.title}`}
+                    >
+                      {favoriteIsRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className={`flex items-center text-gray-500 ${sidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'}`}>
+                <Heart size={sidebarCollapsed ? 18 : 16} />
+                {!sidebarCollapsed && <span className="text-xs">Favorite a game to pin it here.</span>}
+              </div>
+            )}
           </div>
 
         </div>
@@ -1689,10 +1960,15 @@ export default function App() {
               <GameDetailView
                 game={featuredGames.find((game) => game.appId === selectedGameId) || featuredGames[0]}
                 libraryGameIds={libraryGameIds}
+                favoriteGameIds={favoriteGameIds}
+                collections={collections}
                 runningGameIds={runningGameIds}
                 onBack={() => setSelectedGameId(null)}
                 onToggleRunning={toggleRunning}
                 onToggleLibrary={toggleLibrary}
+                onToggleFavorite={toggleFavorite}
+                onToggleCollection={toggleGameCollection}
+                onCreateCollection={createGameCollection}
                 sidebarInset={frostedSidebar}
               />
             ) : (
