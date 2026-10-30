@@ -1080,6 +1080,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
 
 const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
+  const [activeSection, setActiveSection] = useState('overview');
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const isRunning = runningGameIds.has(game.appId);
   const isInLibrary = libraryGameIds.has(game.appId);
@@ -1089,11 +1090,26 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
     { icon: Gamepad2, label: 'Controller', value: game.hardware?.join(' · ') || 'Not listed' },
     { icon: BadgeCheck, label: 'Features', value: game.features?.join(' · ') || 'Not listed' },
   ];
+  const railStats = [
+    { icon: Clock3, label: 'Play time', value: game.playtime || 'Not recorded' },
+    { icon: Users, label: 'Players', value: game.players?.join(' · ') || 'Not listed' },
+    { icon: Tags, label: 'Genres', value: game.genres?.join(' · ') || 'Not listed' },
+  ];
+  const jumpToSection = (section) => {
+    const id = section === 'overview' ? 'game-overview' : section === 'about' ? 'game-about' : 'game-details';
+    const scroller = pageScrollRef.current;
+    const target = scroller?.querySelector(`#${id}`);
+    if (!scroller || !target) return;
+    setActiveSection(section);
+    const scrollTop = scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+    const reduceMotion = document.documentElement.dataset.reduceMotion === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scroller.scrollTo({ top: Math.max(0, scrollTop), behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
       <div ref={pageScrollRef} className="h-full overflow-y-auto pb-10">
-        <section className="relative isolate h-[min(390px,48vh)] min-h-[310px] overflow-hidden bg-[#202020] sm:min-h-[360px]" aria-labelledby="game-detail-title">
+        <section className="relative isolate h-[min(420px,55vh)] min-h-[300px] overflow-hidden bg-[#202020]" aria-label={`${game.title} cover art`}>
           <img
             src={game.localBackground || game.image}
             onError={(event) => handleGameImageError(event, game)}
@@ -1115,33 +1131,11 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
             <ArrowLeft size={16} />
             <span>Back to library</span>
           </button>
-
-          <div style={sidebarInset ? { left: 'var(--sidebar-width)' } : undefined} className="absolute bottom-0 left-0 z-10 max-w-3xl px-5 pb-7 pt-16 sm:px-8 sm:pb-9">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-200/80">Game details</p>
-            <h1 id="game-detail-title" className={`${typeClass('display')} max-w-3xl text-white drop-shadow-lg sm:text-5xl`}>
-              {game.title}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-100 drop-shadow-md sm:text-base">{game.description}</p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onToggleRunning(game.appId)}
-                aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                className={`inline-flex h-11 items-center gap-2.5 rounded-md px-5 text-sm font-semibold shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white'}`}
-              >
-                {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" strokeWidth={0} />}
-                {isRunning ? 'Stop game' : 'Launch game'}
-              </button>
-              <span className={`inline-flex h-9 items-center rounded-full border border-white/15 bg-[#1b1d1e]/45 px-3 text-xs font-medium backdrop-blur-sm ${isRunning ? 'text-[#83bb4b]' : 'text-gray-100'}`}>
-                {isRunning ? 'Running' : isInLibrary ? 'In your library' : 'Not in your library'}
-              </span>
-            </div>
-          </div>
         </section>
 
-        <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1.5rem' } : undefined} className="mx-auto grid max-w-[1400px] grid-cols-1 gap-8 px-5 pt-7 sm:px-8 sm:pt-9 md:grid-cols-[180px_minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
-          <aside className="mx-auto w-full max-w-[220px] md:mx-0">
-            <div className="overflow-hidden rounded-sm bg-[#202020] shadow-xl">
+        <section className="relative z-10 border-y border-white/10 bg-[#252729]/95 shadow-[0_10px_32px_rgba(0,0,0,0.2)] backdrop-blur-xl" aria-labelledby="game-detail-title">
+          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative min-h-[150px] px-4 py-5 sm:min-h-[164px] sm:px-6">
+            <div className="absolute -top-10 left-4 w-[104px] overflow-hidden rounded-sm border border-white/15 bg-[#171819] shadow-2xl sm:-top-[72px] sm:left-6 sm:w-[164px]">
               <img
                 src={game.localPoster || game.poster || game.image}
                 onError={(event) => handleGameImageError(event, game)}
@@ -1151,43 +1145,93 @@ const GameDetailView = ({ game, libraryGameIds, runningGameIds, onBack, onToggle
                 className="aspect-[3/4] w-full object-cover"
               />
             </div>
-            <div className="mt-4 border-t border-white/10 pt-4">
-              <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-500">
-                <Clock3 size={14} /> Total playtime
-              </p>
-              <p className="mt-1 text-lg font-semibold text-gray-100">{game.playtime || 'No playtime recorded'}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onToggleLibrary(game.appId)}
-              aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
-              className={`mt-4 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isInLibrary ? 'border-white/10 text-gray-300 hover:border-white/20 hover:bg-white/[0.06] hover:text-white' : 'border-white/15 bg-white/[0.06] text-white hover:bg-white/10'}`}
-            >
-              {isInLibrary ? <Minus size={15} /> : <Plus size={15} />}
-              {isInLibrary ? 'Remove from library' : 'Add to library'}
-            </button>
-          </aside>
 
-          <div className="min-w-0">
-            <section aria-labelledby="about-game-heading">
-              <h2 id="about-game-heading" className={`${typeClass('title')} text-white`}>About this game</h2>
-              <p className="mt-3 max-w-4xl text-sm leading-7 text-gray-300">{game.description}</p>
-            </section>
+            <div className="min-w-0 pl-[124px] sm:pl-[190px]">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                <h1 id="game-detail-title" className={`${typeClass('title')} min-w-0 text-white sm:text-2xl`}>
+                  {game.title}
+                </h1>
+                <span className={`inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold ${isRunning ? 'border-[#739a49]/40 bg-[#739a49]/15 text-[#90bf5c]' : isInLibrary ? 'border-white/10 bg-white/[0.06] text-gray-300' : 'border-white/10 text-gray-400'}`}>
+                  {isRunning && <span className="h-1.5 w-1.5 rounded-full bg-[#90bf5c]" />}
+                  {isRunning ? 'Running' : isInLibrary ? 'In library' : 'Not in library'}
+                </span>
+              </div>
 
-            <section aria-labelledby="game-info-heading" className="mt-8">
-              <h2 id="game-info-heading" className={`${typeClass('title')} text-white`}>Game information</h2>
-              <dl className="mt-2 grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-                {details.map(({ icon: Icon, label, value }) => (
-                  <div key={label} className="border-t border-white/10 py-4">
-                    <dt className="flex items-center gap-2 text-xs font-semibold text-gray-400">
-                      <Icon size={15} className="text-gray-500" /> {label}
-                    </dt>
-                    <dd className="mt-2 text-sm leading-relaxed text-gray-200">{value}</dd>
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3">
+                <button
+                  type="button"
+                  onClick={() => onToggleRunning(game.appId)}
+                  aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                  className={`inline-flex h-10 flex-shrink-0 items-center gap-2 rounded-sm px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white'}`}
+                >
+                  {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={15} fill="currentColor" strokeWidth={0} />}
+                  {isRunning ? 'Stop game' : 'Launch game'}
+                </button>
+
+                {railStats.map(({ icon: Icon, label, value }) => (
+                  <div key={label} className="flex min-w-0 items-center gap-2.5">
+                    <Icon size={19} className="flex-shrink-0 text-gray-400" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-gray-400">{label}</p>
+                      <p className="max-w-[190px] truncate text-xs font-medium text-gray-200" title={value}>{value}</p>
+                    </div>
                   </div>
                 ))}
-              </dl>
-            </section>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleLibrary(game.appId)}
+                  aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
+                  title={isInLibrary ? 'Remove from library' : 'Add to library'}
+                  className="inline-flex h-9 items-center gap-2 rounded-sm border border-white/10 px-3 text-xs font-medium text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                >
+                  {isInLibrary ? <Minus size={14} /> : <Plus size={14} />}
+                  <span className="hidden min-[560px]:inline">{isInLibrary ? 'Remove from library' : 'Add to library'}</span>
+                </button>
+              </div>
+            </div>
           </div>
+        </section>
+
+        <nav className="border-b border-white/10 bg-[#191a1b]" aria-label="Game sections">
+          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="flex h-12 items-stretch gap-6 overflow-x-auto px-4 sm:gap-8 sm:px-6">
+            {[
+              { id: 'overview', label: 'Overview' },
+              { id: 'about', label: 'About' },
+              { id: 'details', label: 'Game information' },
+            ].map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => jumpToSection(id)}
+                aria-current={activeSection === id ? 'location' : undefined}
+                className={`flex-shrink-0 border-b-2 px-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 ${activeSection === id ? 'border-[#8fb95b] text-white' : 'border-transparent text-gray-400 hover:text-gray-100'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+
+        <div id="game-overview" style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full max-w-[1400px] grid-cols-1 gap-10 px-5 py-8 sm:px-6 sm:py-10 lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,1fr)] lg:gap-12">
+          <section id="game-about" aria-labelledby="about-game-heading" className="scroll-mt-4">
+            <h2 id="about-game-heading" className={`${typeClass('title')} text-white`}>About this game</h2>
+            <p className="mt-3 max-w-4xl text-sm leading-7 text-gray-300">{game.description}</p>
+          </section>
+
+          <section id="game-details" aria-labelledby="game-info-heading" className="scroll-mt-4 border-t border-white/10 pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+            <h2 id="game-info-heading" className={`${typeClass('title')} text-white`}>Game information</h2>
+            <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1">
+              {details.map(({ icon: Icon, label, value }) => (
+                <div key={label} className="border-t border-white/10 py-4">
+                  <dt className="flex items-center gap-2 text-xs font-semibold text-gray-400">
+                    <Icon size={15} className="text-gray-500" /> {label}
+                  </dt>
+                  <dd className="mt-2 text-sm leading-relaxed text-gray-200">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
