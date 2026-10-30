@@ -1006,7 +1006,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                     </div>
                     <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
                       <div className="min-w-0">
-                        <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#b8dc83]' : 'text-gray-100'}`} title={game.title}>
+                        <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-gray-100'}`} title={game.title}>
                           {game.title}
                         </h2>
                         <p className={`${typeClass('micro')} mt-1 truncate text-gray-400`}>
