@@ -55,9 +55,7 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
 [data-window-resizing="true"] .app-sidebar *,
 [data-window-resizing="true"] .window-stage,
 [data-window-resizing="true"] .window-stage * {
-  animation: none !important;
   transition-duration: 0ms !important;
-  box-shadow: none !important;
 }
 
 [data-window-resizing="true"] .app-sidebar {
