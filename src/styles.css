@@ -61,15 +61,13 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
 }
 
 [data-window-resizing="true"] .app-sidebar {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
+  -webkit-backdrop-filter: blur(3px) saturate(1.02) !important;
+  backdrop-filter: blur(3px) saturate(1.02) !important;
 }
 
 [data-window-resizing="true"] .window-stage .frosted-fade {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  -webkit-mask-image: none !important;
-  mask-image: none !important;
+  -webkit-backdrop-filter: blur(2px) saturate(1.02) !important;
+  backdrop-filter: blur(2px) saturate(1.02) !important;
   background: linear-gradient(to top, rgba(69, 76, 83, .1), transparent 100%);
 }
 
@@ -101,7 +99,8 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
 }
 
 .hero-frosted-fade {
-  height: 54%;
+  bottom: -2px;
+  height: calc(54% + 2px);
   -webkit-backdrop-filter: blur(5px) saturate(1.04);
   backdrop-filter: blur(5px) saturate(1.04);
 }

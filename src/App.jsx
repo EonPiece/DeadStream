@@ -603,7 +603,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
                       onClick={() => onToggleLibrary(game.appId)}
                       aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
                       title={isInLibrary ? 'Remove from library' : 'Add to library'}
-                      className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
+                      className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
                     >
                       {isInLibrary ? <Minus size={14} strokeWidth={2.4} /> : <Plus size={15} strokeWidth={2.2} />}
                     </button>
@@ -801,7 +801,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                             onToggleRunning(game.appId);
                           }}
                           aria-label={runningGameIds.has(game.appId) ? `Stop ${game.title}` : `Start ${game.title}`}
-                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md ${runningGameIds.has(game.appId) ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-[#77B12C] hover:scale-105 text-white'}`}
+                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md ${runningGameIds.has(game.appId) ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-white/10 hover:scale-105 text-white'}`}
                         >
                           {runningGameIds.has(game.appId) ? <Square size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
                         </button>
@@ -976,7 +976,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         <summary
                           aria-label={`More options for ${game.title}`}
                           title="More options"
-                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         >
                           <MoreHorizontal size={19} />
                         </summary>
@@ -999,7 +999,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         onClick={() => onToggleLibrary(game.appId)}
                         aria-label={`Remove ${game.title} from your library`}
                         title="Remove from library"
-                        className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                       >
                         <X size={15} />
                       </button>
@@ -1018,7 +1018,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         onClick={() => onToggleRunning(game.appId)}
                         aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
                         title={isRunning ? 'Stop game' : 'Launch game'}
-                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b8dc83] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
+                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
                       >
                         {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
                       </button>
@@ -1073,7 +1073,7 @@ const SettingsView = ({ frostedSidebar, onFrostedSidebarChange }) => {
                 aria-checked={frostedSidebar}
                 aria-label="Frosted glass sidebar"
                 onClick={() => onFrostedSidebarChange(!frostedSidebar)}
-                className={`relative h-7 w-12 flex-shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a3cf69] focus-visible:ring-offset-2 focus-visible:ring-offset-[#161616] ${frostedSidebar ? 'border-[#92bd59] bg-[#77a83c]' : 'border-white/15 bg-white/10'}`}
+                className={`relative h-7 w-12 flex-shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#161616] ${frostedSidebar ? 'border-[#92bd59] bg-[#77a83c]' : 'border-white/15 bg-white/10'}`}
               >
                 <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${frostedSidebar ? 'translate-x-5' : 'translate-x-0'}`} />
               </button>
