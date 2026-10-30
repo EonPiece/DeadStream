@@ -1,7 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const outputDir = join(root, 'public', 'steam-games');
@@ -70,18 +71,6 @@ function bestArtwork(items, targetAspect, minWidth, minHeight) {
     .sort((left, right) => rankArtwork(right, targetAspect) - rankArtwork(left, targetAspect))[0];
 }
 
-function extensionFor(url, contentType) {
-  const urlExtension = extname(new URL(url).pathname).toLowerCase();
-  if (/^\.(png|jpe?g|webp|avif)$/.test(urlExtension)) return urlExtension;
-  const mimeExtension = {
-    'image/avif': '.avif',
-    'image/jpeg': '.jpg',
-    'image/png': '.png',
-    'image/webp': '.webp',
-  }[contentType?.split(';')[0]?.trim().toLowerCase()];
-  return mimeExtension || '.png';
-}
-
 async function downloadArtwork(item, appId, kind) {
   const response = await fetch(item.url);
   if (!response.ok) throw new Error(`Artwork download failed (${response.status}) for app ${appId}`);
@@ -90,13 +79,18 @@ async function downloadArtwork(item, appId, kind) {
     throw new Error(`Artwork size is invalid for app ${appId}`);
   }
 
-  const extension = extensionFor(item.url, response.headers.get('content-type'));
-  const filename = `${appId}-sgdb-${kind}${extension}`;
-  await writeFile(join(outputDir, filename), bytes);
+  const filename = `${appId}-sgdb-${kind}.webp`;
+  const maxWidth = kind === 'hero' ? 2560 : 600;
+  const { data, info } = await sharp(bytes, { limitInputPixels: 80_000_000 })
+    .rotate()
+    .resize({ width: maxWidth, withoutEnlargement: true })
+    .webp({ quality: 90, effort: 4 })
+    .toBuffer({ resolveWithObject: true });
+  await writeFile(join(outputDir, filename), data);
   return {
     path: `/steam-games/${filename}`,
-    width: Number(item.width),
-    height: Number(item.height),
+    width: info.width,
+    height: info.height,
     sourceUrl: item.url,
   };
 }

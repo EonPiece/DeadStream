@@ -2,13 +2,13 @@
   "287700": {
     "name": "METAL GEAR SOLID V: THE PHANTOM PAIN",
     "hero": {
-      "path": "/steam-games/287700-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/287700-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/f73ff6b435051f83259a5f7b2f542e4b.png"
     },
     "grid": {
-      "path": "/steam-games/287700-sgdb-grid.jpg",
+      "path": "/steam-games/287700-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/727d89c97ccaa39b9f2b848bdce6aca5.jpg"
@@ -18,13 +18,13 @@
   "553850": {
     "name": "HELLDIVERS 2",
     "hero": {
-      "path": "/steam-games/553850-sgdb-hero.jpg",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/553850-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/b505e3ffdeb4c55b7f412c76a0535d3a.jpg"
     },
     "grid": {
-      "path": "/steam-games/553850-sgdb-grid.jpg",
+      "path": "/steam-games/553850-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/88804947ad9f43ab446f7ed938060ef8.jpg"
@@ -34,13 +34,13 @@
   "1086940": {
     "name": "Baldur's Gate 3",
     "hero": {
-      "path": "/steam-games/1086940-sgdb-hero.jpg",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1086940-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/eac419c3f4586033d7f719314a102ea3.jpg"
     },
     "grid": {
-      "path": "/steam-games/1086940-sgdb-grid.png",
+      "path": "/steam-games/1086940-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/b122b82883a834cbcec5c2d2f5c0585c.png"
@@ -50,13 +50,13 @@
   "1091500": {
     "name": "Cyberpunk 2077",
     "hero": {
-      "path": "/steam-games/1091500-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1091500-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/73338368669a521b1fff24d636c6bf7e.png"
     },
     "grid": {
-      "path": "/steam-games/1091500-sgdb-grid.png",
+      "path": "/steam-games/1091500-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/f39b781760a403dedaa05587e8889c1a.png"
@@ -66,13 +66,13 @@
   "1144200": {
     "name": "Ready or Not",
     "hero": {
-      "path": "/steam-games/1144200-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1144200-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/f7f7eddc6c81fa096ae87e0ba025499a.png"
     },
     "grid": {
-      "path": "/steam-games/1144200-sgdb-grid.png",
+      "path": "/steam-games/1144200-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/06206ba97d1ba310284651649f66a546.png"
@@ -82,13 +82,13 @@
   "1172710": {
     "name": "Dune: Awakening",
     "hero": {
-      "path": "/steam-games/1172710-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1172710-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/012bcad86875950b2f76ae2ffb985917.png"
     },
     "grid": {
-      "path": "/steam-games/1172710-sgdb-grid.png",
+      "path": "/steam-games/1172710-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/1a78e0623f2eeb86a5d6eaf36739bedf.png"
@@ -98,13 +98,13 @@
   "1174180": {
     "name": "Red Dead Redemption 2",
     "hero": {
-      "path": "/steam-games/1174180-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1174180-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/e4037822f631cf13d894ef7837c90ad6.png"
     },
     "grid": {
-      "path": "/steam-games/1174180-sgdb-grid.png",
+      "path": "/steam-games/1174180-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/a5bff26f8f2adb1ec19661b4c4bc9f86.png"
@@ -114,13 +114,13 @@
   "1245620": {
     "name": "ELDEN RING",
     "hero": {
-      "path": "/steam-games/1245620-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/1245620-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/d1fcdf15cb97c47d0ed1e1e10773ae36.png"
     },
     "grid": {
-      "path": "/steam-games/1245620-sgdb-grid.png",
+      "path": "/steam-games/1245620-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/afae4a727a138b562116c01fcaac77c7.png"
@@ -130,13 +130,13 @@
   "2358720": {
     "name": "Black Myth: Wukong",
     "hero": {
-      "path": "/steam-games/2358720-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/2358720-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/23021cdcfb38fe29dcea064ebe1ecce4.png"
     },
     "grid": {
-      "path": "/steam-games/2358720-sgdb-grid.png",
+      "path": "/steam-games/2358720-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/9130e5ada60abd2e13efb19571cede1d.png"
@@ -146,13 +146,13 @@
   "2417610": {
     "name": "METAL GEAR SOLID Δ: SNAKE EATER",
     "hero": {
-      "path": "/steam-games/2417610-sgdb-hero.png",
-      "width": 3840,
-      "height": 1240,
+      "path": "/steam-games/2417610-sgdb-hero.webp",
+      "width": 2560,
+      "height": 827,
       "sourceUrl": "https://cdn2.steamgriddb.com/hero/2722ae4ad8a4eb5c9c3e6d7095af2a17.png"
     },
     "grid": {
-      "path": "/steam-games/2417610-sgdb-grid.png",
+      "path": "/steam-games/2417610-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/25d91ad7104565c52ceb2f4931e1ab41.png"

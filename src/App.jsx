@@ -163,23 +163,22 @@ Button.displayName = "Button";
 // ----------------------------------------------
 
 const bundledGameArt = {
-  1172710: { background: "/steam-games/1172710-background.jpg", header: "/steam-games/1172710-header.jpg", poster: "/steam-games/1172710-poster.jpg" },
-  1144200: { background: "/steam-games/1144200-background.png", header: "/steam-games/1144200-header.jpg", poster: "/steam-games/1144200-poster.jpg" },
-  4115450: { background: "/steam-games/4115450-background.jpg", header: "/steam-games/4115450-header.jpg" },
-  2417610: { background: "/steam-games/2417610-background.jpg", header: "/steam-games/2417610-header.jpg", poster: "/steam-games/2417610-poster.jpg" },
-  287700: { background: "/steam-games/287700-background.webp", header: "/steam-games/287700-header.jpg", poster: "/steam-games/287700-poster.jpg" },
-  4435490: { background: "/steam-games/4435490-background.png", header: "/steam-games/4435490-header.jpg" },
-  1091500: { background: "/steam-games/1091500-background.png", header: "/steam-games/1091500-header.jpg", poster: "/steam-games/1091500-poster.jpg" },
-  1245620: { background: "/steam-games/1245620-background.png", header: "/steam-games/1245620-header.jpg", poster: "/steam-games/1245620-poster.jpg" },
-  1086940: { background: "/steam-games/1086940-background.png", header: "/steam-games/1086940-header.jpg", poster: "/steam-games/1086940-poster.jpg" },
-  553850: { background: "/steam-games/553850-background.jpg", header: "/steam-games/553850-header.jpg", poster: "/steam-games/553850-poster.jpg" },
-  2358720: { background: "/steam-games/2358720-background.png", header: "/steam-games/2358720-header.jpg", poster: "/steam-games/2358720-poster.jpg" },
-  1174180: { background: "/steam-games/1174180-background.jpg", header: "/steam-games/1174180-header.jpg", poster: "/steam-games/1174180-poster.jpg" },
+  1172710: { background: "/steam-games/1172710-background.webp", header: "/steam-games/1172710-header.webp", poster: "/steam-games/1172710-poster.webp", recent: "/steam-games/1172710-recent.webp" },
+  1144200: { background: "/steam-games/1144200-background.webp", header: "/steam-games/1144200-header.webp", poster: "/steam-games/1144200-poster.webp", recent: "/steam-games/1144200-recent.webp" },
+  4115450: { background: "/steam-games/4115450-background.webp", header: "/steam-games/4115450-header.webp", recent: "/steam-games/4115450-recent.webp" },
+  2417610: { background: "/steam-games/2417610-background.webp", header: "/steam-games/2417610-header.webp", poster: "/steam-games/2417610-poster.webp", recent: "/steam-games/2417610-recent.webp" },
+  287700: { background: "/steam-games/287700-background.webp", header: "/steam-games/287700-header.webp", poster: "/steam-games/287700-poster.webp", recent: "/steam-games/287700-recent.webp" },
+  4435490: { background: "/steam-games/4435490-background.webp", header: "/steam-games/4435490-header.webp", recent: "/steam-games/4435490-recent.webp" },
+  1091500: { background: "/steam-games/1091500-background.webp", header: "/steam-games/1091500-header.webp", poster: "/steam-games/1091500-poster.webp", recent: "/steam-games/1091500-recent.webp" },
+  1245620: { background: "/steam-games/1245620-background.webp", header: "/steam-games/1245620-header.webp", poster: "/steam-games/1245620-poster.webp", recent: "/steam-games/1245620-recent.webp" },
+  1086940: { background: "/steam-games/1086940-background.webp", header: "/steam-games/1086940-header.webp", poster: "/steam-games/1086940-poster.webp", recent: "/steam-games/1086940-recent.webp" },
+  553850: { background: "/steam-games/553850-background.webp", header: "/steam-games/553850-header.webp", poster: "/steam-games/553850-poster.webp", recent: "/steam-games/553850-recent.webp" },
+  2358720: { background: "/steam-games/2358720-background.webp", header: "/steam-games/2358720-header.webp", poster: "/steam-games/2358720-poster.webp", recent: "/steam-games/2358720-recent.webp" },
+  1174180: { background: "/steam-games/1174180-background.webp", header: "/steam-games/1174180-header.webp", poster: "/steam-games/1174180-poster.webp", recent: "/steam-games/1174180-recent.webp" },
 };
 
-const steamImageTimestamp = Math.floor(Date.now() / 1000);
 const getSteamHeaderImage = (appId) =>
-  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg?t=${steamImageTimestamp}`;
+  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
 
 const FALLBACK_GAMES = [
   { appId: 1144200, name: "Ready or Not", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
@@ -217,6 +216,7 @@ const toGame = (game) => {
     localBackground: sgdbHero || bundledArt.background,
     localHeader: bundledArt.header,
     localPoster: sgdbGrid || bundledArt.poster,
+    localRecent: bundledArt.recent || sgdbHero || bundledArt.background,
     genres: game.genres || [],
   };
 };
@@ -243,6 +243,18 @@ const DEADSTEAM_NEWS_ITEMS = [
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 1144200), id: "ready-added", game: "Ready or Not", title: "Ready to launch from your collection", category: "LIBRARY UPDATE" },
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 287700), id: "metal-gear-added", game: "METAL GEAR SOLID V: THE PHANTOM PAIN", title: "Added to your library", category: "NEW ARRIVAL" },
 ];
+const KNOWN_GAME_IDS = new Set(FALLBACK_GAMES.map((game) => game.appId));
+const loadLibraryGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:library') || 'null');
+    if (Array.isArray(saved)) {
+      return new Set(saved.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)));
+    }
+  } catch {
+    // Keep the default collection available if local storage is unavailable or malformed.
+  }
+  return new Set([1144200]);
+};
 
 const useOverlayScrollbar = (scrollRef) => {
   const trackRef = useRef(null);
@@ -255,6 +267,7 @@ const useOverlayScrollbar = (scrollRef) => {
 
     let hideTimer;
     let measureFrame = 0;
+    let resizeMeasureTimer;
     let isScrolling = false;
     const updateVisibility = () => {
       if (!trackRef.current || !thumbRef.current) return;
@@ -284,6 +297,10 @@ const useOverlayScrollbar = (scrollRef) => {
         measure();
       });
     };
+    const scheduleResizeMeasure = () => {
+      window.clearTimeout(resizeMeasureTimer);
+      resizeMeasureTimer = window.setTimeout(scheduleMeasure, 100);
+    };
     const onScroll = () => {
       scheduleMeasure();
       isScrolling = true;
@@ -296,17 +313,18 @@ const useOverlayScrollbar = (scrollRef) => {
     };
 
     element.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", scheduleMeasure, { passive: true });
-    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    window.addEventListener("resize", scheduleResizeMeasure, { passive: true });
+    const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
     resizeObserver.observe(element);
     if (element.firstElementChild) resizeObserver.observe(element.firstElementChild);
     scheduleMeasure();
 
     return () => {
       element.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("resize", scheduleResizeMeasure);
       resizeObserver.disconnect();
       window.clearTimeout(hideTimer);
+      window.clearTimeout(resizeMeasureTimer);
       window.cancelAnimationFrame(measureFrame);
     };
   }, [scrollRef]);
@@ -667,7 +685,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
               src={game.localBackground || game.image}
               onError={(event) => handleGameImageError(event, game)}
               alt={game.title}
-              loading="eager"
+              loading={index === currentIndex ? "eager" : "lazy"}
               decoding="async"
               fetchPriority={index === currentIndex ? "high" : "auto"}
               className="w-full h-full object-cover"
@@ -755,8 +773,8 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
               className={`flex-shrink-0 h-[225px] flex flex-col group cursor-pointer rounded-sm overflow-hidden bg-[#111] relative shadow-lg transition-[width,transform,box-shadow] duration-200 ease-out ${isActive ? 'w-[min(360px,calc(100vw-120px))]' : 'w-[150px]'}`}
                   >
                     {/* Background Image */}
-                    <img 
-                      src={game.localBackground || game.image}
+      <img
+                      src={game.localRecent || game.localBackground || game.image}
                       onError={(event) => handleGameImageError(event, game)}
                       alt={game.title} 
                       loading="lazy"
@@ -832,7 +850,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   {/* News Image Thumbnail */}
                   <div className="relative aspect-[16/9] overflow-hidden bg-black">
                     <img 
-                      src={item.image} 
+                      src={item.localRecent || item.localBackground || item.image}
                       onError={(event) => handleGameImageError(event, item)}
                       loading="lazy"
                       decoding="async"
@@ -1091,7 +1109,7 @@ export default function App() {
     catch { return false; }
   });
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
-  const [libraryGameIds, setLibraryGameIds] = useState(() => new Set([1144200]));
+  const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
   const featuredGames = REAL_GAME_FALLBACK;
   const newsItems = DEADSTEAM_NEWS_ITEMS;
   
@@ -1103,12 +1121,8 @@ export default function App() {
     if (!root) return undefined;
     let measureFrame = 0;
     let resizeEndTimer = 0;
-    const measureWindow = () => {
-      if (root.dataset.windowResizing !== 'true') root.setAttribute('data-window-resizing', 'true');
-      window.clearTimeout(resizeEndTimer);
-      resizeEndTimer = window.setTimeout(() => {
-        root.removeAttribute('data-window-resizing');
-      }, 140);
+    let hasInitialObservation = false;
+    const scheduleCompactCheck = () => {
       if (measureFrame) return;
       measureFrame = window.requestAnimationFrame(() => {
         measureFrame = 0;
@@ -1118,9 +1132,22 @@ export default function App() {
         });
       });
     };
+    const measureWindow = () => {
+      if (!hasInitialObservation) {
+        hasInitialObservation = true;
+        scheduleCompactCheck();
+        return;
+      }
+      if (root.dataset.windowResizing !== 'true') root.setAttribute('data-window-resizing', 'true');
+      window.clearTimeout(resizeEndTimer);
+      resizeEndTimer = window.setTimeout(() => {
+        root.removeAttribute('data-window-resizing');
+      }, 140);
+      scheduleCompactCheck();
+    };
     const observer = new ResizeObserver(measureWindow);
     observer.observe(root);
-    measureWindow();
+    scheduleCompactCheck();
     return () => {
       observer.disconnect();
       window.cancelAnimationFrame(measureFrame);
@@ -1167,6 +1194,11 @@ export default function App() {
     catch { /* Keep the setting usable for this session if storage is unavailable. */ }
   }, [frostedSidebar]);
 
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:library', JSON.stringify([...libraryGameIds])); }
+    catch { /* Keep library controls usable for this session if storage is unavailable. */ }
+  }, [libraryGameIds]);
+
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
   const toggleRunning = (appId) => {
@@ -1205,7 +1237,7 @@ export default function App() {
 
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
-    <div ref={appRootRef} className="relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans">
+    <div ref={appRootRef} className="app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans">
       <div
         data-tauri-drag-region
         onDoubleClick={toggleMaximize}
@@ -1213,52 +1245,6 @@ export default function App() {
         style={{ left: sidebarCollapsed ? "72px" : "256px" }}
         className="absolute right-[144px] top-0 z-40 h-10 cursor-move"
       />
-
-      {/* Custom Scrollbar Styles for the entire app */}
-      <style>{`
-        ::-webkit-scrollbar {
-          display: none;
-          width: 0;
-          height: 0;
-        }
-        * {
-          scrollbar-width: none;
-        }
-        .filter-popover { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.24) transparent; }
-        .filter-popover::-webkit-scrollbar { display: block; width: 6px; }
-        .filter-popover::-webkit-scrollbar-thumb { background: rgba(255,255,255,.24); border-radius: 999px; }
-        .window-resize-handle { position: absolute; z-index: 60; touch-action: none; }
-        .window-resize-north, .window-resize-south { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
-        .window-resize-north { top: 0; cursor: n-resize; }
-        .window-resize-south { bottom: 0; cursor: s-resize; }
-        .window-resize-east, .window-resize-west { top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
-        .window-resize-east { right: 0; cursor: e-resize; }
-        .window-resize-west { left: 0; cursor: w-resize; }
-        .window-resize-north-east, .window-resize-north-west, .window-resize-south-east, .window-resize-south-west { width: 10px; height: 10px; z-index: 61; }
-        .window-resize-north-east { top: 0; right: 0; cursor: ne-resize; }
-        .window-resize-north-west { top: 0; left: 0; cursor: nw-resize; }
-        .window-resize-south-east { bottom: 0; right: 0; cursor: se-resize; }
-        .window-resize-south-west { bottom: 0; left: 0; cursor: sw-resize; }
-        [data-window-resizing="true"] .app-sidebar,
-        [data-window-resizing="true"] .app-sidebar *,
-        [data-window-resizing="true"] .window-stage,
-        [data-window-resizing="true"] .window-stage * {
-          animation: none !important;
-          transition-duration: 0ms !important;
-        }
-        [data-window-resizing="true"] .app-sidebar {
-          -webkit-backdrop-filter: none !important;
-          backdrop-filter: none !important;
-          box-shadow: none !important;
-        }
-        @media (prefers-reduced-motion: reduce) {
-          *, *::before, *::after {
-            animation-duration: 0.01ms !important;
-            transition-duration: 0.01ms !important;
-            scroll-behavior: auto !important;
-          }
-        }
-      `}</style>
 
       {/* Sidebar - Now collapsible */}
       <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'bg-white/[0.075] backdrop-blur-md border-white/15 shadow-[8px_0_32px_rgba(0,0,0,0.2)]' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
@@ -1310,8 +1296,9 @@ export default function App() {
               className="flex items-center gap-2 hover:bg-white/5 p-1 -mr-1 rounded-md transition-colors animate-in fade-in duration-150"
             >
               <img 
-                src="https://images-ext-1.discordapp.net/external/165uc7FfbQo8551v1KFxJjxaVg0LDnjOhxQ0U3-KfsQ/%3Fsize%3D4096/https/cdn.discordapp.com/avatars/607399373638205450/cfe64d8529cd1313f8894724d7493016.png?format=webp&quality=lossless" 
+                src="https://cdn.discordapp.com/avatars/607399373638205450/cfe64d8529cd1313f8894724d7493016.png?size=64"
                 alt="Profile"
+                decoding="async"
                 className="w-6 h-6 rounded-full object-cover"
               />
               <div className="flex flex-col items-center justify-center gap-[2px]">
