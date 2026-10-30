@@ -244,6 +244,22 @@ const DEADSTEAM_NEWS_ITEMS = [
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 287700), id: "metal-gear-added", game: "METAL GEAR SOLID V: THE PHANTOM PAIN", title: "Added to your library", category: "NEW ARRIVAL" },
 ];
 const KNOWN_GAME_IDS = new Set(FALLBACK_GAMES.map((game) => game.appId));
+const loadBooleanPreference = (key, fallback = false) => {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return stored === null ? fallback : stored === 'true';
+  } catch {
+    return fallback;
+  }
+};
+const loadStartupPage = () => {
+  try {
+    const stored = window.localStorage.getItem('deadsteam:startup-page');
+    return ['home', 'search', 'library'].includes(stored) ? stored : 'home';
+  } catch {
+    return 'home';
+  }
+};
 const loadLibraryGameIds = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:library') || 'null');
@@ -392,7 +408,7 @@ const FilterSelect = ({ placeholder }) => (
   </div>
 );
 
-const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
+const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [searchQuery, setSearchQuery] = useState("");
@@ -462,7 +478,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto px-4 pt-14 pb-8 sm:px-6 sm:pt-16 sm:pb-10 lg:px-12">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="w-full h-full flex flex-col overflow-y-auto px-4 pt-14 pb-8 sm:px-6 sm:pt-16 sm:pb-10 lg:px-12">
       <div className="w-full max-w-[1400px] mx-auto flex flex-col">
         
         {/* Refined Search Header & Input */}
@@ -634,7 +650,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary }) => {
   );
 };
 
-const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary }) => {
+const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, sidebarInset = false, autoRotate = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
@@ -653,12 +669,12 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
   };
 
   useEffect(() => {
-    if (bannerGames.length < 2) return undefined;
+    if (!autoRotate || bannerGames.length < 2) return undefined;
     const timer = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % bannerGames.length);
     }, 5000);
     return () => clearInterval(timer);
-  }, [bannerGames.length]);
+  }, [autoRotate, bannerGames.length]);
 
   useEffect(() => {
     if (!featuredGames.some((game) => game.id === activeRecentGame)) {
@@ -694,7 +710,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
             <div aria-hidden="true" className="frosted-fade hero-frosted-fade" />
             
             {/* Banner Content */}
-            <div className="absolute bottom-0 left-0 max-w-2xl pl-4 pr-4 pt-10 pb-6 flex flex-col gap-3 z-10 sm:pl-6 sm:pr-10 sm:pb-8 lg:pl-8 lg:pr-12">
+            <div style={sidebarInset ? { left: 'var(--sidebar-width)' } : undefined} className="absolute bottom-0 left-0 max-w-2xl pl-4 pr-4 pt-10 pb-6 flex flex-col gap-3 z-10 sm:pl-6 sm:pr-10 sm:pb-8 lg:pl-8 lg:pr-12">
               <h1 className={`${typeClass('display')} text-white drop-shadow-lg tracking-tight`}>
                 {game.title}
               </h1>
@@ -732,7 +748,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
       </div>
 
       {/* Recent Games Shelf */}
-      <div className="px-4 mt-8 sm:px-6 sm:mt-10 lg:px-10">
+      <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-8 sm:px-6 sm:mt-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
           <h2 
@@ -821,7 +837,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
       </div>
 
       {/* DeadSteam News Section */}
-      <div className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
+      <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
           <h2 
@@ -933,14 +949,14 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
         <div className="mx-auto max-w-[1400px]">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div>
@@ -1045,52 +1061,112 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
   );
 };
 
-const SettingsView = ({ frostedSidebar, onFrostedSidebarChange }) => {
+const SettingSwitch = ({ label, checked, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-label={label}
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className={`relative h-6 w-11 flex-shrink-0 rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#161616] ${checked ? 'border-[#8eb45d] bg-[#729b43]' : 'border-white/15 bg-white/10'}`}
+  >
+    <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
+  </button>
+);
+
+const SettingRow = ({ title, description, children, last = false }) => (
+  <div className={`flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between ${last ? '' : 'border-b border-white/[0.07]'}`}>
+    <div className="min-w-0">
+      <h3 className="text-sm font-semibold text-gray-100">{title}</h3>
+      <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-gray-400">{description}</p>
+    </div>
+    <div className="flex flex-shrink-0 items-center sm:justify-end">{children}</div>
+  </div>
+);
+
+const SettingsView = ({
+  frostedSidebar,
+  onFrostedSidebarChange,
+  sidebarCollapsed,
+  onSidebarCollapsedChange,
+  autoRotate,
+  onAutoRotateChange,
+  reduceMotion,
+  onReduceMotionChange,
+  startupPage,
+  onStartupPageChange,
+  libraryCount,
+  onClearLibrary,
+  sidebarInset = false,
+}) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16">
-        <div className="mx-auto max-w-4xl">
-          <div className="mb-8 border-b border-white/10 pb-6">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.22em] text-[#9ca3af]">DeadSteam</p>
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16">
+        <div className="mx-auto max-w-3xl">
+          <header className="mb-8 border-b border-white/10 pb-6">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">Preferences</p>
             <h1 className={`${typeClass('display')} text-white`}>Settings</h1>
-            <p className="mt-2 text-sm text-gray-400">Tune the look and feel of your launcher.</p>
-          </div>
+            <p className="mt-2 text-sm text-gray-400">Make DeadSteam feel right on your desktop.</p>
+          </header>
 
-          <section aria-labelledby="appearance-heading">
-            <h2 id="appearance-heading" className="mb-4 text-lg font-semibold text-white">Appearance</h2>
-            <div className="flex flex-col gap-6 rounded-xl border border-white/10 bg-white/[0.035] p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="max-w-xl">
-                <h3 className="text-sm font-semibold text-gray-100">Frosted glass sidebar</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-gray-400">Give the sidebar a translucent, softly blurred glass finish.</p>
-                <p className="mt-3 text-xs text-gray-500">This preference is saved on this device.</p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={frostedSidebar}
-                aria-label="Frosted glass sidebar"
-                onClick={() => onFrostedSidebarChange(!frostedSidebar)}
-                className={`relative h-7 w-12 flex-shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#161616] ${frostedSidebar ? 'border-[#92bd59] bg-[#77a83c]' : 'border-white/15 bg-white/10'}`}
-              >
-                <span className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${frostedSidebar ? 'translate-x-5' : 'translate-x-0'}`} />
-              </button>
-            </div>
-
-            <div className="mt-4 flex items-center gap-4 rounded-xl border border-white/5 bg-black/15 p-4">
-              <div className={`flex h-24 w-40 flex-shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-3 shadow-xl transition-[border-color,background-color] duration-200 ${frostedSidebar ? 'border-white/20 bg-white/[0.12] backdrop-blur-md' : 'border-white/10 bg-[#2F3030]'}`}>
-                <span className="flex items-center gap-2 text-xs font-semibold text-white"><span className="h-2 w-2 rounded-full bg-[#8dbb4f]" /> DeadSteam</span>
-                <span className="rounded-md bg-white/10 px-2 py-1 text-[10px] text-gray-200">Home</span>
-                <span className="text-[10px] text-gray-400">Library</span>
-              </div>
-              <div>
-                <p className="text-sm font-medium text-gray-200">Sidebar preview</p>
-                <p className="mt-1 text-xs text-gray-500">{frostedSidebar ? 'Frosted glass is on' : 'Solid charcoal is on'}</p>
-              </div>
+          <section aria-labelledby="appearance-heading" className="mb-8">
+            <h2 id="appearance-heading" className="text-base font-semibold text-white">Appearance</h2>
+            <div className="mt-1">
+              <SettingRow title="Frosted sidebar" description="Let the page show through a softly blurred glass sidebar.">
+                <SettingSwitch label="Frosted sidebar" checked={frostedSidebar} onChange={onFrostedSidebarChange} />
+              </SettingRow>
+              <SettingRow title="Compact sidebar" description="Keep the navigation icons-only when there is room to expand it.">
+                <SettingSwitch label="Compact sidebar" checked={sidebarCollapsed} onChange={onSidebarCollapsedChange} />
+              </SettingRow>
+              <SettingRow title="Open on launch" description="Choose which page DeadSteam opens to." last>
+                <select
+                  value={startupPage}
+                  onChange={(event) => onStartupPageChange(event.target.value)}
+                  aria-label="Open on launch"
+                  className="h-9 min-w-36 rounded-md border border-white/10 bg-[#242526] px-3 text-sm text-gray-200 outline-none transition-colors hover:border-white/20 focus-visible:ring-2 focus-visible:ring-white/60"
+                >
+                  <option value="home">Home</option>
+                  <option value="search">Search</option>
+                  <option value="library">Library</option>
+                </select>
+              </SettingRow>
             </div>
           </section>
+
+          <section aria-labelledby="home-heading" className="mb-8">
+            <h2 id="home-heading" className="text-base font-semibold text-white">Home</h2>
+            <div className="mt-1">
+              <SettingRow title="Rotate featured games" description="Cycle through the home page banners automatically.">
+                <SettingSwitch label="Rotate featured games" checked={autoRotate} onChange={onAutoRotateChange} />
+              </SettingRow>
+              <SettingRow title="Reduce motion" description="Shorten interface animations and transitions." last>
+                <SettingSwitch label="Reduce motion" checked={reduceMotion} onChange={onReduceMotionChange} />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section aria-labelledby="library-settings-heading">
+            <h2 id="library-settings-heading" className="text-base font-semibold text-white">Library</h2>
+            <SettingRow
+              title="Clear collection"
+              description={`${libraryCount} ${libraryCount === 1 ? 'game' : 'games'} saved on this device. This removes them from your DeadSteam library.`}
+              last
+            >
+              {confirmClear ? (
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setConfirmClear(false)} className="rounded-md px-3 py-2 text-xs font-medium text-gray-300 transition-colors hover:bg-white/10 hover:text-white">Keep games</button>
+                  <button type="button" onClick={() => { onClearLibrary(); setConfirmClear(false); }} className="rounded-md bg-[#743d3d] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#8b4545]">Clear collection</button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setConfirmClear(true)} disabled={!libraryCount} className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-40">Clear collection</button>
+              )}
+            </SettingRow>
+          </section>
+          <p className="mt-7 border-t border-white/[0.07] pt-4 text-xs text-gray-500">Settings and your collection are stored locally on this device.</p>
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
@@ -1099,15 +1175,15 @@ const SettingsView = ({ frostedSidebar, onFrostedSidebarChange }) => {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [startupPage, setStartupPage] = useState(loadStartupPage);
+  const [activeTab, setActiveTab] = useState(loadStartupPage);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => loadBooleanPreference('deadsteam:compact-sidebar'));
   const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
   const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
   const [isMaximized, setIsMaximized] = useState(false);
-  const [frostedSidebar, setFrostedSidebar] = useState(() => {
-    try { return window.localStorage.getItem('deadsteam:frosted-sidebar') === 'true'; }
-    catch { return false; }
-  });
+  const [frostedSidebar, setFrostedSidebar] = useState(() => loadBooleanPreference('deadsteam:frosted-sidebar'));
+  const [autoRotate, setAutoRotate] = useState(() => loadBooleanPreference('deadsteam:auto-rotate', true));
+  const [reduceMotion, setReduceMotion] = useState(() => loadBooleanPreference('deadsteam:reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
   const featuredGames = REAL_GAME_FALLBACK;
@@ -1195,6 +1271,28 @@ export default function App() {
   }, [frostedSidebar]);
 
   useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:compact-sidebar', String(isSidebarCollapsed)); }
+    catch { /* Keep the setting usable for this session if storage is unavailable. */ }
+  }, [isSidebarCollapsed]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:auto-rotate', String(autoRotate)); }
+    catch { /* Keep the setting usable for this session if storage is unavailable. */ }
+  }, [autoRotate]);
+
+  useEffect(() => {
+    document.documentElement.dataset.reduceMotion = String(reduceMotion);
+    try { window.localStorage.setItem('deadsteam:reduce-motion', String(reduceMotion)); }
+    catch { /* Keep the setting usable for this session if storage is unavailable. */ }
+    return () => { delete document.documentElement.dataset.reduceMotion; };
+  }, [reduceMotion]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:startup-page', startupPage); }
+    catch { /* Keep the setting usable for this session if storage is unavailable. */ }
+  }, [startupPage]);
+
+  useEffect(() => {
     try { window.localStorage.setItem('deadsteam:library', JSON.stringify([...libraryGameIds])); }
     catch { /* Keep library controls usable for this session if storage is unavailable. */ }
   }, [libraryGameIds]);
@@ -1237,7 +1335,7 @@ export default function App() {
 
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
-    <div ref={appRootRef} className="app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans">
+    <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans ${frostedSidebar ? 'has-frosted-sidebar' : ''}`}>
       <div
         data-tauri-drag-region
         onDoubleClick={toggleMaximize}
@@ -1247,7 +1345,7 @@ export default function App() {
       />
 
       {/* Sidebar - Now collapsible */}
-      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'bg-white/[0.075] backdrop-blur-md border-white/15 shadow-[8px_0_32px_rgba(0,0,0,0.2)]' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
+      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out ${frostedSidebar ? 'app-sidebar-glass absolute inset-y-0 left-0 z-30 border-white/15' : 'relative z-20 bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
         
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
         <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
@@ -1379,7 +1477,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 h-full min-w-0 overflow-hidden">
+      <main className={`relative z-10 flex-1 h-full min-w-0 overflow-hidden ${frostedSidebar ? 'absolute inset-0 w-full' : ''}`}>
 
         <div className="window-stage absolute inset-0 z-0">
           {activeTab === 'home' && (
@@ -1390,6 +1488,8 @@ export default function App() {
               onToggleRunning={toggleRunning}
               libraryGameIds={libraryGameIds}
               onToggleLibrary={toggleLibrary}
+              sidebarInset={frostedSidebar}
+              autoRotate={autoRotate}
             />
           )}
           {activeTab === 'search' && (
@@ -1397,6 +1497,7 @@ export default function App() {
               featuredGames={featuredGames}
               libraryGameIds={libraryGameIds}
               onToggleLibrary={toggleLibrary}
+              sidebarInset={frostedSidebar}
             />
           )}
           {activeTab === 'library' && (
@@ -1406,9 +1507,26 @@ export default function App() {
               runningGameIds={runningGameIds}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
+              sidebarInset={frostedSidebar}
             />
           )}
-          {activeTab === 'settings' && <SettingsView frostedSidebar={frostedSidebar} onFrostedSidebarChange={setFrostedSidebar} />}
+          {activeTab === 'settings' && (
+            <SettingsView
+              frostedSidebar={frostedSidebar}
+              onFrostedSidebarChange={setFrostedSidebar}
+              sidebarCollapsed={isSidebarCollapsed}
+              onSidebarCollapsedChange={setIsSidebarCollapsed}
+              autoRotate={autoRotate}
+              onAutoRotateChange={setAutoRotate}
+              reduceMotion={reduceMotion}
+              onReduceMotionChange={setReduceMotion}
+              startupPage={startupPage}
+              onStartupPageChange={setStartupPage}
+              libraryCount={libraryGameIds.size}
+              onClearLibrary={() => setLibraryGameIds(new Set())}
+              sidebarInset={frostedSidebar}
+            />
+          )}
         </div>
         
         {/* In-app Window Controls */}

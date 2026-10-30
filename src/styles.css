@@ -38,6 +38,13 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
 .filter-popover::-webkit-scrollbar { display: block; width: 6px; }
 .filter-popover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .24); border-radius: 999px; }
 
+.app-sidebar-glass {
+  background-color: rgba(31, 33, 34, .42);
+  -webkit-backdrop-filter: blur(20px) saturate(1.12);
+  backdrop-filter: blur(20px) saturate(1.12);
+  box-shadow: 8px 0 28px rgba(0, 0, 0, .16);
+}
+
 .window-resize-handle { position: absolute; z-index: 60; touch-action: none; }
 .window-resize-north, .window-resize-south { left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
 .window-resize-north { top: 0; cursor: n-resize; }
@@ -63,6 +70,12 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
   backdrop-filter: blur(3px) saturate(1.02) !important;
 }
 
+[data-window-resizing="true"] .app-sidebar-glass {
+  background-color: rgba(31, 33, 34, .38);
+  -webkit-backdrop-filter: blur(8px) saturate(1.06) !important;
+  backdrop-filter: blur(8px) saturate(1.06) !important;
+}
+
 [data-window-resizing="true"] .window-stage .frosted-fade {
   -webkit-backdrop-filter: blur(2px) saturate(1.02) !important;
   backdrop-filter: blur(2px) saturate(1.02) !important;
@@ -75,6 +88,15 @@ body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+  scroll-behavior: auto !important;
 }
 
 .frosted-fade {
