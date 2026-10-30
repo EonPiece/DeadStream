@@ -179,6 +179,8 @@ const bundledGameArt = {
 
 const getSteamHeaderImage = (appId) =>
   `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
+const getSteamLibraryPosterImage = (appId) =>
+  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
 
 const FALLBACK_GAMES = [
   { appId: 1144200, name: "Ready or Not", developer: "VOID Interactive", publisher: "VOID Interactive", releaseDate: "Dec 13, 2023", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
@@ -203,6 +205,8 @@ const toGame = (game) => {
   const sgdbHero = sgdbArt.hero?.path;
   const sgdbGrid = sgdbArt.grid?.path;
   const steamHeaderImage = getSteamHeaderImage(appId);
+  const apiImage = game.apiImage || game.image;
+  const posterFallback = game.poster || (game.apiImage ? getSteamLibraryPosterImage(appId) : undefined);
   return {
     ...game,
     id: appId,
@@ -210,12 +214,12 @@ const toGame = (game) => {
     name: title,
     title,
     description: game.description || `Explore ${title}.`,
-    image: sgdbHero || steamHeaderImage,
-    poster: sgdbGrid || bundledArt.poster || bundledArt.header || bundledArt.background,
+    image: sgdbHero || bundledArt.background || (game.apiImage ? steamHeaderImage : game.image || steamHeaderImage),
+    poster: sgdbGrid || bundledArt.poster || bundledArt.header || posterFallback || bundledArt.background || steamHeaderImage,
     headerImage: steamHeaderImage,
     localBackground: sgdbHero || bundledArt.background,
-    localHeader: bundledArt.header,
-    localPoster: sgdbGrid || bundledArt.poster,
+    localHeader: bundledArt.header || steamHeaderImage,
+    localPoster: sgdbGrid || bundledArt.poster || apiImage,
     localRecent: bundledArt.recent || sgdbHero || bundledArt.background,
     genres: game.genres || [],
   };
@@ -244,6 +248,28 @@ const DEADSTEAM_NEWS_ITEMS = [
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 287700), id: "metal-gear-added", game: "METAL GEAR SOLID V: THE PHANTOM PAIN", title: "Added to your library", category: "NEW ARRIVAL" },
 ];
 const KNOWN_GAME_IDS = new Set(FALLBACK_GAMES.map((game) => game.appId));
+const isValidGameId = (appId) => Number.isSafeInteger(Number(appId)) && Number(appId) > 0;
+const loadAdditionalGames = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:additional-games') || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((game) => isValidGameId(game?.appId) && !KNOWN_GAME_IDS.has(Number(game.appId)) && typeof game.name === 'string' && game.name.trim())
+      .slice(0, 250)
+      .map((game) => toGame({ ...game, appId: Number(game.appId), name: game.name.trim().slice(0, 120) }));
+  } catch {
+    return [];
+  }
+};
+const loadBackendApiUrl = () => {
+  try {
+    const stored = window.localStorage.getItem('deadsteam:backend-api-url')?.trim().replace(/\/$/, '');
+    if (stored && /^https?:\/\//i.test(stored)) return stored;
+  } catch {
+    // Use the local backend default if preferences are unavailable.
+  }
+  return 'http://127.0.0.1:3000';
+};
 const loadBooleanPreference = (key, fallback = false) => {
   try {
     const stored = window.localStorage.getItem(key);
@@ -264,7 +290,7 @@ const loadLibraryGameIds = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:library') || 'null');
     if (Array.isArray(saved)) {
-      return new Set(saved.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)));
+      return new Set(saved.map(Number).filter(isValidGameId));
     }
   } catch {
     // Keep the default collection available if local storage is unavailable or malformed.
@@ -276,7 +302,7 @@ const loadFavoriteGameIds = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:favorites') || 'null');
     if (Array.isArray(saved)) {
-      return new Set(saved.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)));
+      return new Set(saved.map(Number).filter(isValidGameId));
     }
   } catch {
     // Keep the default favorite available if local storage is unavailable or malformed.
@@ -300,7 +326,7 @@ const loadGameCollections = () => {
           id: String(collection.id || `collection-${index}`),
           name: collection.name.trim().slice(0, 32),
           gameIds: Array.isArray(collection.gameIds)
-            ? [...new Set(collection.gameIds.map(Number).filter((appId) => Number.isSafeInteger(appId) && KNOWN_GAME_IDS.has(appId)))]
+            ? [...new Set(collection.gameIds.map(Number).filter(isValidGameId))]
             : [],
         }));
     }
@@ -315,7 +341,7 @@ const loadLastPlayedAt = () => {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
     if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
       return Object.fromEntries(
-        Object.entries(saved).filter(([appId, timestamp]) => KNOWN_GAME_IDS.has(Number(appId)) && Number.isFinite(Number(timestamp))),
+        Object.entries(saved).filter(([appId, timestamp]) => isValidGameId(appId) && Number.isFinite(Number(timestamp))),
       );
     }
   } catch {
@@ -469,10 +495,12 @@ const FilterSelect = ({ placeholder }) => (
   </div>
 );
 
-const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarInset = false }) => {
+const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [searchQuery, setSearchQuery] = useState("");
+  const [remoteGames, setRemoteGames] = useState([]);
+  const [catalogStatus, setCatalogStatus] = useState('idle');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   
   // Reference for the click-outside logic
@@ -505,10 +533,63 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarIns
     />
   );
 
-  // The local catalog is small, so filter synchronously and avoid a fake loading delay.
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setRemoteGames([]);
+      setCatalogStatus('idle');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setCatalogStatus('loading');
+    const timer = window.setTimeout(async () => {
+      try {
+        const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+        const response = await fetch(`${baseUrl}/api/search?name=${encodeURIComponent(query)}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) throw new Error(`Search service returned ${response.status}`);
+        const payload = await response.json();
+        if (payload?.success !== true || !Array.isArray(payload.results)) throw new Error('Search service returned an invalid response');
+
+        const normalizedGames = payload.results.flatMap((item) => {
+          const appId = Number(item?.appId ?? item?.appid ?? item?.id);
+          const name = typeof item?.name === 'string' ? item.name.trim() : '';
+          if (!isValidGameId(appId) || !name) return [];
+          return [toGame({
+            appId,
+            name: name.slice(0, 120),
+            apiImage: typeof item.image === 'string' ? item.image : undefined,
+            poster: getSteamLibraryPosterImage(appId),
+          })];
+        });
+        if (!controller.signal.aborted) {
+          setRemoteGames(normalizedGames);
+          setCatalogStatus('ready');
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setRemoteGames([]);
+        setCatalogStatus('offline');
+      }
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, backendApiUrl]);
+
+  // Search the built-in catalog immediately, then merge in matching API results.
   const results = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-    return featuredGames.filter((game) => {
+    const uniqueGames = new Map();
+    [...featuredGames, ...remoteGames].forEach((game) => {
+      if (!uniqueGames.has(game.appId)) uniqueGames.set(game.appId, game);
+    });
+    return [...uniqueGames.values()].filter((game) => {
       const searchableText = [game.title, game.description, ...game.genres].join(" ").toLocaleLowerCase();
       const matchesQuery = !normalizedQuery || searchableText.includes(normalizedQuery);
       const matchesFilters = Object.entries(activeFilters).every(([category, selected]) => {
@@ -518,7 +599,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarIns
       });
       return matchesQuery && matchesFilters;
     });
-  }, [featuredGames, searchQuery, activeFilters]);
+  }, [featuredGames, remoteGames, searchQuery, activeFilters]);
 
   // Click outside listener for the filter menu
   useEffect(() => {
@@ -652,6 +733,11 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarIns
               </div>
             </div>
           </div>
+          <div aria-live="polite" className="mt-3 min-h-4 text-xs text-gray-500">
+            {catalogStatus === 'loading' && 'Searching the game catalog…'}
+            {catalogStatus === 'ready' && searchQuery.trim().length >= 2 && `${remoteGames.length} catalog ${remoteGames.length === 1 ? 'result' : 'results'} · local matches included`}
+            {catalogStatus === 'offline' && searchQuery.trim().length >= 2 && 'Game service unavailable · showing saved and built-in matches'}
+          </div>
           
         </div>
 
@@ -677,7 +763,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, sidebarIns
                     />
                     <button
                       type="button"
-                      onClick={() => onToggleLibrary(game.appId)}
+                      onClick={() => onToggleLibrary(game)}
                       aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
                       title={isInLibrary ? 'Remove from library' : 'Add to library'}
                       className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
@@ -1540,6 +1626,8 @@ const SettingsView = ({
   onReduceMotionChange,
   startupPage,
   onStartupPageChange,
+  backendApiUrl,
+  onBackendApiUrlChange,
   libraryCount,
   onClearLibrary,
   sidebarInset = false,
@@ -1594,6 +1682,21 @@ const SettingsView = ({
             </div>
           </section>
 
+          <section aria-labelledby="connection-heading" className="mb-8">
+            <h2 id="connection-heading" className="text-base font-semibold text-white">Game search</h2>
+            <SettingRow title="Backend API address" description="Search uses the backend service for games outside the built-in catalog. The service must be running and allow this app’s origin.">
+              <input
+                type="url"
+                value={backendApiUrl}
+                onChange={(event) => onBackendApiUrlChange(event.target.value)}
+                aria-label="Backend API address"
+                placeholder="http://127.0.0.1:3000"
+                spellCheck="false"
+                className="h-9 w-full min-w-56 rounded-md border border-white/10 bg-[#242526] px-3 text-sm text-gray-200 outline-none transition-colors hover:border-white/20 focus-visible:ring-2 focus-visible:ring-white/60 sm:w-72"
+              />
+            </SettingRow>
+          </section>
+
           <section aria-labelledby="library-settings-heading">
             <h2 id="library-settings-heading" className="text-base font-semibold text-white">Library</h2>
             <SettingRow
@@ -1634,8 +1737,16 @@ export default function App() {
   const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
   const [collections, setCollections] = useState(loadGameCollections);
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
+  const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
+  const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
   const [selectedGameId, setSelectedGameId] = useState(null);
-  const featuredGames = REAL_GAME_FALLBACK;
+  const featuredGames = useMemo(() => {
+    const uniqueGames = new Map(REAL_GAME_FALLBACK.map((game) => [game.appId, game]));
+    additionalGames.forEach((game) => {
+      if (!uniqueGames.has(game.appId)) uniqueGames.set(game.appId, game);
+    });
+    return [...uniqueGames.values()];
+  }, [additionalGames]);
   const newsItems = DEADSTEAM_NEWS_ITEMS;
   
   const appRootRef = useRef(null);
@@ -1766,6 +1877,18 @@ export default function App() {
     catch { /* Keep last-played labels usable for this session if storage is unavailable. */ }
   }, [lastPlayedAt]);
 
+  useEffect(() => {
+    try {
+      const compactGames = additionalGames.map(({ appId, name, apiImage }) => ({ appId, name, apiImage }));
+      window.localStorage.setItem('deadsteam:additional-games', JSON.stringify(compactGames));
+    } catch { /* Keep the in-memory catalog usable for this session. */ }
+  }, [additionalGames]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:backend-api-url', backendApiUrl.trim().replace(/\/$/, '')); }
+    catch { /* Keep the configured endpoint usable for this session. */ }
+  }, [backendApiUrl]);
+
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
   const toggleRunning = (appId) => {
@@ -1778,7 +1901,17 @@ export default function App() {
     });
     if (isLaunching) setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
   };
-  const toggleLibrary = (appId) => {
+  const toggleLibrary = (gameOrAppId) => {
+    const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
+    const appId = Number(game ? game.appId : gameOrAppId);
+    if (!isValidGameId(appId)) return;
+    if (game && !KNOWN_GAME_IDS.has(appId)) {
+      setAdditionalGames((current) => {
+        if (current.some((existing) => existing.appId === appId)) return current;
+        const savedGame = toGame({ appId, name: game.name || game.title || 'Steam game', apiImage: game.apiImage || game.localPoster });
+        return [savedGame, ...current].slice(0, 250);
+      });
+    }
     setLibraryGameIds((current) => {
       const next = new Set(current);
       if (next.has(appId)) next.delete(appId);
@@ -2001,6 +2134,7 @@ export default function App() {
               featuredGames={featuredGames}
               libraryGameIds={libraryGameIds}
               onToggleLibrary={toggleLibrary}
+              backendApiUrl={backendApiUrl}
               sidebarInset={frostedSidebar}
             />
           )}
@@ -2045,6 +2179,8 @@ export default function App() {
               onReduceMotionChange={setReduceMotion}
               startupPage={startupPage}
               onStartupPageChange={setStartupPage}
+              backendApiUrl={backendApiUrl}
+              onBackendApiUrlChange={setBackendApiUrl}
               libraryCount={libraryGameIds.size}
               onClearLibrary={() => setLibraryGameIds(new Set())}
               sidebarInset={frostedSidebar}
