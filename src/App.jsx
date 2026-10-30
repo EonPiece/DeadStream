@@ -1029,8 +1029,8 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
             </div>
           ) : (
             <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
-              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-gray-300">
-                <Library size={24} />
+              <div className="mb-5 text-gray-300">
+                <Library size={44} strokeWidth={1.6} />
               </div>
               <h2 className={`${typeClass('title')} text-white`}>Your library is empty</h2>
               <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">
