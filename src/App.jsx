@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Info, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, Clock3, Tags, Heart } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
@@ -1091,8 +1091,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           decoding="async"
                           className="h-full w-full object-cover"
                         />
-                        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] backdrop-blur-[1px]" style={{ WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.8), transparent)', maskImage: 'linear-gradient(to top, rgba(0,0,0,0.8), transparent)' }} />
-                        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+                        <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
                         <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-4 p-4">
                           <div className="min-w-0">
                             <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
@@ -1109,7 +1108,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           </button>
                         </div>
                       </div>
-                      <div className="absolute right-2 top-2 z-40 flex items-start gap-1.5">
+                      <div className="absolute left-2 top-2 z-40">
                         <details
                         className="library-manage-menu relative"
                         onBlur={(event) => {
@@ -1120,14 +1119,25 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                         }}
                       >
                         <summary
-                          aria-label={`Manage ${game.title}`}
-                          title="Manage options"
-                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-[3px] bg-black/55 text-gray-200 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [&::-webkit-details-marker]:hidden"
+                          aria-label={`More options for ${game.title}`}
+                          title="More options"
+                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         >
-                          <Settings size={17} />
+                          <MoreHorizontal size={20} />
                         </summary>
-                        <div className="absolute right-0 top-full z-50 mt-1 max-h-[65vh] w-[17.5rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
-                          <p className="border-b border-white/[0.08] px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Manage Options</p>
+                        <div className="absolute left-0 top-full z-50 mt-1 max-h-[65vh] w-[17.5rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              onToggleFavorite(game.appId);
+                            }}
+                            className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] font-medium text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
+                          >
+                            <Heart size={15} fill={isFavorite ? 'currentColor' : 'none'} />
+                            {isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                          </button>
+                          <div className="my-1 h-px bg-white/[0.08]" />
                           <button
                             type="button"
                             onClick={(event) => {
@@ -1212,28 +1222,18 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                             }}
                             className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
                           >Properties...</button>
-                        </div>
-                      </details>
-                        <button
-                          type="button"
-                          onClick={() => setInfoGameId(isInfoOpen ? null : game.appId)}
-                          aria-label={`Game information for ${game.title}`}
-                          title="Game information"
-                          className={`flex h-8 w-8 items-center justify-center rounded-[3px] bg-black/55 text-gray-200 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isInfoOpen ? 'bg-[#42464b]' : ''}`}
-                        >
-                          <Info size={17} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleFavorite(game.appId)}
-                          aria-label={isFavorite ? `Remove ${game.title} from favorites` : `Add ${game.title} to favorites`}
-                          aria-pressed={isFavorite}
-                          title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-                          className={`flex h-8 w-8 items-center justify-center rounded-[3px] bg-black/55 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isFavorite ? 'text-white' : 'text-gray-200 hover:text-white'}`}
-                        >
-                          <Heart size={17} fill={isFavorite ? 'currentColor' : 'none'} />
-                        </button>
                       </div>
+                      </details>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveGame(game)}
+                        aria-label={`Remove ${game.title} from your library`}
+                        title="Remove from library"
+                        className="absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                      >
+                        <X size={15} />
+                      </button>
                       {isInfoOpen && (
                         <div className="absolute right-2 top-12 z-30 w-[min(20rem,calc(100%-1rem))] rounded-sm border border-white/10 bg-[#202123]/95 p-4 text-gray-300 shadow-2xl backdrop-blur-md">
                           <div className="mb-3 flex items-start justify-between gap-3">
@@ -1270,7 +1270,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
       {confirmRemoveGame && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmRemoveGame(null); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="uninstall-title" className="w-full max-w-md rounded-md border border-white/10 bg-[#242526] p-6 shadow-2xl">
-            <h2 id="uninstall-title" className="text-lg font-semibold text-white">Uninstall {confirmRemoveGame.title}?</h2>
+            <h2 id="uninstall-title" className="text-lg font-semibold text-white">Remove {confirmRemoveGame.title} from your library?</h2>
             <p className="mt-2 text-sm leading-relaxed text-gray-400">This removes the game from your DeadSteam library. The prototype does not manage or delete installed game files.</p>
             <div className="mt-6 flex justify-end gap-2">
               <button type="button" onClick={() => setConfirmRemoveGame(null)} className="rounded-sm px-4 py-2 text-sm text-gray-300 hover:bg-white/10 hover:text-white">Cancel</button>
