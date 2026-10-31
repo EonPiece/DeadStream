@@ -1059,10 +1059,10 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                 const isRunning = runningGameIds.has(game.appId);
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl">
-                    <div className="relative aspect-[3/4] bg-[#111]">
+                    <div className="relative aspect-[2/1] bg-[#111]">
                       <div className="absolute inset-0 z-0 overflow-hidden rounded-t-sm">
                         <img
-                          src={game.poster || game.image}
+                          src={game.localRecent || game.localHeader || game.localBackground || game.image || game.poster}
                           onError={(event) => handleGameImageError(event, game)}
                           alt={game.title}
                           loading="lazy"
