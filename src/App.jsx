@@ -234,32 +234,6 @@ const loadFavoriteGameIds = () => {
   return new Set([1144200]);
 };
 
-const DEFAULT_GAME_COLLECTIONS = [
-  { id: 'backlog', name: 'Backlog', gameIds: [] },
-  { id: 'playing', name: 'Currently Playing', gameIds: [] },
-  { id: 'completed', name: 'Completed', gameIds: [] },
-];
-
-const loadGameCollections = () => {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem('deadsteam:collections') || 'null');
-    if (Array.isArray(saved)) {
-      return saved
-        .filter((collection) => collection && typeof collection.name === 'string' && collection.name.trim())
-        .map((collection, index) => ({
-          id: String(collection.id || `collection-${index}`),
-          name: collection.name.trim().slice(0, 32),
-          gameIds: Array.isArray(collection.gameIds)
-            ? [...new Set(collection.gameIds.map(Number).filter(isValidGameId))]
-            : [],
-        }));
-    }
-  } catch {
-    // Use the default groups if local storage is unavailable or malformed.
-  }
-  return DEFAULT_GAME_COLLECTIONS;
-};
-
 const loadLastPlayedAt = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
@@ -1023,11 +997,39 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGameIds, collections, onToggleRunning, onToggleLibrary, onToggleFavorite, onToggleCollection, onCreateCollection, sidebarInset = false }) => {
+const LibraryMenuRow = ({ action, index, registerItem }) => {
+  const rowRef = useRef(null);
+  useRegisterFluidHoverItem(registerItem, index, rowRef);
+  const Icon = action.icon;
+
+  return (
+    <button
+      ref={rowRef}
+      type="button"
+      onClick={action.onClick}
+      className={`relative z-10 flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-[13px] leading-5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/70 ${action.danger ? 'text-[#ff777c] hover:text-[#ff9296]' : 'text-gray-200 hover:text-white'}`}
+    >
+      {Icon && <Icon size={15} fill={action.filled ? 'currentColor' : 'none'} className="flex-shrink-0" />}
+      <span className="min-w-0 break-words">{action.label}</span>
+    </button>
+  );
+};
+
+const LibraryMenuGroup = ({ actions }) => {
+  const listRef = useRef(null);
+  const hover = useFluidHover(listRef, { axis: 'y' });
+
+  return (
+    <div ref={listRef} {...hover.handlers} className="relative py-0.5">
+      <FluidHoverHighlight hover={hover} className="rounded-[3px] bg-white/[0.09]" />
+      {actions.map((action, index) => <LibraryMenuRow key={action.id} action={action} index={index} registerItem={hover.registerItem} />)}
+    </div>
+  );
+};
+
+const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onToggleFavorite, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
-  const [collectionForGame, setCollectionForGame] = useState(null);
-  const [newCollectionName, setNewCollectionName] = useState('');
   const [infoGameId, setInfoGameId] = useState(null);
   const [confirmRemoveGame, setConfirmRemoveGame] = useState(null);
   const [propertiesGame, setPropertiesGame] = useState(null);
@@ -1049,15 +1051,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
     document.addEventListener('pointerdown', dismissOpenMenus);
     return () => document.removeEventListener('pointerdown', dismissOpenMenus);
   }, []);
-
-  const createCollection = (event, appId) => {
-    event.preventDefault();
-    const name = newCollectionName.trim();
-    if (!name) return;
-    onCreateCollection(appId, name);
-    setNewCollectionName('');
-    setCollectionForGame(null);
-  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
@@ -1125,103 +1118,66 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                         >
                           <MoreHorizontal size={20} />
                         </summary>
-                        <div className="absolute left-0 top-full z-50 mt-1 max-h-[65vh] w-[17.5rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              onToggleFavorite(game.appId);
-                            }}
-                            className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] font-medium text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >
-                            <Heart size={15} fill={isFavorite ? 'currentColor' : 'none'} />
-                            {isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
-                          </button>
-                          <div className="my-1 h-px bg-white/[0.08]" />
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              setInfoGameId(game.appId);
-                            }}
-                            className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] font-medium text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >
-                            <span>Manage &amp; Properties</span><Settings size={15} className="text-gray-500" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              setLibraryNotice(`Local files for ${game.title} are not connected in this prototype.`);
-                            }}
-                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >Browse Local Files</button>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              setLibraryNotice(`Desktop shortcuts for ${game.title} are not available in this prototype.`);
-                            }}
-                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >Create Desktop Shortcut</button>
-                          <div className="my-1 h-px bg-white/[0.08]" />
-                          <p className="px-4 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">Add to Collection</p>
-                          {collections.map((collection) => {
-                            const isInCollection = collection.gameIds.includes(game.appId);
-                            return (
-                              <button
-                                key={collection.id}
-                                type="button"
-                                aria-pressed={isInCollection}
-                                onClick={() => onToggleCollection(collection.id, game.appId)}
-                                className="flex w-full items-center gap-2 px-4 py-2 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                              >
-                                <span className="flex h-3.5 w-3.5 items-center justify-center text-gray-400">{isInCollection && <Check size={13} />}</span>
-                                <span className="truncate">{collection.name}</span>
-                              </button>
-                            );
-                          })}
-                          {collectionForGame === game.appId ? (
-                            <form onSubmit={(event) => createCollection(event, game.appId)} className="mt-1 border-t border-white/[0.08] p-3">
-                              <input
-                                autoFocus
-                                maxLength={32}
-                                value={newCollectionName}
-                                onChange={(event) => setNewCollectionName(event.target.value)}
-                                aria-label="New collection name"
-                                placeholder="Collection name"
-                                className="mb-2 h-8 w-full rounded-sm border border-white/10 bg-black/25 px-2 text-xs text-white outline-none placeholder:text-gray-500 focus:border-white/30"
-                              />
-                              <div className="flex justify-end gap-1">
-                                <button type="button" onClick={() => { setCollectionForGame(null); setNewCollectionName(''); }} className="rounded-sm px-2 py-1.5 text-[11px] text-gray-400 hover:bg-white/10 hover:text-white">Cancel</button>
-                                <button type="submit" disabled={!newCollectionName.trim()} className="rounded-sm bg-white/10 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-white/20 disabled:opacity-40">Create</button>
-                              </div>
-                            </form>
-                          ) : (
-                            <button type="button" onClick={() => setCollectionForGame(game.appId)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-[13px] text-gray-400 transition-colors hover:bg-white/[0.07] hover:text-white">
-                              <Plus size={14} />Create collection
-                            </button>
-                          )}
-                          <div className="my-1 h-px bg-white/[0.08]" />
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              setConfirmRemoveGame(game);
-                            }}
-                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] font-medium text-[#ff6b70] transition-colors hover:bg-white/[0.07] hover:text-[#ff8589] focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >
-                            Uninstall Game
-                          </button>
-                          <div className="my-1 h-px bg-white/[0.08]" />
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.currentTarget.closest('details').open = false;
-                              setPropertiesGame(game);
-                            }}
-                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
-                          >Properties...</button>
+                        <div className="absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
+                          <LibraryMenuGroup actions={[
+                            {
+                              id: 'favorite',
+                              label: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
+                              icon: Heart,
+                              filled: isFavorite,
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                onToggleFavorite(game.appId);
+                              },
+                            },
+                            {
+                              id: 'manage',
+                              label: 'Manage',
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                setInfoGameId(game.appId);
+                              },
+                            },
+                            {
+                              id: 'browse',
+                              label: 'Browse Local Files',
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                setLibraryNotice(`Local files for ${game.title} are not connected in this prototype.`);
+                              },
+                            },
+                            {
+                              id: 'shortcut',
+                              label: 'Create Desktop Shortcut',
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                setLibraryNotice(`Desktop shortcuts for ${game.title} are not available in this prototype.`);
+                              },
+                            },
+                          ]} />
+                          <div className="mx-3 my-1 h-px bg-white/[0.08]" />
+                          <LibraryMenuGroup actions={[
+                            {
+                              id: 'uninstall',
+                              label: 'Uninstall Game',
+                              danger: true,
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                setConfirmRemoveGame(game);
+                              },
+                            },
+                          ]} />
+                          <div className="mx-3 my-1 h-px bg-white/[0.08]" />
+                          <LibraryMenuGroup actions={[
+                            {
+                              id: 'properties',
+                              label: 'Properties...',
+                              onClick: (event) => {
+                                event.currentTarget.closest('details').open = false;
+                                setPropertiesGame(game);
+                              },
+                            },
+                          ]} />
                       </div>
                       </details>
                       </div>
@@ -1470,7 +1426,6 @@ export default function App() {
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
   const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
-  const [collections, setCollections] = useState(loadGameCollections);
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
@@ -1601,11 +1556,6 @@ export default function App() {
   }, [favoriteGameIds]);
 
   useEffect(() => {
-    try { window.localStorage.setItem('deadsteam:collections', JSON.stringify(collections)); }
-    catch { /* Keep collection controls usable for this session if storage is unavailable. */ }
-  }, [collections]);
-
-  useEffect(() => {
     try { window.localStorage.setItem('deadsteam:last-played', JSON.stringify(lastPlayedAt)); }
     catch { /* Keep last-played labels usable for this session if storage is unavailable. */ }
   }, [lastPlayedAt]);
@@ -1658,26 +1608,6 @@ export default function App() {
       if (next.has(appId)) next.delete(appId);
       else next.add(appId);
       return next;
-    });
-  };
-  const toggleGameCollection = (collectionId, appId) => {
-    setCollections((current) => current.map((collection) => {
-      if (collection.id !== collectionId) return collection;
-      const hasGame = collection.gameIds.includes(appId);
-      return { ...collection, gameIds: hasGame ? collection.gameIds.filter((id) => id !== appId) : [...collection.gameIds, appId] };
-    }));
-  };
-  const createGameCollection = (appId, name) => {
-    const normalizedName = name.trim().slice(0, 32);
-    if (!normalizedName) return;
-    const id = `collection-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setCollections((current) => {
-      const existing = current.find((collection) => collection.name.toLowerCase() === normalizedName.toLowerCase());
-      if (existing) {
-        if (existing.gameIds.includes(appId)) return current;
-        return current.map((collection) => collection.id === existing.id ? { ...collection, gameIds: [...collection.gameIds, appId] } : collection);
-      }
-      return [...current, { id, name: normalizedName, gameIds: [appId] }];
     });
   };
   const startWindowResize = async (event, direction) => {
@@ -1867,12 +1797,9 @@ export default function App() {
               libraryGameIds={libraryGameIds}
               favoriteGameIds={favoriteGameIds}
               runningGameIds={runningGameIds}
-              collections={collections}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
               onToggleFavorite={toggleFavorite}
-              onToggleCollection={toggleGameCollection}
-              onCreateCollection={createGameCollection}
               sidebarInset={frostedSidebar}
             />
           )}
