@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Info, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, Clock3, Tags, Heart } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
@@ -1028,7 +1028,27 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [collectionForGame, setCollectionForGame] = useState(null);
   const [newCollectionName, setNewCollectionName] = useState('');
+  const [infoGameId, setInfoGameId] = useState(null);
+  const [confirmRemoveGame, setConfirmRemoveGame] = useState(null);
+  const [propertiesGame, setPropertiesGame] = useState(null);
+  const [libraryNotice, setLibraryNotice] = useState('');
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+
+  useEffect(() => {
+    if (!libraryNotice) return undefined;
+    const timer = window.setTimeout(() => setLibraryNotice(''), 2400);
+    return () => window.clearTimeout(timer);
+  }, [libraryNotice]);
+
+  useEffect(() => {
+    const dismissOpenMenus = (event) => {
+      document.querySelectorAll('.library-manage-menu[open]').forEach((menu) => {
+        if (!menu.contains(event.target)) menu.open = false;
+      });
+    };
+    document.addEventListener('pointerdown', dismissOpenMenus);
+    return () => document.removeEventListener('pointerdown', dismissOpenMenus);
+  }, []);
 
   const createCollection = (event, appId) => {
     event.preventDefault();
@@ -1057,8 +1077,10 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
+                const isFavorite = favoriteGameIds.has(game.appId);
+                const isInfoOpen = infoGameId === game.appId;
                 return (
-                  <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl">
+                  <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
                     <div className="relative aspect-[8/5] bg-[#111]">
                       <div className="absolute inset-0 z-0 overflow-hidden rounded-sm">
                         <img
@@ -1087,33 +1109,53 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           </button>
                         </div>
                       </div>
-                      <details
-                        className="absolute left-2 top-2 z-40"
+                      <div className="absolute right-2 top-2 z-40 flex items-start gap-1.5">
+                        <details
+                        className="library-manage-menu relative"
                         onBlur={(event) => {
                           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
                         }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') event.currentTarget.open = false;
+                        }}
                       >
                         <summary
-                          aria-label={`More options for ${game.title}`}
-                          title="More options"
-                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                          aria-label={`Manage ${game.title}`}
+                          title="Manage options"
+                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-[3px] bg-black/55 text-gray-200 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [&::-webkit-details-marker]:hidden"
                         >
-                          <MoreHorizontal size={19} />
+                          <Settings size={17} />
                         </summary>
-                        <div className="absolute left-0 top-full z-40 mt-1 max-h-[60vh] min-w-[13rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-md border border-white/10 bg-[#242424] p-1 shadow-xl">
+                        <div className="absolute right-0 top-full z-50 mt-1 max-h-[65vh] w-[17.5rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
+                          <p className="border-b border-white/[0.08] px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Manage Options</p>
                           <button
                             type="button"
                             onClick={(event) => {
                               event.currentTarget.closest('details').open = false;
-                              onToggleFavorite(game.appId);
+                              setInfoGameId(game.appId);
                             }}
-                            className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                            className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] font-medium text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
                           >
-                            <Heart size={14} fill={favoriteGameIds.has(game.appId) ? 'currentColor' : 'none'} />
-                            {favoriteGameIds.has(game.appId) ? 'Remove from favorites' : 'Add to favorites'}
+                            <span>Manage &amp; Properties</span><Settings size={15} className="text-gray-500" />
                           </button>
-                          <div className="my-1 h-px bg-white/10" />
-                          <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">Collections</p>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              setLibraryNotice(`Local files for ${game.title} are not connected in this prototype.`);
+                            }}
+                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
+                          >Browse Local Files</button>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              setLibraryNotice(`Desktop shortcuts for ${game.title} are not available in this prototype.`);
+                            }}
+                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
+                          >Create Desktop Shortcut</button>
+                          <div className="my-1 h-px bg-white/[0.08]" />
+                          <p className="px-4 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">Add to Collection</p>
                           {collections.map((collection) => {
                             const isInCollection = collection.gameIds.includes(game.appId);
                             return (
@@ -1122,15 +1164,15 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                                 type="button"
                                 aria-pressed={isInCollection}
                                 onClick={() => onToggleCollection(collection.id, game.appId)}
-                                className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                                className="flex w-full items-center gap-2 px-4 py-2 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
                               >
-                                <span className="flex h-3.5 w-3.5 items-center justify-center">{isInCollection && <Check size={13} />}</span>
+                                <span className="flex h-3.5 w-3.5 items-center justify-center text-gray-400">{isInCollection && <Check size={13} />}</span>
                                 <span className="truncate">{collection.name}</span>
                               </button>
                             );
                           })}
                           {collectionForGame === game.appId ? (
-                            <form onSubmit={(event) => createCollection(event, game.appId)} className="mt-1 border-t border-white/10 p-2">
+                            <form onSubmit={(event) => createCollection(event, game.appId)} className="mt-1 border-t border-white/[0.08] p-3">
                               <input
                                 autoFocus
                                 maxLength={32}
@@ -1138,41 +1180,75 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                                 onChange={(event) => setNewCollectionName(event.target.value)}
                                 aria-label="New collection name"
                                 placeholder="Collection name"
-                                className="mb-2 h-8 w-full rounded border border-white/10 bg-black/30 px-2 text-xs text-white outline-none placeholder:text-gray-600 focus:border-white/30"
+                                className="mb-2 h-8 w-full rounded-sm border border-white/10 bg-black/25 px-2 text-xs text-white outline-none placeholder:text-gray-500 focus:border-white/30"
                               />
                               <div className="flex justify-end gap-1">
-                                <button type="button" onClick={() => { setCollectionForGame(null); setNewCollectionName(''); }} className="rounded px-2 py-1.5 text-[11px] text-gray-400 hover:bg-white/10 hover:text-white">Cancel</button>
-                                <button type="submit" disabled={!newCollectionName.trim()} className="rounded bg-white/10 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-white/20 disabled:opacity-40">Create</button>
+                                <button type="button" onClick={() => { setCollectionForGame(null); setNewCollectionName(''); }} className="rounded-sm px-2 py-1.5 text-[11px] text-gray-400 hover:bg-white/10 hover:text-white">Cancel</button>
+                                <button type="submit" disabled={!newCollectionName.trim()} className="rounded-sm bg-white/10 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-white/20 disabled:opacity-40">Create</button>
                               </div>
                             </form>
                           ) : (
-                            <button type="button" onClick={() => setCollectionForGame(game.appId)} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-400 transition-colors hover:bg-white/10 hover:text-white">
+                            <button type="button" onClick={() => setCollectionForGame(game.appId)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-[13px] text-gray-400 transition-colors hover:bg-white/[0.07] hover:text-white">
                               <Plus size={14} />Create collection
                             </button>
                           )}
-                          <div className="my-1 h-px bg-white/10" />
+                          <div className="my-1 h-px bg-white/[0.08]" />
                           <button
                             type="button"
                             onClick={(event) => {
                               event.currentTarget.closest('details').open = false;
-                              onToggleLibrary(game.appId);
+                              setConfirmRemoveGame(game);
                             }}
-                            className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] font-medium text-[#ff6b70] transition-colors hover:bg-white/[0.07] hover:text-[#ff8589] focus-visible:outline-none focus-visible:bg-white/[0.07]"
                           >
-                            <X size={14} />
-                            Remove from library
+                            Uninstall Game
                           </button>
+                          <div className="my-1 h-px bg-white/[0.08]" />
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              setPropertiesGame(game);
+                            }}
+                            className="flex w-full items-center px-4 py-2.5 text-left text-[13px] text-gray-200 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.07]"
+                          >Properties...</button>
                         </div>
                       </details>
-                      <button
-                        type="button"
-                        onClick={() => onToggleLibrary(game.appId)}
-                        aria-label={`Remove ${game.title} from your library`}
-                        title="Remove from library"
-                        className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                      >
-                        <X size={15} />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setInfoGameId(isInfoOpen ? null : game.appId)}
+                          aria-label={`Game information for ${game.title}`}
+                          title="Game information"
+                          className={`flex h-8 w-8 items-center justify-center rounded-[3px] bg-black/55 text-gray-200 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isInfoOpen ? 'bg-[#42464b]' : ''}`}
+                        >
+                          <Info size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavorite(game.appId)}
+                          aria-label={isFavorite ? `Remove ${game.title} from favorites` : `Add ${game.title} to favorites`}
+                          aria-pressed={isFavorite}
+                          title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                          className={`flex h-8 w-8 items-center justify-center rounded-[3px] bg-black/55 shadow-md backdrop-blur-sm transition-colors hover:bg-[#42464b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isFavorite ? 'text-white' : 'text-gray-200 hover:text-white'}`}
+                        >
+                          <Heart size={17} fill={isFavorite ? 'currentColor' : 'none'} />
+                        </button>
+                      </div>
+                      {isInfoOpen && (
+                        <div className="absolute right-2 top-12 z-30 w-[min(20rem,calc(100%-1rem))] rounded-sm border border-white/10 bg-[#202123]/95 p-4 text-gray-300 shadow-2xl backdrop-blur-md">
+                          <div className="mb-3 flex items-start justify-between gap-3">
+                            <h3 className="text-sm font-semibold text-white">{game.title}</h3>
+                            <button type="button" onClick={() => setInfoGameId(null)} aria-label="Close game information" className="text-gray-400 hover:text-white"><X size={16} /></button>
+                          </div>
+                          <p className="mb-4 text-xs leading-relaxed text-gray-400">{game.description}</p>
+                          <dl className="space-y-2 text-xs">
+                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Developer</dt><dd className="text-right text-gray-200">{game.developer || 'Not listed'}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Publisher</dt><dd className="text-right text-gray-200">{game.publisher || game.developer || 'Not listed'}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Release date</dt><dd className="text-right text-gray-200">{game.releaseDate || 'Not listed'}</dd></div>
+                            <div className="flex justify-between gap-3"><dt className="text-gray-500">App ID</dt><dd className="text-right text-gray-200">{game.appId}</dd></div>
+                          </dl>
+                        </div>
+                      )}
                     </div>
                   </article>
                 );
@@ -1191,6 +1267,36 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
           )}
         </div>
       </div>
+      {confirmRemoveGame && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmRemoveGame(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="uninstall-title" className="w-full max-w-md rounded-md border border-white/10 bg-[#242526] p-6 shadow-2xl">
+            <h2 id="uninstall-title" className="text-lg font-semibold text-white">Uninstall {confirmRemoveGame.title}?</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">This removes the game from your DeadSteam library. The prototype does not manage or delete installed game files.</p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmRemoveGame(null)} className="rounded-sm px-4 py-2 text-sm text-gray-300 hover:bg-white/10 hover:text-white">Cancel</button>
+              <button type="button" onClick={() => { if (runningGameIds.has(confirmRemoveGame.appId)) onToggleRunning(confirmRemoveGame.appId); onToggleLibrary(confirmRemoveGame.appId); setConfirmRemoveGame(null); }} className="rounded-sm bg-[#d94d52] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#e45a5f]">Remove from Library</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {propertiesGame && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPropertiesGame(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="properties-title" className="w-full max-w-lg rounded-md border border-white/10 bg-[#242526] shadow-2xl">
+            <header className="border-b border-white/[0.08] px-6 py-4">
+              <div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500">Properties</p><h2 id="properties-title" className="mt-1 text-lg font-semibold text-white">{propertiesGame.title}</h2></div><button type="button" onClick={() => setPropertiesGame(null)} aria-label="Close properties" className="rounded-sm p-2 text-gray-400 hover:bg-white/10 hover:text-white"><X size={17} /></button></div>
+            </header>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 px-6 py-5 text-sm">
+              <dt className="text-gray-500">Developer</dt><dd className="text-right text-gray-200">{propertiesGame.developer || 'Not listed'}</dd>
+              <dt className="text-gray-500">Publisher</dt><dd className="text-right text-gray-200">{propertiesGame.publisher || propertiesGame.developer || 'Not listed'}</dd>
+              <dt className="text-gray-500">Release date</dt><dd className="text-right text-gray-200">{propertiesGame.releaseDate || 'Not listed'}</dd>
+              <dt className="text-gray-500">App ID</dt><dd className="text-right text-gray-200">{propertiesGame.appId}</dd>
+              <dt className="text-gray-500">Play time</dt><dd className="text-right text-gray-200">{propertiesGame.playtime || 'Not recorded'}</dd>
+              <dt className="text-gray-500">Status</dt><dd className="text-right text-gray-200">{runningGameIds.has(propertiesGame.appId) ? 'Running' : 'In library'}</dd>
+            </dl>
+          </section>
+        </div>
+      )}
+      {libraryNotice && <div role="status" className="fixed bottom-6 left-1/2 z-[110] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-sm border border-white/10 bg-[#2c2d2f] px-4 py-3 text-sm text-gray-100 shadow-2xl">{libraryNotice}</div>}
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
     </div>
   );
