@@ -34,6 +34,9 @@ html { color-scheme: dark; }
 body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-serif; }
 ::-webkit-scrollbar { display: none; width: 0; height: 0; }
 * { scrollbar-width: none; }
+button:focus:not(:focus-visible) { outline: none; }
+.fluid-hover-highlight { transform-origin: top left; }
+[data-window-resizing="true"] .fluid-hover-highlight { transition: none !important; }
 .filter-popover { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .24) transparent; }
 .filter-popover::-webkit-scrollbar { display: block; width: 6px; }
 .filter-popover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .24); border-radius: 999px; }

@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, P
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 import GameDetailView from './GameDetailView.jsx';
+import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
 
 // --- Fluid Functionalism Typography Simulation ---
 // Simulating the `@/lib/type-scale` module for this single-file environment.
@@ -29,83 +30,6 @@ export function typeClass(role, variant = "default") {
   return typeScale[variant]?.[role] || typeScale.default[role];
 }
 // -------------------------------------------------
-
-// --- Fluid Functionalism Hover Simulation ---
-export function useFluidHover(containerRef) {
-  const [activeIndex, setActiveIndex] = useState(null);
-  const [style, setStyle] = useState({ opacity: 0 });
-  const itemsRef = useRef(new Map());
-
-  const registerItem = useCallback((index, el) => {
-    if (el) itemsRef.current.set(index, el);
-    else itemsRef.current.delete(index);
-  }, []);
-
-  const setHovered = useCallback((index) => {
-    setActiveIndex(index);
-    const el = itemsRef.current.get(index);
-    const container = containerRef.current;
-    if (el && container) {
-      const elRect = el.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      setStyle(prev => ({
-        opacity: 1,
-        top: elRect.top - containerRect.top,
-        left: elRect.left - containerRect.left,
-        width: elRect.width,
-        height: elRect.height,
-        // Track if this is a fresh entry (opacity was 0)
-        isFresh: prev.opacity === 0
-      }));
-    }
-  }, [containerRef]);
-
-  const handlers = {
-    onMouseLeave: () => {
-      setStyle(prev => ({ ...prev, opacity: 0, isFresh: false }));
-      setActiveIndex(null);
-    }
-  };
-
-  return { activeIndex, setHovered, registerItem, style, handlers };
-}
-
-export function useRegisterFluidHoverItem(registerItem, index, ref) {
-  useEffect(() => {
-    registerItem(index, ref.current);
-  }, [index, registerItem, ref]);
-}
-
-export function FluidHoverHighlight({ hover, className }) {
-  const { opacity, top, left, width, height, isFresh } = hover.style;
-  
-  let transitionStyle = 'none';
-  if (opacity === 0) {
-    // Fade out without moving
-    transitionStyle = 'opacity 0.1s ease-out';
-  } else if (isFresh) {
-    // Fade in fresh (prevents sliding over from last spot on re-entry)
-    transitionStyle = 'opacity 0.1s ease-out';
-  } else {
-    // Spring to that row's rect fast when moving between items
-    transitionStyle = 'all 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.1)';
-  }
-
-  return (
-    <div
-      className={`absolute pointer-events-none z-0 ${className}`}
-      style={{
-        top,
-        left,
-        width,
-        height,
-        opacity,
-        transition: transitionStyle
-      }}
-    />
-  );
-}
-// --------------------------------------------
 
 // --- Fluid Functionalism Button Simulation ---
 export const Button = React.forwardRef(({
@@ -1069,8 +993,8 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={homeRef}
         onClick={() => { setActiveTab('home'); hover.handlers.onMouseLeave(); }}
-        onMouseEnter={() => activeTab === 'home' ? hover.handlers.onMouseLeave() : hover.setHovered(0)}
-        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+        onFocus={() => hover.setHovered(0)}
+        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Home className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'home' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Home</span>}
@@ -1078,8 +1002,8 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={searchRef}
         onClick={() => { setActiveTab('search'); hover.handlers.onMouseLeave(); }}
-        onMouseEnter={() => activeTab === 'search' ? hover.handlers.onMouseLeave() : hover.setHovered(1)}
-        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+        onFocus={() => hover.setHovered(1)}
+        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? (hover.activeIndex === 1 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Search className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'search' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
@@ -1087,8 +1011,8 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={libRef}
         onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
-        onMouseEnter={() => activeTab === 'library' ? hover.handlers.onMouseLeave() : hover.setHovered(2)}
-        className={`w-full flex items-center rounded-lg transition-colors group relative z-10 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? 'bg-white/10 text-white' : 'text-gray-300 hover:text-white'}`}
+        onFocus={() => hover.setHovered(2)}
+        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? (hover.activeIndex === 2 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Library className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
@@ -1352,6 +1276,30 @@ const SettingsView = ({
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};
+
+const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
+  const containerRef = useRef(null);
+  const buttonRef = useRef(null);
+  const hover = useFluidHover(containerRef);
+  useRegisterFluidHoverItem(hover.registerItem, 0, buttonRef);
+
+  return (
+    <div ref={containerRef} {...hover.handlers} className="relative px-3">
+      <FluidHoverHighlight hover={hover} className="rounded-lg bg-white/10" />
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onClick}
+        onFocus={() => hover.setHovered(0)}
+        title={collapsed ? 'Settings' : undefined}
+        className={`relative z-10 mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-400 hover:text-white'}`}
+      >
+        <Settings size={18} className="text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
+        {!collapsed && <span className={`${typeClass('caption')} animate-in fade-in duration-150`}>Settings</span>}
+      </button>
     </div>
   );
 };
@@ -1732,17 +1680,7 @@ export default function App() {
         {/* Fixed Bottom Settings */}
         <div className="w-full flex flex-col mt-auto pb-2 overflow-hidden whitespace-nowrap">
           <div className="h-px bg-white/5 w-full mb-2"></div>
-          <div className="px-3">
-            <button
-              type="button"
-              onClick={() => { navigateToTab('settings'); hover.handlers.onMouseLeave(); }}
-              title={sidebarCollapsed ? 'Settings' : undefined}
-              className={`w-full flex items-center rounded-lg transition-colors group ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'settings' ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/10 hover:text-white'}`}
-            >
-              <Settings size={18} className="text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
-              {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150`}>Settings</span>}
-            </button>
-          </div>
+          <SidebarSettingsButton active={activeTab === 'settings'} collapsed={sidebarCollapsed} onClick={() => navigateToTab('settings')} />
         </div>
 
       </aside>

@@ -3,6 +3,7 @@ import {
   ArrowLeft, Award, Check, Clock, Download, Gamepad2,
   Heart, Info, Play, Settings, Square, User, X,
 } from 'lucide-react';
+import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
 
 const Button = React.forwardRef(({
   className = '', variant = 'primary', size = 'default', loading = false,
@@ -48,6 +49,14 @@ const GameDetailView = ({
 }) => {
   const pageScrollRef = useRef(null);
   const gameSettingsRef = useRef(null);
+  const actionButtonsRef = useRef(null);
+  const settingsActionRef = useRef(null);
+  const infoActionRef = useRef(null);
+  const favoriteActionRef = useRef(null);
+  const actionHover = useFluidHover(actionButtonsRef, { axis: 'x' });
+  useRegisterFluidHoverItem(actionHover.registerItem, 0, settingsActionRef);
+  useRegisterFluidHoverItem(actionHover.registerItem, 1, infoActionRef);
+  useRegisterFluidHoverItem(actionHover.registerItem, 2, favoriteActionRef);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isInfoOpen, setIsInfoOpen] = useState(false);
   const [isGameSettingsOpen, setIsGameSettingsOpen] = useState(false);
@@ -200,13 +209,16 @@ const GameDetailView = ({
               <div className="flex flex-col"><span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400"><Clock size={12} />Play time</span><span className="mt-0.5 text-[13px] text-gray-200">{game.playtime || 'Not recorded'}</span></div>
             </div>
 
-            <div className="ml-auto flex flex-shrink-0 items-center gap-2">
-              <div className="relative" ref={gameSettingsRef}>
+            <div ref={actionButtonsRef} {...actionHover.handlers} className="relative ml-auto flex flex-shrink-0 items-center gap-2">
+              <FluidHoverHighlight hover={actionHover} className="rounded bg-white/10" />
+              <div className="relative z-10" ref={gameSettingsRef}>
                 <button
+                  ref={settingsActionRef}
                   type="button"
                   onClick={() => setIsGameSettingsOpen((open) => !open)}
+                  onFocus={() => actionHover.setHovered(0)}
                   aria-label="Game settings" aria-haspopup="menu" aria-expanded={isGameSettingsOpen}
-                  className={'flex h-8 w-8 items-center justify-center rounded transition-colors ' + (isGameSettingsOpen ? 'bg-white/20 text-white' : 'bg-white/5 text-gray-300 hover:bg-white/10')}
+                  className={'relative z-10 flex h-8 w-8 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ' + (isGameSettingsOpen ? 'bg-white/20 text-white' : 'bg-transparent text-gray-300 hover:text-white')}
                 ><Settings size={18} /></button>
 
                 {isGameSettingsOpen && (
@@ -223,16 +235,20 @@ const GameDetailView = ({
                 )}
               </div>
               <button
+                ref={infoActionRef}
                 type="button"
                 onClick={() => setIsInfoOpen((open) => !open)}
+                onFocus={() => actionHover.setHovered(1)}
                 aria-label={isInfoOpen ? 'Hide game details' : 'Show game details'} aria-expanded={isInfoOpen}
-                className={'flex h-8 w-8 items-center justify-center rounded transition-colors ' + (isInfoOpen ? 'bg-white/20 text-white' : 'bg-white/5 text-gray-300 hover:bg-white/10')}
+                className={'relative z-10 flex h-8 w-8 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ' + (isInfoOpen ? 'bg-white/20 text-white' : 'bg-transparent text-gray-300 hover:text-white')}
               ><Info size={19} /></button>
               <button
+                ref={favoriteActionRef}
                 type="button"
                 onClick={() => onToggleFavorite(game.appId)}
+                onFocus={() => actionHover.setHovered(2)}
                 aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={isFavorite}
-                className={'flex h-8 w-8 items-center justify-center rounded transition-colors ' + (isFavorite ? 'bg-white/20 text-white' : 'bg-white/5 text-gray-300 hover:bg-white/10')}
+                className={'relative z-10 flex h-8 w-8 items-center justify-center rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ' + (isFavorite ? 'bg-white/20 text-white' : 'bg-transparent text-gray-300 hover:text-white')}
               ><Heart size={18} fill={isFavorite ? 'currentColor' : 'none'} /></button>
 
             </div>
@@ -287,7 +303,7 @@ const GameDetailView = ({
             <aside className="relative z-10 flex w-56 flex-shrink-0 flex-col border-r border-white/5 bg-[#2F3030] pb-4 pt-8">
               <h2 id="game-properties-title" className="mb-6 truncate px-6 text-[17px] font-bold leading-tight text-white">{game.title}</h2>
               <nav aria-label="Game properties" className="flex flex-1 flex-col gap-1 overflow-y-auto px-3">
-                {[['general', 'General'], ['updates', 'Updates'], ['installed_files', 'Installed Files']].map(([id, label]) => <button key={id} type="button" onClick={() => setPropertiesTab(id)} className={'flex items-center rounded-md px-4 py-2 text-left text-[13px] font-medium transition-colors ' + (propertiesTab === id ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white')}>{label}</button>)}
+                {[['general', 'General'], ['updates', 'Updates'], ['installed_files', 'Installed Files']].map(([id, label]) => <button key={id} type="button" onClick={() => setPropertiesTab(id)} className={'flex items-center rounded-md px-4 py-2 text-left text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ' + (propertiesTab === id ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/5 hover:text-white')}>{label}</button>)}
               </nav>
             </aside>
             <div className="relative flex-1 overflow-y-auto bg-[#161616] p-5 sm:p-8">
