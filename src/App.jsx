@@ -1059,8 +1059,8 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                 const isRunning = runningGameIds.has(game.appId);
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl">
-                    <div className="relative aspect-[2/1] bg-[#111]">
-                      <div className="absolute inset-0 z-0 overflow-hidden rounded-t-sm">
+                    <div className="relative aspect-[8/5] bg-[#111]">
+                      <div className="absolute inset-0 z-0 overflow-hidden rounded-sm">
                         <img
                           src={game.localRecent || game.localHeader || game.localBackground || game.image || game.poster}
                           onError={(event) => handleGameImageError(event, game)}
@@ -1069,6 +1069,23 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           decoding="async"
                           className="h-full w-full object-cover"
                         />
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] backdrop-blur-[1px]" style={{ WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,0.8), transparent)', maskImage: 'linear-gradient(to top, rgba(0,0,0,0.8), transparent)' }} />
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+                        <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-4 p-4">
+                          <div className="min-w-0">
+                            <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-white'}`} title={game.title}>{game.title}</h2>
+                            <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onToggleRunning(game.appId)}
+                            aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                            title={isRunning ? 'Stop game' : 'Launch game'}
+                            className={`inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-lg backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/10'}`}
+                          >
+                            {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={19} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                          </button>
+                        </div>
                       </div>
                       <details
                         className="absolute left-2 top-2 z-40"
@@ -1152,28 +1169,9 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                         onClick={() => onToggleLibrary(game.appId)}
                         aria-label={`Remove ${game.title} from your library`}
                         title="Remove from library"
-                        className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                       >
                         <X size={15} />
-                      </button>
-                    </div>
-                    <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
-                      <div className="min-w-0">
-                        <h2 className={`${typeClass('body')} min-w-0 font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-gray-100'}`}>
-                          <span className="block truncate" title={game.title}>{game.title}</span>
-                        </h2>
-                        <p className={`${typeClass('micro')} mt-1 truncate text-gray-400`}>
-                          {game.playtime} played
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onToggleRunning(game.appId)}
-                        aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                        title={isRunning ? 'Stop game' : 'Launch game'}
-                        className={`inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1b1b] ${isRunning ? 'bg-[#b84343] text-white hover:bg-[#c44a4a]' : 'bg-[#303234] text-gray-100 hover:bg-[#3e4042]'}`}
-                      >
-                        {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
                       </button>
                     </div>
                   </article>
