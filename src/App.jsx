@@ -1106,9 +1106,9 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                               onClick={() => onInstallGame(game.appId)}
                               aria-label={`Install ${game.title}`}
                               title={`Install ${game.title}`}
-                              className="inline-flex h-9 min-w-[7rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.12] px-3 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                              className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.12] px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                             >
-                              <Download size={16} strokeWidth={2.2} />
+                              <Download size={15} strokeWidth={2.2} />
                               <span>INSTALL</span>
                             </button>
                           )}
