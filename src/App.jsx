@@ -527,7 +527,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="w-full h-full flex flex-col overflow-y-auto px-4 pt-14 pb-8 sm:px-6 sm:pt-16 sm:pb-10 lg:px-12">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="w-full h-full flex flex-col overflow-y-auto overscroll-y-none px-4 pt-14 pb-8 sm:px-6 sm:pt-16 sm:pb-10 lg:px-12">
       <div className="w-full max-w-[1400px] mx-auto flex flex-col">
         
         {/* Refined Search Header & Input */}
@@ -740,7 +740,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto pb-10">
+      <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto overscroll-y-none pb-10">
       {/* Featured Games Banner */}
       <div className="relative w-full h-[clamp(360px,75vh,760px)] flex-shrink-0 overflow-hidden">
         {bannerGames.map((game, index) => (
@@ -1024,7 +1024,7 @@ const DownloadsView = ({ sidebarInset = false }) => {
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto overscroll-y-none px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
         <div className="mx-auto max-w-[1400px]">
           <div className="border-b border-white/10 pb-6">
             <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-gray-400">Library</p>
@@ -1126,7 +1126,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto overscroll-y-none px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
         <div className="mx-auto max-w-[1400px]">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div>
@@ -1349,7 +1349,7 @@ const SettingsView = ({
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto overscroll-y-none px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16">
         <div className="mx-auto max-w-3xl">
           <header className="mb-8 border-b border-white/10 pb-6">
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">Preferences</p>
