@@ -1076,37 +1076,26 @@ const LibraryMenuGroup = ({ actions }) => {
 };
 
 const LibrarySearchBar = ({ value, onChange }) => {
-  const hoverRef = useRef(null);
-  const fieldRef = useRef(null);
-  const hover = useFluidHover(hoverRef, { axis: 'xy' });
-  useRegisterFluidHoverItem(hover.registerItem, 0, fieldRef);
-
   return (
-    <div ref={hoverRef} {...hover.handlers} className="relative ml-auto w-full max-w-[20rem]">
-      <FluidHoverHighlight hover={hover} insetX={3} insetY={2} className="rounded-md bg-white/[0.07]" />
+    <div className="ml-auto w-full max-w-[13.5rem]">
       <div
-        ref={fieldRef}
-        onFocus={() => hover.setHovered(0)}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) hover.handlers.onMouseLeave();
-        }}
-        className="relative z-10 flex h-10 items-center gap-2.5 rounded-md border border-white/10 bg-black/20 px-3 text-gray-400 transition-colors focus-within:border-white/25 focus-within:text-gray-300"
+        className="flex h-9 items-center gap-2 rounded-full bg-white/[0.11] px-3 text-gray-400 backdrop-blur-md focus-within:ring-1 focus-within:ring-white/20"
       >
-        <Search size={16} className="flex-shrink-0" aria-hidden="true" />
+        <Search size={15} className="flex-shrink-0" aria-hidden="true" />
         <input
           type="text"
           value={value}
           onChange={(event) => onChange(event.target.value)}
           aria-label="Search your library"
-          placeholder="Search your library"
-          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-gray-500"
+          placeholder="Search..."
+          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-gray-300/75"
         />
         {value && (
           <button
             type="button"
             onClick={() => onChange('')}
             aria-label="Clear library search"
-            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-gray-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
+            className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-gray-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
           >
             <X size={14} />
           </button>
