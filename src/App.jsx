@@ -1075,12 +1075,56 @@ const LibraryMenuGroup = ({ actions }) => {
   );
 };
 
+const LibrarySearchBar = ({ value, onChange }) => {
+  const hoverRef = useRef(null);
+  const fieldRef = useRef(null);
+  const hover = useFluidHover(hoverRef, { axis: 'xy' });
+  useRegisterFluidHoverItem(hover.registerItem, 0, fieldRef);
+
+  return (
+    <div ref={hoverRef} {...hover.handlers} className="relative ml-auto w-full max-w-[20rem]">
+      <FluidHoverHighlight hover={hover} insetX={3} insetY={2} className="rounded-md bg-white/[0.07]" />
+      <div
+        ref={fieldRef}
+        onFocus={() => hover.setHovered(0)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) hover.handlers.onMouseLeave();
+        }}
+        className="relative z-10 flex h-10 items-center gap-2.5 rounded-md border border-white/10 bg-black/20 px-3 text-gray-400 transition-colors focus-within:border-white/25 focus-within:text-gray-300"
+      >
+        <Search size={16} className="flex-shrink-0" aria-hidden="true" />
+        <input
+          type="text"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-label="Search your library"
+          placeholder="Search your library"
+          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-gray-500"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label="Clear library search"
+            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-gray-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningGameIds, onInstallGame, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
   const [confirmRemoveGame, setConfirmRemoveGame] = useState(null);
-  const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+  const [librarySearchQuery, setLibrarySearchQuery] = useState('');
+  const allLibraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+  const normalizedLibrarySearch = librarySearchQuery.trim().toLocaleLowerCase();
+  const libraryGames = allLibraryGames.filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch));
 
   useEffect(() => {
     const dismissOpenMenus = (event) => {
@@ -1099,9 +1143,12 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
             <div>
               <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
               <p className="mt-2 text-sm text-gray-400">
-                {libraryGames.length} {libraryGames.length === 1 ? 'game' : 'games'} in your collection
+                {normalizedLibrarySearch
+                  ? `${libraryGames.length} of ${allLibraryGames.length} games`
+                  : `${allLibraryGames.length} ${allLibraryGames.length === 1 ? 'game' : 'games'} in your collection`}
               </p>
             </div>
+            <LibrarySearchBar value={librarySearchQuery} onChange={setLibrarySearchQuery} />
           </div>
 
           {libraryGames.length > 0 ? (
@@ -1229,6 +1276,13 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                   </article>
                 );
               })}
+            </div>
+          ) : allLibraryGames.length > 0 ? (
+            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+              <div className="mb-5 text-gray-400"><Search size={38} strokeWidth={1.6} /></div>
+              <h2 className={`${typeClass('title')} text-white`}>No games found</h2>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">No library games match “{librarySearchQuery.trim()}”.</p>
+              <button type="button" onClick={() => setLibrarySearchQuery('')} className="mt-4 rounded-md px-3 py-2 text-sm text-gray-300 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">Clear search</button>
             </div>
           ) : (
             <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
