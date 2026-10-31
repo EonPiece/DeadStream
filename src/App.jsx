@@ -988,33 +988,36 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
 
   return (
     <div ref={navRef} {...hover.handlers} className="px-3 space-y-0.5 relative">
-      <FluidHoverHighlight hover={hover} className="rounded-lg bg-white/10" />
+      <FluidHoverHighlight hover={hover} insetY={3} className="rounded-lg bg-white/10" />
       <button
         ref={homeRef}
         onClick={() => { setActiveTab('home'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(0)}
-        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto relative z-10 flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
-        <Home className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'home' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
-        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Home</span>}
+        {activeTab === 'home' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
+        <Home className={`relative z-10 w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'home' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Home</span>}
       </button>
       <button
         ref={searchRef}
         onClick={() => { setActiveTab('search'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(1)}
-        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? (hover.activeIndex === 1 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto relative z-10 flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
-        <Search className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'search' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
-        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
+        {activeTab === 'search' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
+        <Search className={`relative z-10 w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'search' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
       </button>
       <button
         ref={libRef}
         onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(2)}
-        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? (hover.activeIndex === 2 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto relative z-10 flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
-        <Library className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
-        {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
+        {activeTab === 'library' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
+        <Library className={`relative z-10 w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
       </button>
     </div>
   );
@@ -1333,17 +1336,18 @@ const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
 
   return (
     <div ref={containerRef} {...hover.handlers} className="relative px-3">
-      <FluidHoverHighlight hover={hover} className="rounded-lg bg-white/10" />
+      <FluidHoverHighlight hover={hover} insetY={3} className="rounded-lg bg-white/10" />
       <button
         ref={buttonRef}
         type="button"
         onClick={onClick}
         onFocus={() => hover.setHovered(0)}
         title={collapsed ? 'Settings' : undefined}
-        className={`relative z-10 mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-400 hover:text-white'}`}
+        className={`relative z-10 mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? 'text-white' : 'text-gray-400 hover:text-white'}`}
       >
-        <Settings size={18} className="text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
-        {!collapsed && <span className={`${typeClass('caption')} animate-in fade-in duration-150`}>Settings</span>}
+        {active && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
+        <Settings size={18} className="relative z-10 text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
+        {!collapsed && <span className={`${typeClass('caption')} relative z-10 animate-in fade-in duration-150`}>Settings</span>}
       </button>
     </div>
   );

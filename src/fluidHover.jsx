@@ -107,7 +107,7 @@ export function useRegisterFluidHoverItem(registerItem, index, ref) {
   }, [index, registerItem, ref]);
 }
 
-export function FluidHoverHighlight({ hover, className = '' }) {
+export function FluidHoverHighlight({ hover, className = '', insetY = 0 }) {
   const { opacity, x, y, width, height, isFresh } = hover.style;
   const transition = opacity === 0
     ? 'opacity 90ms ease-out'
@@ -121,9 +121,9 @@ export function FluidHoverHighlight({ hover, className = '' }) {
       className={`fluid-hover-highlight pointer-events-none absolute left-0 top-0 z-0 ${className}`}
       style={{
         width,
-        height,
+        height: Math.max(0, height - insetY * 2),
         opacity,
-        transform: `translate3d(${x}px, ${y}px, 0)`,
+        transform: `translate3d(${x}px, ${y + insetY}px, 0)`,
         transition,
         willChange: 'transform, opacity',
       }}
