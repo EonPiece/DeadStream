@@ -1006,7 +1006,7 @@ const LibraryMenuRow = ({ action, index, registerItem }) => {
     <button
       ref={rowRef}
       type="button"
-      onClick={action.onClick}
+      onClick={() => {}}
       className={`relative z-10 flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-[13px] leading-5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/70 ${action.danger ? 'text-[#ff777c] hover:text-[#ff9296]' : 'text-gray-200 hover:text-white'}`}
     >
       {Icon && <Icon size={15} fill={action.filled ? 'currentColor' : 'none'} className="flex-shrink-0" />}
@@ -1021,27 +1021,18 @@ const LibraryMenuGroup = ({ actions }) => {
 
   return (
     <div ref={listRef} {...hover.handlers} className="relative py-0.5">
-      <FluidHoverHighlight hover={hover} insetX={8} insetY={2} className="rounded-[3px] bg-white/[0.09]" />
+      <FluidHoverHighlight hover={hover} insetX={8} insetY={2} className="rounded-lg bg-white/[0.09]" />
       {actions.map((action, index) => <LibraryMenuRow key={action.id} action={action} index={index} registerItem={hover.registerItem} />)}
     </div>
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onToggleFavorite, sidebarInset = false }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
-  const [infoGameId, setInfoGameId] = useState(null);
   const [confirmRemoveGame, setConfirmRemoveGame] = useState(null);
-  const [propertiesGame, setPropertiesGame] = useState(null);
-  const [libraryNotice, setLibraryNotice] = useState('');
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
-
-  useEffect(() => {
-    if (!libraryNotice) return undefined;
-    const timer = window.setTimeout(() => setLibraryNotice(''), 2400);
-    return () => window.clearTimeout(timer);
-  }, [libraryNotice]);
 
   useEffect(() => {
     const dismissOpenMenus = (event) => {
@@ -1070,9 +1061,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
-                const isFavorite = favoriteGameIds.has(game.appId);
                 const isMenuOpen = openMenuGameId === game.appId;
-                const isInfoOpen = infoGameId === game.appId;
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
                     <div className="relative aspect-[8/5] bg-[#111]">
@@ -1133,37 +1122,20 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           <LibraryMenuGroup actions={[
                             {
                               id: 'favorite',
-                              label: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
+                              label: 'Add to Favorites',
                               icon: Heart,
-                              filled: isFavorite,
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                onToggleFavorite(game.appId);
-                              },
                             },
                             {
                               id: 'manage',
                               label: 'Manage',
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                setInfoGameId(game.appId);
-                              },
                             },
                             {
                               id: 'browse',
                               label: 'Browse Local Files',
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                setLibraryNotice(`Local files for ${game.title} are not connected in this prototype.`);
-                              },
                             },
                             {
                               id: 'shortcut',
                               label: 'Create Desktop Shortcut',
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                setLibraryNotice(`Desktop shortcuts for ${game.title} are not available in this prototype.`);
-                              },
                             },
                           ]} />
                           <div className="my-1 h-px bg-white/[0.08]" />
@@ -1172,10 +1144,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                               id: 'uninstall',
                               label: 'Uninstall Game',
                               danger: true,
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                setConfirmRemoveGame(game);
-                              },
                             },
                           ]} />
                           <div className="my-1 h-px bg-white/[0.08]" />
@@ -1183,10 +1151,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                             {
                               id: 'properties',
                               label: 'Properties...',
-                              onClick: () => {
-                                setOpenMenuGameId(null);
-                                setPropertiesGame(game);
-                              },
                             },
                           ]} />
                       </div>
@@ -1200,21 +1164,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                       >
                         <X size={15} />
                       </button>
-                      {isInfoOpen && (
-                        <div className="absolute right-2 top-12 z-30 w-[min(20rem,calc(100%-1rem))] rounded-sm border border-white/10 bg-[#202123]/95 p-4 text-gray-300 shadow-2xl backdrop-blur-md">
-                          <div className="mb-3 flex items-start justify-between gap-3">
-                            <h3 className="text-sm font-semibold text-white">{game.title}</h3>
-                            <button type="button" onClick={() => setInfoGameId(null)} aria-label="Close game information" className="text-gray-400 hover:text-white"><X size={16} /></button>
-                          </div>
-                          <p className="mb-4 text-xs leading-relaxed text-gray-400">{game.description}</p>
-                          <dl className="space-y-2 text-xs">
-                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Developer</dt><dd className="text-right text-gray-200">{game.developer || 'Not listed'}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Publisher</dt><dd className="text-right text-gray-200">{game.publisher || game.developer || 'Not listed'}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-gray-500">Release date</dt><dd className="text-right text-gray-200">{game.releaseDate || 'Not listed'}</dd></div>
-                            <div className="flex justify-between gap-3"><dt className="text-gray-500">App ID</dt><dd className="text-right text-gray-200">{game.appId}</dd></div>
-                          </dl>
-                        </div>
-                      )}
                     </div>
                   </article>
                 );
@@ -1245,24 +1194,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
           </section>
         </div>
       )}
-      {propertiesGame && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPropertiesGame(null); }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="properties-title" className="w-full max-w-lg rounded-md border border-white/10 bg-[#242526] shadow-2xl">
-            <header className="border-b border-white/[0.08] px-6 py-4">
-              <div className="flex items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500">Properties</p><h2 id="properties-title" className="mt-1 text-lg font-semibold text-white">{propertiesGame.title}</h2></div><button type="button" onClick={() => setPropertiesGame(null)} aria-label="Close properties" className="rounded-sm p-2 text-gray-400 hover:bg-white/10 hover:text-white"><X size={17} /></button></div>
-            </header>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 px-6 py-5 text-sm">
-              <dt className="text-gray-500">Developer</dt><dd className="text-right text-gray-200">{propertiesGame.developer || 'Not listed'}</dd>
-              <dt className="text-gray-500">Publisher</dt><dd className="text-right text-gray-200">{propertiesGame.publisher || propertiesGame.developer || 'Not listed'}</dd>
-              <dt className="text-gray-500">Release date</dt><dd className="text-right text-gray-200">{propertiesGame.releaseDate || 'Not listed'}</dd>
-              <dt className="text-gray-500">App ID</dt><dd className="text-right text-gray-200">{propertiesGame.appId}</dd>
-              <dt className="text-gray-500">Play time</dt><dd className="text-right text-gray-200">{propertiesGame.playtime || 'Not recorded'}</dd>
-              <dt className="text-gray-500">Status</dt><dd className="text-right text-gray-200">{runningGameIds.has(propertiesGame.appId) ? 'Running' : 'In library'}</dd>
-            </dl>
-          </section>
-        </div>
-      )}
-      {libraryNotice && <div role="status" className="fixed bottom-6 left-1/2 z-[110] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-sm border border-white/10 bg-[#2c2d2f] px-4 py-3 text-sm text-gray-100 shadow-2xl">{libraryNotice}</div>}
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
     </div>
   );
@@ -1435,7 +1366,7 @@ export default function App() {
   const [reduceMotion, setReduceMotion] = useState(() => loadBooleanPreference('deadsteam:reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
-  const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
+  const [favoriteGameIds] = useState(loadFavoriteGameIds);
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
@@ -1561,11 +1492,6 @@ export default function App() {
   }, [libraryGameIds]);
 
   useEffect(() => {
-    try { window.localStorage.setItem('deadsteam:favorites', JSON.stringify([...favoriteGameIds])); }
-    catch { /* Keep favorite controls usable for this session if storage is unavailable. */ }
-  }, [favoriteGameIds]);
-
-  useEffect(() => {
     try { window.localStorage.setItem('deadsteam:last-played', JSON.stringify(lastPlayedAt)); }
     catch { /* Keep last-played labels usable for this session if storage is unavailable. */ }
   }, [lastPlayedAt]);
@@ -1606,14 +1532,6 @@ export default function App() {
       });
     }
     setLibraryGameIds((current) => {
-      const next = new Set(current);
-      if (next.has(appId)) next.delete(appId);
-      else next.add(appId);
-      return next;
-    });
-  };
-  const toggleFavorite = (appId) => {
-    setFavoriteGameIds((current) => {
       const next = new Set(current);
       if (next.has(appId)) next.delete(appId);
       else next.add(appId);
@@ -1805,11 +1723,9 @@ export default function App() {
             <LibraryView
               featuredGames={featuredGames}
               libraryGameIds={libraryGameIds}
-              favoriteGameIds={favoriteGameIds}
               runningGameIds={runningGameIds}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
-              onToggleFavorite={toggleFavorite}
               sidebarInset={frostedSidebar}
             />
           )}
