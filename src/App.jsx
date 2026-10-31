@@ -877,7 +877,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                         <div className="flex flex-col overflow-hidden">
                           <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
                           {runningGameIds.has(game.appId) ? (
-                            <span className={`${typeClass('micro')} text-[#77B12C] font-semibold drop-shadow-md`}>Running</span>
+                            <span className={`${typeClass('micro')} text-[#98E650] font-semibold drop-shadow-md`}>Running</span>
                           ) : (
                             <span className={`${typeClass('micro')} text-gray-300 drop-shadow-md`}>Total: {game.playtime}</span>
                           )}
@@ -1054,7 +1054,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
           </div>
 
           {libraryGames.length > 0 ? (
-            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 min-[1400px]:grid-cols-4 min-[1750px]:grid-cols-5 sm:gap-6 xl:gap-8">
+            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 return (
@@ -1073,7 +1073,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
                         <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-4 p-4">
                           <div className="min-w-0">
-                            <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-white'}`} title={game.title}>{game.title}</h2>
+                            <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
                             <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
                           </div>
                           <button
@@ -1695,7 +1695,7 @@ export default function App() {
                   <>
                     <div className="flex flex-col overflow-hidden flex-1 animate-in fade-in duration-150">
                       <span className={`${typeClass("caption")} text-gray-300 group-hover:text-white transition-colors truncate`}>{favoriteGame.title}</span>
-                      <span className={`${typeClass("micro")} ${favoriteIsRunning ? 'text-[#77B12C] font-semibold' : 'text-gray-400'} truncate mt-0.5`}>
+                      <span className={`${typeClass("micro")} ${favoriteIsRunning ? 'text-[#98E650] font-semibold' : 'text-gray-400'} truncate mt-0.5`}>
                         {favoriteIsRunning ? "Running" : favoriteGame.playtime || "No playtime recorded"}
                       </span>
                     </div>
