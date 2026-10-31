@@ -2,7 +2,6 @@ import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
-import GameDetailView from './GameDetailView.jsx';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
 
 // --- Fluid Functionalism Typography Simulation ---
@@ -994,7 +993,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
         ref={homeRef}
         onClick={() => { setActiveTab('home'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(0)}
-        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Home className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'home' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Home</span>}
@@ -1003,7 +1002,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
         ref={searchRef}
         onClick={() => { setActiveTab('search'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(1)}
-        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? (hover.activeIndex === 1 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? (hover.activeIndex === 1 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Search className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'search' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
@@ -1012,7 +1011,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
         ref={libRef}
         onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
         onFocus={() => hover.setHovered(2)}
-        className={`mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? (hover.activeIndex === 2 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
+        className={`mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group relative z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? (hover.activeIndex === 2 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-300 hover:text-white'}`}
       >
         <Library className={`w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
@@ -1021,10 +1020,21 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onOpenGame, sidebarInset = false }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGameIds, collections, onToggleRunning, onToggleLibrary, onToggleFavorite, onToggleCollection, onCreateCollection, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const [collectionForGame, setCollectionForGame] = useState(null);
+  const [newCollectionName, setNewCollectionName] = useState('');
   const libraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+
+  const createCollection = (event, appId) => {
+    event.preventDefault();
+    const name = newCollectionName.trim();
+    if (!name) return;
+    onCreateCollection(appId, name);
+    setNewCollectionName('');
+    setCollectionForGame(null);
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
@@ -1045,16 +1055,9 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 return (
-                  <article key={game.id} className="group min-w-0 overflow-hidden rounded-sm bg-[#1b1b1b] shadow-xl">
-                    <div className="relative aspect-[3/4] overflow-hidden bg-[#111]">
-                      <button
-                        type="button"
-                        onClick={(event) => { if (event.detail === 0) onOpenGame(game); }}
-                        onDoubleClick={() => onOpenGame(game)}
-                        aria-label={`Double-click to view ${game.title} details`}
-                        title={`Double-click to view ${game.title} details`}
-                        className="absolute inset-0 z-0 block h-full w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80"
-                      >
+                  <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl">
+                    <div className="relative aspect-[3/4] bg-[#111]">
+                      <div className="absolute inset-0 z-0 overflow-hidden rounded-t-sm">
                         <img
                           src={game.poster || game.image}
                           onError={(event) => handleGameImageError(event, game)}
@@ -1063,9 +1066,9 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                           decoding="async"
                           className="h-full w-full object-cover"
                         />
-                      </button>
+                      </div>
                       <details
-                        className="absolute left-2 top-2 z-10"
+                        className="absolute left-2 top-2 z-40"
                         onBlur={(event) => {
                           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
                         }}
@@ -1077,7 +1080,57 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                         >
                           <MoreHorizontal size={19} />
                         </summary>
-                        <div className="absolute left-0 top-full mt-1 min-w-[11rem] overflow-hidden rounded-md border border-white/10 bg-[#242424] p-1 shadow-xl">
+                        <div className="absolute left-0 top-full z-40 mt-1 max-h-[60vh] min-w-[13rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-md border border-white/10 bg-[#242424] p-1 shadow-xl">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest('details').open = false;
+                              onToggleFavorite(game.appId);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                          >
+                            <Heart size={14} fill={favoriteGameIds.has(game.appId) ? 'currentColor' : 'none'} />
+                            {favoriteGameIds.has(game.appId) ? 'Remove from favorites' : 'Add to favorites'}
+                          </button>
+                          <div className="my-1 h-px bg-white/10" />
+                          <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-gray-500">Collections</p>
+                          {collections.map((collection) => {
+                            const isInCollection = collection.gameIds.includes(game.appId);
+                            return (
+                              <button
+                                key={collection.id}
+                                type="button"
+                                aria-pressed={isInCollection}
+                                onClick={() => onToggleCollection(collection.id, game.appId)}
+                                className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:bg-white/10"
+                              >
+                                <span className="flex h-3.5 w-3.5 items-center justify-center">{isInCollection && <Check size={13} />}</span>
+                                <span className="truncate">{collection.name}</span>
+                              </button>
+                            );
+                          })}
+                          {collectionForGame === game.appId ? (
+                            <form onSubmit={(event) => createCollection(event, game.appId)} className="mt-1 border-t border-white/10 p-2">
+                              <input
+                                autoFocus
+                                maxLength={32}
+                                value={newCollectionName}
+                                onChange={(event) => setNewCollectionName(event.target.value)}
+                                aria-label="New collection name"
+                                placeholder="Collection name"
+                                className="mb-2 h-8 w-full rounded border border-white/10 bg-black/30 px-2 text-xs text-white outline-none placeholder:text-gray-600 focus:border-white/30"
+                              />
+                              <div className="flex justify-end gap-1">
+                                <button type="button" onClick={() => { setCollectionForGame(null); setNewCollectionName(''); }} className="rounded px-2 py-1.5 text-[11px] text-gray-400 hover:bg-white/10 hover:text-white">Cancel</button>
+                                <button type="submit" disabled={!newCollectionName.trim()} className="rounded bg-white/10 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-white/20 disabled:opacity-40">Create</button>
+                              </div>
+                            </form>
+                          ) : (
+                            <button type="button" onClick={() => setCollectionForGame(game.appId)} className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs font-medium text-gray-400 transition-colors hover:bg-white/10 hover:text-white">
+                              <Plus size={14} />Create collection
+                            </button>
+                          )}
+                          <div className="my-1 h-px bg-white/10" />
                           <button
                             type="button"
                             onClick={(event) => {
@@ -1104,15 +1157,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                     <div className="flex min-h-[96px] items-center justify-between gap-4 border-t border-white/10 px-4 py-4">
                       <div className="min-w-0">
                         <h2 className={`${typeClass('body')} min-w-0 font-semibold ${isRunning ? 'text-[#77B12C]' : 'text-gray-100'}`}>
-                          <button
-                            type="button"
-                            onClick={() => onOpenGame(game)}
-                            aria-label={`Open ${game.title} details`}
-                            className="group/title flex max-w-full items-center gap-1 text-left transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                          >
-                            <span className="truncate" title={game.title}>{game.title}</span>
-                            <ChevronRight size={15} className="flex-shrink-0 text-gray-500 transition-transform duration-150 group-hover/title:translate-x-0.5 group-hover/title:text-gray-200" />
-                          </button>
+                          <span className="block truncate" title={game.title}>{game.title}</span>
                         </h2>
                         <p className={`${typeClass('micro')} mt-1 truncate text-gray-400`}>
                           {game.playtime} played
@@ -1295,7 +1340,7 @@ const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
         onClick={onClick}
         onFocus={() => hover.setHovered(0)}
         title={collapsed ? 'Settings' : undefined}
-        className={`relative z-10 mx-auto flex w-[calc(100%-16px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-400 hover:text-white'}`}
+        className={`relative z-10 mx-auto flex w-[calc(100%-32px)] min-w-[36px] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? (hover.activeIndex === 0 ? 'text-white' : 'bg-white/10 text-white') : 'text-gray-400 hover:text-white'}`}
       >
         <Settings size={18} className="text-gray-400 group-hover:text-white transition-colors flex-shrink-0" />
         {!collapsed && <span className={`${typeClass('caption')} animate-in fade-in duration-150`}>Settings</span>}
@@ -1321,7 +1366,6 @@ export default function App() {
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
-  const [selectedGameId, setSelectedGameId] = useState(null);
   const featuredGames = useMemo(() => {
     const uniqueGames = new Map(REAL_GAME_FALLBACK.map((game) => [game.appId, game]));
     additionalGames.forEach((game) => {
@@ -1336,7 +1380,6 @@ export default function App() {
 
   const navigateToTab = (tab) => {
     setActiveTab(tab);
-    setSelectedGameId(null);
   };
 
   useEffect(() => {
@@ -1711,37 +1754,19 @@ export default function App() {
             />
           )}
           {activeTab === 'library' && (
-            selectedGameId ? (
-              <GameDetailView
-                game={featuredGames.find((game) => game.appId === selectedGameId) || featuredGames[0]}
-                libraryGameIds={libraryGameIds}
-                favoriteGameIds={favoriteGameIds}
-                collections={collections}
-                lastPlayedAt={lastPlayedAt}
-                runningGameIds={runningGameIds}
-                onBack={() => setSelectedGameId(null)}
-                onToggleRunning={toggleRunning}
-                onToggleLibrary={toggleLibrary}
-                onToggleFavorite={toggleFavorite}
-                onToggleCollection={toggleGameCollection}
-                onCreateCollection={createGameCollection}
-                sidebarInset={frostedSidebar}
-                useOverlayScrollbar={useOverlayScrollbar}
-                OverlayScrollbar={OverlayScrollbar}
-                handleGameImageError={handleGameImageError}
-                formatLastPlayed={formatLastPlayed}
-              />
-            ) : (
-              <LibraryView
-                featuredGames={featuredGames}
-                libraryGameIds={libraryGameIds}
-                runningGameIds={runningGameIds}
-                onToggleRunning={toggleRunning}
-                onToggleLibrary={toggleLibrary}
-                onOpenGame={(game) => setSelectedGameId(game.appId)}
-                sidebarInset={frostedSidebar}
-              />
-            )
+            <LibraryView
+              featuredGames={featuredGames}
+              libraryGameIds={libraryGameIds}
+              favoriteGameIds={favoriteGameIds}
+              runningGameIds={runningGameIds}
+              collections={collections}
+              onToggleRunning={toggleRunning}
+              onToggleLibrary={toggleLibrary}
+              onToggleFavorite={toggleFavorite}
+              onToggleCollection={toggleGameCollection}
+              onCreateCollection={createGameCollection}
+              sidebarInset={frostedSidebar}
+            />
           )}
           {activeTab === 'settings' && (
             <SettingsView
