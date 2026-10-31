@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Download, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import steamGridDbArt from './steamgriddb-art.json';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
@@ -232,6 +232,15 @@ const loadFavoriteGameIds = () => {
     // Keep the default favorite available if local storage is unavailable or malformed.
   }
   return new Set([1144200]);
+};
+
+const loadInstalledGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:installed-games') || '[]');
+    return Array.isArray(saved) ? new Set(saved.map(Number).filter(isValidGameId)) : new Set();
+  } catch {
+    return new Set();
+  }
 };
 
 const loadLastPlayedAt = () => {
@@ -1027,7 +1036,7 @@ const LibraryMenuGroup = ({ actions }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningGameIds, onInstallGame, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
@@ -1061,6 +1070,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
+                const isInstalled = isRunning || installedGameIds.has(game.appId) || game.playState?.includes('Installed locally') === true;
                 const isMenuOpen = openMenuGameId === game.appId;
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
@@ -1080,15 +1090,28 @@ const LibraryView = ({ featuredGames, libraryGameIds, runningGameIds, onToggleRu
                             <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
                             <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => onToggleRunning(game.appId)}
-                            aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                            title={isRunning ? 'Stop game' : 'Launch game'}
-                            className={`inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-lg backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/10'}`}
-                          >
-                            {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={19} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
-                          </button>
+                          {isInstalled ? (
+                            <button
+                              type="button"
+                              onClick={() => onToggleRunning(game.appId)}
+                              aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                              title={isRunning ? 'Stop game' : 'Launch game'}
+                              className={`inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-lg backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/10'}`}
+                            >
+                              {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={19} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onInstallGame(game.appId)}
+                              aria-label={`Install ${game.title}`}
+                              title={`Install ${game.title}`}
+                              className="inline-flex h-11 min-w-[8.25rem] flex-shrink-0 items-center justify-center gap-2 rounded-sm border border-white/20 bg-white/[0.12] px-4 text-sm font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                            >
+                              <Download size={18} strokeWidth={2.2} />
+                              <span>INSTALL</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                       <div
@@ -1366,6 +1389,7 @@ export default function App() {
   const [reduceMotion, setReduceMotion] = useState(() => loadBooleanPreference('deadsteam:reduce-motion', window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
+  const [installedGameIds, setInstalledGameIds] = useState(loadInstalledGameIds);
   const [favoriteGameIds] = useState(loadFavoriteGameIds);
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
@@ -1492,6 +1516,11 @@ export default function App() {
   }, [libraryGameIds]);
 
   useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:installed-games', JSON.stringify([...installedGameIds])); }
+    catch { /* Keep install simulation available for this session if storage is unavailable. */ }
+  }, [installedGameIds]);
+
+  useEffect(() => {
     try { window.localStorage.setItem('deadsteam:last-played', JSON.stringify(lastPlayedAt)); }
     catch { /* Keep last-played labels usable for this session if storage is unavailable. */ }
   }, [lastPlayedAt]);
@@ -1519,6 +1548,9 @@ export default function App() {
       return next;
     });
     if (isLaunching) setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
+  };
+  const installGame = (appId) => {
+    setInstalledGameIds((current) => new Set(current).add(Number(appId)));
   };
   const toggleLibrary = (gameOrAppId) => {
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
@@ -1723,7 +1755,9 @@ export default function App() {
             <LibraryView
               featuredGames={featuredGames}
               libraryGameIds={libraryGameIds}
+              installedGameIds={installedGameIds}
               runningGameIds={runningGameIds}
+              onInstallGame={installGame}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
               sidebarInset={frostedSidebar}
