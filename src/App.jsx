@@ -825,7 +825,7 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
         {/* Collapsible Content */}
         <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isRecentOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
           <div className="overflow-hidden">
-            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Recently played · Hours on record</div>
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>5 hours of playtime today</div>
             {/* Horizontal Games Row */}
             <div 
               ref={carouselRef}
@@ -962,12 +962,14 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   const navRef = useRef(null);
   const homeRef = useRef(null);
   const searchRef = useRef(null);
+  const downloadsRef = useRef(null);
   const libRef = useRef(null);
-  const hover = useFluidHover(navRef, { skipIndex: activeTab === 'home' ? 0 : activeTab === 'search' ? 1 : activeTab === 'library' ? 2 : null });
+  const hover = useFluidHover(navRef, { skipIndex: activeTab === 'home' ? 0 : activeTab === 'search' ? 1 : activeTab === 'downloads' ? 2 : activeTab === 'library' ? 3 : null });
 
   useRegisterFluidHoverItem(hover.registerItem, 0, homeRef);
   useRegisterFluidHoverItem(hover.registerItem, 1, searchRef);
-  useRegisterFluidHoverItem(hover.registerItem, 2, libRef);
+  useRegisterFluidHoverItem(hover.registerItem, 2, downloadsRef);
+  useRegisterFluidHoverItem(hover.registerItem, 3, libRef);
 
   return (
     <div ref={navRef} {...hover.handlers} className="px-3 space-y-0.5 relative">
@@ -993,15 +995,52 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
         {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Search</span>}
       </button>
       <button
+        ref={downloadsRef}
+        onClick={() => { setActiveTab('downloads'); hover.handlers.onMouseLeave(); }}
+        onFocus={() => activeTab === 'downloads' ? hover.handlers.onMouseLeave() : hover.setHovered(2)}
+        className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'downloads' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
+      >
+        {activeTab === 'downloads' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
+        <Download className={`relative z-10 h-[18px] w-[18px] flex-shrink-0 transition-colors ${activeTab === 'downloads' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        {!sidebarCollapsed && <span className={`${typeClass('caption')} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Downloads</span>}
+      </button>
+      <button
         ref={libRef}
         onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
-        onFocus={() => activeTab === 'library' ? hover.handlers.onMouseLeave() : hover.setHovered(2)}
+        onFocus={() => activeTab === 'library' ? hover.handlers.onMouseLeave() : hover.setHovered(3)}
         className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         {activeTab === 'library' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
         <Library className={`relative z-10 w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'library' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>Library</span>}
       </button>
+    </div>
+  );
+};
+
+const DownloadsView = ({ sidebarInset = false }) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+        <div className="mx-auto max-w-[1400px]">
+          <div className="border-b border-white/10 pb-6">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-gray-400">Library</p>
+            <h1 className={`${typeClass('display')} text-white`}>Downloads</h1>
+            <p className="mt-2 text-sm text-gray-400">View game installation activity.</p>
+          </div>
+          <section className="mt-8 flex min-h-[320px] flex-col items-center justify-center rounded-md border border-white/[0.07] bg-white/[0.02] px-6 text-center">
+            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-gray-300">
+              <Download size={25} strokeWidth={1.7} />
+            </div>
+            <h2 className={`${typeClass('title')} text-white`}>No active downloads</h2>
+            <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">Download activity will appear here when game installs are connected.</p>
+          </section>
+        </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
     </div>
   );
 };
@@ -1763,6 +1802,7 @@ export default function App() {
               sidebarInset={frostedSidebar}
             />
           )}
+          {activeTab === 'downloads' && <DownloadsView sidebarInset={frostedSidebar} />}
           {activeTab === 'settings' && (
             <SettingsView
               frostedSidebar={frostedSidebar}
