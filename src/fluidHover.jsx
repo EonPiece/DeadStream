@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const hiddenStyle = { opacity: 0, x: 0, y: 0, width: 0, height: 0, isFresh: false };
 
-export function useFluidHover(containerRef, { axis = 'y' } = {}) {
+export function useFluidHover(containerRef, { axis = 'y', skipIndex = null } = {}) {
   const [style, setStyle] = useState(hiddenStyle);
   const styleRef = useRef(hiddenStyle);
   const itemsRef = useRef(new Map());
   const activeIndexRef = useRef(null);
   const resizeObserverRef = useRef(null);
+  const skipIndexRef = useRef(skipIndex);
+  skipIndexRef.current = skipIndex;
 
   const updatePosition = useCallback((index, isFresh = false) => {
     const element = itemsRef.current.get(index);
@@ -70,6 +72,10 @@ export function useFluidHover(containerRef, { axis = 'y' } = {}) {
           closestDistance = distance;
           closestIndex = index;
         }
+      }
+      if (closestIndex === skipIndexRef.current) {
+        if (activeIndexRef.current !== null) hide();
+        return;
       }
       if (closestIndex !== null && closestIndex !== activeIndexRef.current) setHovered(closestIndex);
     },

@@ -980,7 +980,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
   const homeRef = useRef(null);
   const searchRef = useRef(null);
   const libRef = useRef(null);
-  const hover = useFluidHover(navRef);
+  const hover = useFluidHover(navRef, { skipIndex: activeTab === 'home' ? 0 : activeTab === 'search' ? 1 : activeTab === 'library' ? 2 : null });
 
   useRegisterFluidHoverItem(hover.registerItem, 0, homeRef);
   useRegisterFluidHoverItem(hover.registerItem, 1, searchRef);
@@ -992,7 +992,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={homeRef}
         onClick={() => { setActiveTab('home'); hover.handlers.onMouseLeave(); }}
-        onFocus={() => hover.setHovered(0)}
+        onFocus={() => activeTab === 'home' ? hover.handlers.onMouseLeave() : hover.setHovered(0)}
         className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'home' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         {activeTab === 'home' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
@@ -1002,7 +1002,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={searchRef}
         onClick={() => { setActiveTab('search'); hover.handlers.onMouseLeave(); }}
-        onFocus={() => hover.setHovered(1)}
+        onFocus={() => activeTab === 'search' ? hover.handlers.onMouseLeave() : hover.setHovered(1)}
         className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'search' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         {activeTab === 'search' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
@@ -1012,7 +1012,7 @@ const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed }) => {
       <button
         ref={libRef}
         onClick={() => { setActiveTab('library'); hover.handlers.onMouseLeave(); }}
-        onFocus={() => hover.setHovered(2)}
+        onFocus={() => activeTab === 'library' ? hover.handlers.onMouseLeave() : hover.setHovered(2)}
         className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'library' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         {activeTab === 'library' && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
@@ -1331,7 +1331,7 @@ const SettingsView = ({
 const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
   const containerRef = useRef(null);
   const buttonRef = useRef(null);
-  const hover = useFluidHover(containerRef);
+  const hover = useFluidHover(containerRef, { skipIndex: active ? 0 : null });
   useRegisterFluidHoverItem(hover.registerItem, 0, buttonRef);
 
   return (
@@ -1340,8 +1340,8 @@ const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
       <button
         ref={buttonRef}
         type="button"
-        onClick={onClick}
-        onFocus={() => hover.setHovered(0)}
+        onClick={(event) => { onClick(event); hover.handlers.onMouseLeave(); }}
+        onFocus={() => active ? hover.handlers.onMouseLeave() : hover.setHovered(0)}
         title={collapsed ? 'Settings' : undefined}
         className={`relative z-10 -mx-1 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${collapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${active ? 'text-white' : 'text-gray-400 hover:text-white'}`}
       >
