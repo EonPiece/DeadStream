@@ -1097,7 +1097,6 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
         <div className="mx-auto max-w-[1400px]">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-gray-400">Collection</p>
               <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
               <p className="mt-2 text-sm text-gray-400">
                 {libraryGames.length} {libraryGames.length === 1 ? 'game' : 'games'} in your collection
