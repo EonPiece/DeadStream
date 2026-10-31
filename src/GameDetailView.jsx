@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, BadgeCheck, Check, ChevronDown, ChevronRight, Clock3,
+  ArrowLeft, BadgeCheck, Check, ChevronRight, Clock3,
   Gamepad2, Heart, Info, Play, Plus, Settings, Square, Trash2, Users, X,
 } from 'lucide-react';
 
@@ -34,7 +34,7 @@ const GameDetailView = ({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesTab, setPropertiesTab] = useState('general');
-  const [dlcOpen, setDlcOpen] = useState(true);
+  const [logoFailed, setLogoFailed] = useState(false);
   const propertiesKey = 'deadsteam:game-properties:' + game.appId;
   const [preferences, setPreferences] = useState(() => {
     try {
@@ -67,6 +67,7 @@ const GameDetailView = ({
     { label: 'Release date', value: game.releaseDate },
   ].filter((item) => item.value);
   const dlcItems = Array.isArray(game.dlc) ? game.dlc : [];
+  const gameLogo = game.logo || 'https://steamcdn-a.akamaihd.net/steam/apps/' + game.appId + '/logo.png';
 
   useEffect(() => {
     try { window.localStorage.setItem(propertiesKey, JSON.stringify(preferences)); }
@@ -126,7 +127,8 @@ const GameDetailView = ({
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
       <div ref={pageScrollRef} className="h-full overflow-y-auto pb-10">
-        <section className="relative isolate h-[min(440px,52vh)] min-h-[280px] overflow-hidden bg-[#202020]" aria-label={game.title + ' artwork'}>
+        <div className="relative h-[min(450px,52vh)] min-h-[300px] w-full overflow-hidden">
+        <section className="relative isolate h-full overflow-hidden bg-[#202020]" aria-label={game.title + ' artwork'}>
           <img
             src={game.localBackground || game.image}
             onError={(event) => handleGameImageError(event, game)}
@@ -136,7 +138,7 @@ const GameDetailView = ({
             decoding="async"
             className="absolute inset-0 h-full w-full object-cover object-center"
           />
-          <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-[#121313]/55 via-[#121313]/10 to-transparent" />
+          <div aria-hidden="true" className="absolute inset-0 bg-black/20 backdrop-blur-[2px]" />
           <div aria-hidden="true" className="frosted-fade detail-frosted-fade" />
           <button
             type="button"
@@ -146,18 +148,28 @@ const GameDetailView = ({
           >
             <ArrowLeft size={16} /><span>Back to library</span>
           </button>
-          <div
-            style={sidebarInset ? { left: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined}
-            className="absolute bottom-24 left-6 z-10 max-w-[min(760px,78vw)] sm:bottom-28 sm:left-12"
-          >
-            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-white/65">DeadSteam Library</p>
-            <h1 className="text-3xl font-bold leading-[1.04] tracking-tight text-white drop-shadow-lg sm:text-4xl lg:text-5xl">{game.title}</h1>
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pb-12">
+            {!logoFailed ? (
+              <img src={gameLogo} alt={game.title} onError={() => setLogoFailed(true)} className="w-[450px] max-w-[80%] object-contain drop-shadow-2xl" />
+            ) : (
+              <span className="max-w-[80%] text-center text-4xl font-bold uppercase tracking-[0.1em] text-white drop-shadow-2xl sm:text-6xl">{game.title}</span>
+            )}
           </div>
         </section>
 
-        <section className="relative z-10 border-y border-white/10 bg-[#1c1d1f]/85 backdrop-blur-xl" aria-label={game.title + ' actions'}>
-          <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)' } : undefined} className="relative flex min-h-[104px] flex-wrap items-center gap-x-7 gap-y-3 px-4 py-3 sm:min-h-[88px] sm:px-6">
-            <div className="absolute right-4 top-3 z-30 flex items-center gap-2 sm:right-6 sm:top-4" ref={menuRef}>
+        <section style={sidebarInset ? { left: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="absolute inset-x-0 bottom-0 z-20 border-t border-white/10 bg-white/[0.05] backdrop-blur-3xl" aria-label={game.title + ' actions'}>
+          <div className="relative flex min-h-[76px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:flex-nowrap sm:gap-x-8 sm:px-7">
+            <button type="button" onClick={() => onToggleRunning(game.appId)} aria-label={isRunning ? 'Stop ' + game.title : 'Launch ' + game.title} className={'inline-flex h-[58px] min-w-[176px] flex-shrink-0 items-center justify-center gap-2.5 rounded-sm px-8 text-base font-medium tracking-wide shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ' + (isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-white text-black hover:bg-gray-200')}>
+              {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
+              {isRunning ? 'STOP' : 'LAUNCH'}
+            </button>
+            <div className="flex flex-wrap items-center gap-x-7 gap-y-2 sm:gap-x-10">
+              <div className="flex min-w-[110px] flex-col"><span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Space required</span><span className="mt-0.5 text-[13px] text-gray-200">{game.installSize || 'Not tracked'}</span></div>
+              <div className="flex min-w-[105px] flex-col"><span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Last played</span><span className="mt-0.5 text-[13px] text-gray-200">{formatLastPlayed(lastPlayedAt && lastPlayedAt[game.appId])}</span></div>
+              <div className="flex items-center gap-2.5"><Clock3 size={19} className="flex-shrink-0 text-gray-400" /><div><span className="block text-[11px] font-bold uppercase tracking-wider text-gray-400">Play time</span><span className="mt-0.5 block text-[13px] text-gray-200">{game.playtime || 'Not recorded'}</span></div></div>
+            </div>
+
+            <div className="relative ml-auto flex flex-shrink-0 items-center gap-2" ref={menuRef}>
               <button
                 ref={settingsButtonRef}
                 type="button"
@@ -187,7 +199,7 @@ const GameDetailView = ({
               ><Heart size={18} fill={isFavorite ? 'currentColor' : 'none'} /></button>
 
               {menuOpen && (
-                <div role="menu" aria-label={game.title + ' options'} className="absolute right-0 top-full mt-2 w-[232px] overflow-hidden border border-white/10 bg-[#25272a] py-1 text-sm shadow-2xl">
+                <div role="menu" aria-label={game.title + ' options'} className="absolute bottom-full right-0 mb-2 w-[232px] overflow-hidden border border-white/10 bg-[#25272a] py-1 text-sm shadow-2xl">
                   <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={openSubmenu === 'add'} onClick={() => { setOpenSubmenu((current) => current === 'add' ? null : 'add'); setCreatingCollection(false); }} className="flex w-full items-center justify-between px-4 py-2.5 text-left text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:bg-white/[0.06]">
                     Add to <ChevronRight size={15} className={'text-gray-400 transition-transform ' + (openSubmenu === 'add' ? 'rotate-90' : '')} />
                   </button>
@@ -220,61 +232,45 @@ const GameDetailView = ({
               )}
             </div>
 
-            <button type="button" onClick={() => onToggleRunning(game.appId)} aria-label={isRunning ? 'Stop ' + game.title : 'Launch ' + game.title} className={'inline-flex h-12 min-w-[176px] flex-shrink-0 items-center gap-2.5 px-5 text-base font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ' + (isRunning ? 'bg-[#a64141] text-white hover:bg-[#b44a4a]' : 'bg-[#e4e5e6] text-[#171819] hover:bg-white')}>
-              {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={17} fill="currentColor" strokeWidth={0} />}
-              {isRunning ? 'Stop game' : 'Launch game'}
-            </button>
-            <div className="flex min-w-[110px] flex-col"><span className="text-[10px] font-bold uppercase tracking-[0.13em] text-gray-400">Storage</span><span className="mt-0.5 text-[13px] text-gray-200">{game.installSize || 'Not tracked'}</span></div>
-            <div className="flex min-w-[112px] flex-col"><span className="text-[10px] font-bold uppercase tracking-[0.13em] text-gray-400">Last played</span><span className="mt-0.5 text-[13px] text-gray-200">{formatLastPlayed(lastPlayedAt && lastPlayedAt[game.appId])}</span></div>
-            <div className="flex items-center gap-2.5"><Clock3 size={19} className="flex-shrink-0 text-gray-400" /><div><span className="block text-[10px] font-bold uppercase tracking-[0.13em] text-gray-400">Play time</span><span className="mt-0.5 block text-[13px] text-gray-200">{game.playtime || 'Not recorded'}</span></div></div>
           </div>
         </section>
+        </div>
 
         <div className={'grid transition-[grid-template-rows,opacity] duration-300 ease-out ' + (showDetails ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
           <div className="overflow-hidden">
-            <section id="game-detail-info" aria-label={game.title + ' information'} className="border-b border-white/10 bg-[#202123]/90">
-              <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="grid w-full grid-cols-1 items-start gap-6 px-5 py-5 sm:px-7 md:grid-cols-[128px_minmax(0,1fr)] xl:grid-cols-[136px_minmax(280px,1.3fr)_minmax(220px,0.9fr)_minmax(200px,0.8fr)] xl:gap-8">
-                <img src={game.localPoster || game.poster || game.image} onError={(event) => handleGameImageError(event, game)} alt={game.title + ' poster'} loading="lazy" decoding="async" className="mx-auto aspect-[2/3] w-[136px] border border-white/10 object-cover shadow-xl md:mx-0" />
-                <div className="min-w-0 text-sm leading-relaxed text-gray-300">
-                  <h2 className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-gray-400">About this game</h2>
-                  <p>{game.description || game.title + ' is part of your DeadSteam library.'}</p>
-                  {gameCollections.length > 0 && <div className="mt-5"><h3 className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-gray-400">Collections</h3><div className="flex flex-wrap gap-2">{gameCollections.map((collection) => <span key={collection.id} className="border border-white/10 bg-white/[0.03] px-2.5 py-1 text-xs text-gray-300">{collection.name}</span>)}</div></div>}
-                </div>
-                <dl className="space-y-3 text-[13px]">
-                  {metadata.length > 0 ? metadata.map((item) => <div key={item.label} className="grid grid-cols-[88px_minmax(0,1fr)] gap-2"><dt className="text-gray-500">{item.label}:</dt><dd className="min-w-0 font-medium text-gray-200">{item.value}</dd></div>) : <p className="text-gray-500">More game details can be added to your local catalog.</p>}
+            <section id="game-detail-info" aria-label={game.title + ' information'} className="relative z-10 w-full border-b border-white/5 bg-[#181a1c]/95 shadow-inner backdrop-blur-3xl">
+              <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="mx-auto flex max-w-[1600px] flex-col items-start gap-6 px-5 py-6 sm:px-7 lg:flex-row lg:gap-8">
+                <img src={game.localPoster || game.poster || game.image} onError={(event) => handleGameImageError(event, game)} alt={game.title + ' poster'} loading="lazy" decoding="async" className="h-[172px] w-[115px] flex-shrink-0 border border-white/10 object-cover shadow-2xl" />
+                <p className="w-full max-w-[420px] text-[14.5px] leading-relaxed text-[#a0a6ad] lg:w-[35%] lg:pt-0.5">{game.description || game.title + ' is part of your DeadSteam library.'}</p>
+                <dl className="flex min-w-[240px] flex-col gap-3 text-[13.5px] leading-tight">
+                  {metadata.length > 0 ? metadata.map((item) => <div key={item.label} className="grid grid-cols-[90px_minmax(0,1fr)] gap-2"><dt className="text-[#777f89]">{item.label}:</dt><dd className="min-w-0 font-medium text-[#d1d5db]">{item.value}</dd></div>) : <p className="text-gray-500">Game details aren’t available in the local catalog.</p>}
                 </dl>
-                <ul aria-label="Game features and support" className="space-y-2.5">
-                  {capabilities.length > 0 ? capabilities.map(({ Icon, label }, index) => <li key={label + index} className="flex items-center gap-3 text-[13px] text-gray-300"><Icon size={16} className="flex-shrink-0 text-gray-500" /><span>{label}</span></li>) : <li className="text-[13px] text-gray-500">No feature details listed.</li>}
+                <ul aria-label="Game features and support" className="ml-auto flex min-w-[240px] flex-col gap-2.5">
+                  {capabilities.length > 0 ? capabilities.map(({ Icon, label }, index) => <li key={label + index} className="flex items-center gap-4 text-[13.5px] text-[#a0a6ad]"><Icon size={16} className="flex-shrink-0 text-[#777f89]" /><span>{label}</span></li>) : <li className="text-[13px] text-gray-500">No feature details listed.</li>}
                 </ul>
               </div>
             </section>
           </div>
         </div>
 
-        <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="mx-auto grid w-full max-w-[1600px] grid-cols-1 gap-8 px-5 pb-16 pt-7 sm:px-7 lg:grid-cols-[minmax(0,1.7fr)_minmax(240px,0.8fr)] lg:gap-10">
-          <section aria-labelledby="game-dlc-heading">
-            <button type="button" onClick={() => setDlcOpen((open) => !open)} aria-expanded={dlcOpen} className="mb-4 flex w-full items-baseline gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
-              <h2 id="game-dlc-heading" className="text-[15px] font-semibold text-white">DLC</h2>
-              <span className="text-xs text-gray-500">{dlcItems.length} {dlcItems.length === 1 ? 'item' : 'items'}</span>
-              <ChevronDown size={15} className={'ml-auto text-gray-500 transition-transform ' + (dlcOpen ? '' : '-rotate-90')} />
-            </button>
-            {dlcOpen && (dlcItems.length ? (
-              <div className="divide-y divide-white/[0.06] border border-white/[0.07] bg-white/[0.02]">
-                {dlcItems.map((item) => <article key={item.id || item.name} className="flex items-center gap-4 p-3 transition-colors hover:bg-white/[0.04]"><div className="h-10 w-[72px] flex-shrink-0 overflow-hidden bg-[#101112]">{item.image && <img src={item.image} alt="" loading="lazy" className="h-full w-full object-cover" />}</div><div className="min-w-0 flex-1"><h3 className="truncate text-sm font-medium text-gray-200">{item.name}</h3>{item.releaseDate && <p className="mt-1 text-xs text-gray-500">{item.releaseDate}</p>}</div><span className="flex-shrink-0 text-xs text-gray-400">{item.status || 'Available'}</span></article>)}
-              </div>
-            ) : <div className="border border-white/[0.07] bg-white/[0.02] px-4 py-5"><p className="text-sm text-gray-300">No DLC details are listed for this game.</p><p className="mt-1 text-xs text-gray-500">The local game catalog doesn’t include add-on data yet.</p></div>)}
+        <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', width: 'calc(100% - var(--sidebar-width))' } : undefined} className="mx-auto grid w-full max-w-[1600px] grid-cols-1 gap-10 px-7 pb-20 pt-8 lg:grid-cols-12">
+          <section aria-labelledby="game-dlc-heading" className="flex flex-col lg:col-span-8">
+            <div className="mb-4 flex items-end gap-3">
+              <h2 id="game-dlc-heading" className="text-[15px] font-medium leading-none text-white">DLC</h2>
+              <span className="mb-px text-xs leading-none text-gray-500">{dlcItems.length} {dlcItems.length === 1 ? 'Item' : 'Items'}</span>
+            </div>
+            <div className="flex flex-col overflow-hidden border border-white/5 bg-black/20 shadow-sm backdrop-blur-sm">
+              {dlcItems.length > 0 ? dlcItems.map((item, index) => (
+                <article key={item.id || item.name} className={'group flex cursor-default items-center gap-4 p-3 transition-colors hover:bg-white/5 ' + (index < dlcItems.length - 1 ? 'border-b border-white/5' : '')}>
+                  <div className="relative h-[40px] w-[72px] flex-shrink-0 overflow-hidden border border-white/10 bg-black">{item.image && <img src={item.image} alt="" loading="lazy" className="h-full w-full object-cover opacity-75 transition-opacity group-hover:opacity-100" />}</div>
+                  <div className="flex min-w-0 flex-1 items-center justify-between gap-4"><span className="truncate text-sm font-medium text-gray-300 transition-colors group-hover:text-white">{item.name}</span><div className="flex items-center gap-8"><span className="hidden text-xs text-gray-500 sm:block">{item.releaseDate || ''}</span><span className="w-24 text-right text-xs text-gray-400">{item.status || 'Available'}</span></div></div>
+                </article>
+              )) : (
+                <div className="flex min-h-[120px] items-center px-4 text-sm text-gray-500">No downloadable content is listed for this game.</div>
+              )}
+            </div>
           </section>
-          <aside className="space-y-6">
-            <section aria-labelledby="library-state-heading">
-              <h2 id="library-state-heading" className="mb-4 text-[11px] font-bold uppercase tracking-[0.16em] text-gray-400">Library status</h2>
-              <div className="divide-y divide-white/[0.07] border-y border-white/[0.07]">
-                <div className="flex items-center justify-between gap-4 py-3 text-sm"><span className="text-gray-400">Collection</span><span className="text-right text-gray-200">{gameCollections.map((collection) => collection.name).join(', ') || 'Unsorted'}</span></div>
-                <div className="flex items-center justify-between gap-4 py-3 text-sm"><span className="text-gray-400">Favorite</span><span className="text-gray-200">{isFavorite ? 'Yes' : 'No'}</span></div>
-                <div className="flex items-center justify-between gap-4 py-3 text-sm"><span className="text-gray-400">Status</span><span className={isRunning ? 'text-[#90bf5c]' : 'text-gray-200'}>{isRunning ? 'Running (simulated)' : isInLibrary ? 'In library' : 'Not in library'}</span></div>
-              </div>
-            </section>
-            <section aria-labelledby="achievements-heading"><h2 id="achievements-heading" className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-gray-400">Achievements</h2><p className="text-sm leading-relaxed text-gray-500">Achievement tracking isn’t connected to this local library.</p></section>
-          </aside>
+          <div aria-hidden="true" className="hidden lg:col-span-4 lg:block" />
         </div>
       </div>
 
