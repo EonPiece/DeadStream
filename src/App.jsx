@@ -1021,7 +1021,7 @@ const LibraryMenuGroup = ({ actions }) => {
 
   return (
     <div ref={listRef} {...hover.handlers} className="relative py-0.5">
-      <FluidHoverHighlight hover={hover} className="rounded-[3px] bg-white/[0.09]" />
+      <FluidHoverHighlight hover={hover} insetX={8} insetY={2} className="rounded-[3px] bg-white/[0.09]" />
       {actions.map((action, index) => <LibraryMenuRow key={action.id} action={action} index={index} registerItem={hover.registerItem} />)}
     </div>
   );
@@ -1030,6 +1030,7 @@ const LibraryMenuGroup = ({ actions }) => {
 const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGameIds, onToggleRunning, onToggleLibrary, onToggleFavorite, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const [openMenuGameId, setOpenMenuGameId] = useState(null);
   const [infoGameId, setInfoGameId] = useState(null);
   const [confirmRemoveGame, setConfirmRemoveGame] = useState(null);
   const [propertiesGame, setPropertiesGame] = useState(null);
@@ -1044,9 +1045,8 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
 
   useEffect(() => {
     const dismissOpenMenus = (event) => {
-      document.querySelectorAll('.library-manage-menu[open]').forEach((menu) => {
-        if (!menu.contains(event.target)) menu.open = false;
-      });
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('.library-manage-menu')) setOpenMenuGameId(null);
     };
     document.addEventListener('pointerdown', dismissOpenMenus);
     return () => document.removeEventListener('pointerdown', dismissOpenMenus);
@@ -1071,6 +1071,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
               {libraryGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 const isFavorite = favoriteGameIds.has(game.appId);
+                const isMenuOpen = openMenuGameId === game.appId;
                 const isInfoOpen = infoGameId === game.appId;
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
@@ -1101,85 +1102,94 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, runningGa
                           </button>
                         </div>
                       </div>
-                      <div className="absolute left-2 top-2 z-40">
-                        <details
-                        className="library-manage-menu relative"
-                        onBlur={(event) => {
-                          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                        }}
+                      <div
+                        className="library-manage-menu absolute left-2 top-2 z-40"
                         onKeyDown={(event) => {
-                          if (event.key === 'Escape') event.currentTarget.open = false;
+                          if (event.key === 'Escape') {
+                            setOpenMenuGameId(null);
+                            event.currentTarget.querySelector('[data-menu-trigger]')?.focus();
+                          }
                         }}
                       >
-                        <summary
+                        <button
+                          type="button"
+                          data-menu-trigger
+                          aria-expanded={isMenuOpen}
+                          aria-controls={`library-menu-${game.appId}`}
                           aria-label={`More options for ${game.title}`}
                           title="More options"
-                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 [&::-webkit-details-marker]:hidden md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                          onClick={() => setOpenMenuGameId(isMenuOpen ? null : game.appId)}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                         >
                           <MoreHorizontal size={20} />
-                        </summary>
-                        <div className="absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50">
+                        </button>
+                        <div
+                          id={`library-menu-${game.appId}`}
+                          data-open={isMenuOpen}
+                          aria-hidden={!isMenuOpen}
+                          inert={!isMenuOpen}
+                          className="library-menu-panel absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50"
+                        >
                           <LibraryMenuGroup actions={[
                             {
                               id: 'favorite',
                               label: isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
                               icon: Heart,
                               filled: isFavorite,
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 onToggleFavorite(game.appId);
                               },
                             },
                             {
                               id: 'manage',
                               label: 'Manage',
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 setInfoGameId(game.appId);
                               },
                             },
                             {
                               id: 'browse',
                               label: 'Browse Local Files',
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 setLibraryNotice(`Local files for ${game.title} are not connected in this prototype.`);
                               },
                             },
                             {
                               id: 'shortcut',
                               label: 'Create Desktop Shortcut',
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 setLibraryNotice(`Desktop shortcuts for ${game.title} are not available in this prototype.`);
                               },
                             },
                           ]} />
-                          <div className="mx-3 my-1 h-px bg-white/[0.08]" />
+                          <div className="my-1 h-px bg-white/[0.08]" />
                           <LibraryMenuGroup actions={[
                             {
                               id: 'uninstall',
                               label: 'Uninstall Game',
                               danger: true,
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 setConfirmRemoveGame(game);
                               },
                             },
                           ]} />
-                          <div className="mx-3 my-1 h-px bg-white/[0.08]" />
+                          <div className="my-1 h-px bg-white/[0.08]" />
                           <LibraryMenuGroup actions={[
                             {
                               id: 'properties',
                               label: 'Properties...',
-                              onClick: (event) => {
-                                event.currentTarget.closest('details').open = false;
+                              onClick: () => {
+                                setOpenMenuGameId(null);
                                 setPropertiesGame(game);
                               },
                             },
                           ]} />
                       </div>
-                      </details>
                       </div>
                       <button
                         type="button"

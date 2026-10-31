@@ -159,6 +159,29 @@ button:focus:not(:focus-visible) { outline: none; }
   mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, .78) 24%, rgba(0, 0, 0, .36) 62%, transparent 100%);
 }
 
+.library-menu-panel {
+  transform-origin: top left;
+  opacity: 0;
+  transform: translate3d(0, -5px, 0) scale(.985);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 90ms ease-out,
+    transform 150ms cubic-bezier(.2, .8, .2, 1),
+    visibility 0s linear 150ms;
+}
+
+.library-menu-panel[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 90ms ease-out,
+    transform 150ms cubic-bezier(.2, .8, .2, 1),
+    visibility 0s;
+}
+
 .recent-game-title {
   display: -webkit-box;
   overflow: hidden;
