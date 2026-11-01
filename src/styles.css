@@ -65,6 +65,28 @@ button:focus:not(:focus-visible) { outline: none; }
   filter: blur(0);
 }
 
+@keyframes library-action-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.library-action-icon.library-action-spinner {
+  animation: library-action-spin 800ms linear infinite !important;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-action-icon.library-action-spinner {
+    animation-duration: 800ms !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+:root[data-reduce-motion="true"] .library-action-icon.library-action-spinner {
+  animation-duration: 800ms !important;
+  animation-iteration-count: infinite !important;
+}
+
 .app-sidebar-glass {
   background-color: rgba(31, 33, 34, .42);
   -webkit-backdrop-filter: blur(20px) saturate(1.12);
