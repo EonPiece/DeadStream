@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Download, Plus, Home, Search, Library, SlidersHorizontal, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Download, Plus, Home, Search, Library, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart, LoaderCircle } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import steamGridDbArt from './steamgriddb-art.json';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from './fluidHover.jsx';
 
@@ -86,10 +87,114 @@ export const Button = React.forwardRef(({
 Button.displayName = "Button";
 // ----------------------------------------------
 
+const LibraryActionButton = ({ game, isInLibrary, onToggle, compact = false }) => {
+  const [actionState, setActionState] = useState('idle');
+  const timersRef = useRef({ action: null, reset: null });
+  const isBusy = actionState === 'adding' || actionState === 'removing';
+  const visibleState = actionState === 'idle' ? (isInLibrary ? 'in-library' : 'idle') : actionState;
+  const isChecked = visibleState === 'added' || visibleState === 'in-library';
+
+  useEffect(() => () => {
+    window.clearTimeout(timersRef.current.action);
+    window.clearTimeout(timersRef.current.reset);
+  }, []);
+
+  const handleClick = () => {
+    if (isBusy) return;
+    window.clearTimeout(timersRef.current.action);
+    window.clearTimeout(timersRef.current.reset);
+    const adding = !isInLibrary;
+    setActionState(adding ? 'adding' : 'removing');
+    timersRef.current.action = window.setTimeout(() => {
+      onToggle();
+      setActionState(adding ? 'added' : 'removed');
+      timersRef.current.reset = window.setTimeout(() => setActionState('idle'), 1100);
+    }, adding ? 380 : 300);
+  };
+
+  const accessibleLabel = visibleState === 'adding'
+    ? `Adding ${game.title} to your library`
+    : visibleState === 'added'
+      ? `${game.title} added to your library`
+      : visibleState === 'removing'
+        ? `Removing ${game.title} from your library`
+        : visibleState === 'removed'
+          ? `${game.title} removed from your library`
+          : isInLibrary
+            ? `Remove ${game.title} from your library`
+            : `Add ${game.title} to your library`;
+
+  const icon = (
+    <span className="library-action-icon-wrap" aria-hidden="true">
+      <Plus size={17} strokeWidth={2.3} className={`library-action-icon ${visibleState === 'idle' ? 'is-visible' : ''}`} />
+      <LoaderCircle size={17} strokeWidth={2.1} className={`library-action-icon ${isBusy ? 'is-visible animate-spin' : ''}`} />
+      <Check size={17} strokeWidth={2.4} className={`library-action-icon ${isChecked ? 'is-visible' : ''}`} />
+      <Minus size={16} strokeWidth={2.5} className={`library-action-icon ${visibleState === 'removed' ? 'is-visible' : ''}`} />
+    </span>
+  );
+
+  if (compact) {
+    const compactStateClass = visibleState === 'adding' || visibleState === 'removing'
+      ? 'bg-[#343638]/95 text-white'
+      : visibleState === 'added'
+        ? 'bg-[#5c9145] text-white'
+        : visibleState === 'in-library'
+          ? 'bg-[#3a3c3e] text-gray-100 hover:bg-[#454749]'
+          : visibleState === 'removed'
+            ? 'bg-[#a94242]/95 text-white'
+            : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95';
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        disabled={isBusy}
+        aria-label={accessibleLabel}
+        aria-busy={isBusy}
+        title={accessibleLabel}
+        className={`absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-[background-color,color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-wait ${compactStateClass}`}
+      >
+        {icon}
+        <span className="sr-only" aria-live="polite">{accessibleLabel}</span>
+      </button>
+    );
+  }
+
+  const bannerStateClass = visibleState === 'adding' || visibleState === 'removing'
+    ? '!bg-[#343638] !text-white'
+    : visibleState === 'added'
+      ? '!bg-[#5c9145] !text-white'
+      : visibleState === 'in-library'
+        ? '!bg-[#3a3c3e] !text-white hover:!bg-[#454749]'
+        : visibleState === 'removed'
+          ? '!bg-[#a94242] !text-white'
+          : '!bg-white !text-black hover:!bg-gray-200';
+  const bannerLabel = visibleState === 'adding' ? 'Adding…'
+    : visibleState === 'added' ? 'Added to Library'
+      : visibleState === 'in-library' ? 'In Library'
+        : visibleState === 'removing' ? 'Removing…'
+          : visibleState === 'removed' ? 'Removed'
+            : 'Add to Library';
+
+  return (
+    <Button
+      variant="primary"
+      disabled={isBusy}
+      aria-label={accessibleLabel}
+      aria-busy={isBusy}
+      onClick={handleClick}
+      className={`shadow-lg pointer-events-auto gap-2 ${bannerStateClass}`}
+    >
+      {icon}
+      {bannerLabel}
+      <span className="sr-only" aria-live="polite">{accessibleLabel}</span>
+    </Button>
+  );
+};
+
 const bundledGameArt = {
   1172710: { background: "/steam-games/1172710-background.webp", header: "/steam-games/1172710-header.webp", poster: "/steam-games/1172710-poster.webp", recent: "/steam-games/1172710-recent.webp" },
   1144200: { background: "/steam-games/1144200-background.webp", header: "/steam-games/1144200-header.webp", poster: "/steam-games/1144200-poster.webp", recent: "/steam-games/1144200-recent.webp" },
-  4115450: { background: "/steam-games/4115450-background.webp", header: "/steam-games/4115450-header.webp", recent: "/steam-games/4115450-recent.webp" },
+  4115450: { background: "/steam-games/4115450-sgdb-hero.webp", header: "/steam-games/4115450-header.webp", poster: "/steam-games/4115450-sgdb-grid.webp", recent: "/steam-games/4115450-recent.webp" },
   2417610: { background: "/steam-games/2417610-background.webp", header: "/steam-games/2417610-header.webp", poster: "/steam-games/2417610-poster.webp", recent: "/steam-games/2417610-recent.webp" },
   287700: { background: "/steam-games/287700-background.webp", header: "/steam-games/287700-header.webp", poster: "/steam-games/287700-poster.webp", recent: "/steam-games/287700-recent.webp" },
   4435490: { background: "/steam-games/4435490-background.webp", header: "/steam-games/4435490-header.webp", recent: "/steam-games/4435490-recent.webp" },
@@ -101,10 +206,39 @@ const bundledGameArt = {
   1174180: { background: "/steam-games/1174180-background.webp", header: "/steam-games/1174180-header.webp", poster: "/steam-games/1174180-poster.webp", recent: "/steam-games/1174180-recent.webp" },
 };
 
-const getSteamHeaderImage = (appId) =>
-  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
-const getSteamLibraryPosterImage = (appId) =>
-  `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
+const uniqueArtworkSources = (...sources) => [...new Set(sources.flat().filter((source) => typeof source === 'string' && source))];
+const normalizeGameSearchText = (value) => String(value ?? '')
+  .normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLocaleLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .trim();
+
+const withMediaCacheVersion = (value) => {
+  if (typeof value !== 'string' || !value.includes('/api/media/')) return value;
+  try {
+    const isAbsolute = /^https?:\/\//i.test(value);
+    const parsed = new URL(value, 'http://deadsteam.local');
+    parsed.searchParams.set('v', '4');
+    return isAbsolute ? parsed.href : `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return value;
+  }
+};
+const mediaRouteFor = (type, appId) => `/api/media/${type}/${appId}?v=4`;
+const resolveMediaUrl = (value, apiBaseUrl) => {
+  const url = withMediaCacheVersion(value);
+  if (typeof url !== 'string' || !url) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  if (!url.startsWith('/api/')) return url.startsWith('/') ? url : `/${url}`;
+  const base = String(apiBaseUrl || 'http://127.0.0.1:3000').trim().replace(/\/$/, '');
+  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
+};
+const gameMediaUrl = (game, type, apiBaseUrl) => {
+  const key = type === 'poster' ? 'capsuleUrl' : type === 'steam-poster' ? 'steamCapsuleUrl' : `${type}Url`;
+  const routeType = type === 'poster' ? 'capsule' : type === 'steam-poster' ? 'steam-capsule' : type;
+  return resolveMediaUrl(game.media?.[key] || mediaRouteFor(routeType, game.appId), apiBaseUrl);
+};
 
 const FALLBACK_GAMES = [
   { appId: 1144200, name: "Ready or Not", developer: "VOID Interactive", publisher: "VOID Interactive", releaseDate: "Dec 13, 2023", genres: ["Action"], playtime: "124.6 hrs", players: ["Single player", "Multiplayer", "Cooperative"], playState: ["Installed locally", "Played", "Ready to play"], features: ["Achievements", "Trading cards"], hardware: ["Full Controller Support"], description: "Lead your team through high-stakes tactical operations." },
@@ -128,9 +262,14 @@ const toGame = (game) => {
   const sgdbArt = steamGridDbArt[appId] || {};
   const sgdbHero = sgdbArt.hero?.path;
   const sgdbGrid = sgdbArt.grid?.path;
-  const steamHeaderImage = getSteamHeaderImage(appId);
-  const apiImage = game.apiImage || game.image;
-  const posterFallback = game.poster || (game.apiImage ? getSteamLibraryPosterImage(appId) : undefined);
+  const media = {
+    capsuleUrl: withMediaCacheVersion(game.media?.capsuleUrl || mediaRouteFor('capsule', appId)),
+    steamCapsuleUrl: withMediaCacheVersion(game.media?.steamCapsuleUrl || mediaRouteFor('steam-capsule', appId)),
+    headerUrl: withMediaCacheVersion(game.media?.headerUrl || mediaRouteFor('header', appId)),
+    heroUrl: withMediaCacheVersion(game.media?.heroUrl || mediaRouteFor('hero', appId)),
+  };
+  const bundledPosterSources = [bundledArt.poster, bundledArt.header, bundledArt.background];
+  const bundledHeroSources = [bundledArt.background, bundledArt.recent, bundledArt.header];
   return {
     ...game,
     id: appId,
@@ -138,24 +277,77 @@ const toGame = (game) => {
     name: title,
     title,
     description: game.description || `Explore ${title}.`,
-    image: sgdbHero || bundledArt.background || (game.apiImage ? steamHeaderImage : game.image || steamHeaderImage),
-    poster: sgdbGrid || bundledArt.poster || bundledArt.header || posterFallback || bundledArt.background || steamHeaderImage,
-    headerImage: steamHeaderImage,
-    localBackground: sgdbHero || bundledArt.background,
-    localHeader: bundledArt.header || steamHeaderImage,
-    localPoster: sgdbGrid || bundledArt.poster || apiImage,
-    localRecent: bundledArt.recent || sgdbHero || bundledArt.background,
+    media,
+    image: media.heroUrl,
+    poster: media.capsuleUrl,
+    steamPoster: media.steamCapsuleUrl,
+    fallbackPoster: bundledArt.poster || sgdbGrid,
+    headerImage: media.headerUrl,
+    libraryHeaderImage: media.headerUrl,
+    libraryHeroImage: media.heroUrl,
+    localBackground: media.heroUrl,
+    localHeader: media.headerUrl,
+    localPoster: media.capsuleUrl,
+    localRecent: media.headerUrl,
+    steamGridDbHero: sgdbHero,
+    steamGridDbGrid: sgdbGrid,
+    artworkFallbacks: {
+      poster: uniqueArtworkSources(
+        media.capsuleUrl,
+        media.steamCapsuleUrl,
+        media.headerUrl,
+        media.heroUrl,
+        bundledPosterSources,
+        sgdbGrid,
+      ),
+      'steam-poster': uniqueArtworkSources(
+        media.steamCapsuleUrl,
+        media.headerUrl,
+        media.heroUrl,
+        bundledPosterSources,
+        sgdbGrid,
+      ),
+      header: uniqueArtworkSources(
+        media.headerUrl,
+        media.heroUrl,
+        media.capsuleUrl,
+        bundledArt.header,
+        bundledArt.recent,
+        bundledArt.background,
+        sgdbHero,
+      ),
+      hero: uniqueArtworkSources(
+        media.heroUrl,
+        media.headerUrl,
+        media.capsuleUrl,
+        media.steamCapsuleUrl,
+        sgdbHero,
+        bundledHeroSources,
+      ),
+      any: uniqueArtworkSources(
+        media.heroUrl,
+        media.headerUrl,
+        media.capsuleUrl,
+        media.steamCapsuleUrl,
+        sgdbHero,
+        sgdbGrid,
+        bundledHeroSources,
+        bundledPosterSources,
+      ),
+    },
     genres: game.genres || [],
   };
 };
 
-const handleGameImageError = (event, game) => {
+const handleGameImageError = (event, game, assetType = 'any', apiBaseUrl) => {
   const image = event.currentTarget;
   const failed = new Set((image.dataset.failedSources || "").split("|").filter(Boolean));
   failed.add(image.currentSrc || image.src);
   image.dataset.failedSources = Array.from(failed).join("|");
-  const fallback = [game.localHeader, game.localBackground, game.localPoster, game.headerImage]
+  const candidates = game.artworkFallbacks?.[assetType] || game.artworkFallbacks?.any || [game.fallbackPoster, game.localHeader, game.localBackground, game.localPoster, game.headerImage];
+  const fallback = candidates
     .filter(Boolean)
+    .map((source) => resolveMediaUrl(source, apiBaseUrl) || source)
     .find((source) => !failed.has(new URL(source, document.baseURI).href));
   if (fallback) {
     image.src = fallback;
@@ -165,7 +357,6 @@ const handleGameImageError = (event, game) => {
 };
 
 const REAL_GAME_FALLBACK = FALLBACK_GAMES.map(toGame);
-const HERO_GAME_IDS = [1172710, 1144200, 4115450, 2417610, 1245620];
 const DEADSTEAM_NEWS_ITEMS = [
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 1172710), id: "dune-added", game: "Dune: Awakening", title: "Added to your library", category: "COLLECTION UPDATE" },
   { ...REAL_GAME_FALLBACK.find((game) => game.appId === 1144200), id: "ready-added", game: "Ready or Not", title: "Ready to launch from your collection", category: "LIBRARY UPDATE" },
@@ -180,7 +371,7 @@ const loadAdditionalGames = () => {
     return saved
       .filter((game) => isValidGameId(game?.appId) && !KNOWN_GAME_IDS.has(Number(game.appId)) && typeof game.name === 'string' && game.name.trim())
       .slice(0, 250)
-      .map((game) => toGame({ ...game, appId: Number(game.appId), name: game.name.trim().slice(0, 120) }));
+      .map((game) => toGame({ appId: Number(game.appId), name: game.name.trim().slice(0, 120) }));
   } catch {
     return [];
   }
@@ -193,6 +384,16 @@ const loadBackendApiUrl = () => {
     // Use the local backend default if preferences are unavailable.
   }
   return 'http://127.0.0.1:3000';
+};
+const HOME_HERO_CACHE_KEY = 'deadsteam:home-hero-manifest';
+const loadCachedHomeHeroes = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(HOME_HERO_CACHE_KEY) || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved.filter((game) => isValidGameId(game?.appId) && typeof game.name === 'string' && typeof game.description === 'string');
+  } catch {
+    return [];
+  }
 };
 const loadBooleanPreference = (key, fallback = false) => {
   try {
@@ -380,64 +581,81 @@ const OverlayScrollbar = ({ trackRef, thumbRef, onThumbPointerDown }) => (
   </div>
 );
 
-const FilterCheckbox = ({ label, checked, onToggle }) => (
-  <label
-    className="flex items-center gap-3 cursor-pointer group mb-2.5"
-    onClick={(event) => {
-      event.preventDefault();
-      onToggle();
-    }}
-  >
-    <div className={`w-4 h-4 rounded-[3px] flex items-center justify-center border transition-colors duration-150 ${checked ? 'bg-white border-white' : 'border-white/20 group-hover:border-white/40 bg-black/20'}`}>
-      {checked && <Check size={12} strokeWidth={4} className="text-black" />}
-    </div>
-    <span className={`${typeClass('caption')} ${checked ? 'text-white font-medium' : 'text-gray-400 group-hover:text-gray-200'} transition-colors select-none`}>{label}</span>
-  </label>
-);
+const normalizeApiGameItems = (items, localGames = []) => {
+  const localGamesById = new Map(localGames.map((game) => [game.appId, game]));
+  return items.flatMap((item) => {
+    const appId = Number(item?.appId ?? item?.appid ?? item?.id);
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    if (!isValidGameId(appId) || !name) return [];
+    const localGame = localGamesById.get(appId);
+    return [toGame({
+      ...(localGame || {}),
+      ...item,
+      appId,
+      id: appId,
+      name: name.slice(0, 120),
+      media: item.media || localGame?.media,
+    })];
+  });
+};
 
-const FilterSelect = ({ placeholder }) => (
-  <div className="w-full flex items-center justify-between bg-black/40 border border-white/10 rounded-md px-3 py-2 cursor-pointer hover:border-white/20 transition-colors mb-3">
-    <span className={`${typeClass('caption')} text-gray-300`}>{placeholder}</span>
-    <ChevronDown size={16} className="text-gray-500" />
-  </div>
-);
-
-const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false }) => {
+const SearchView = ({ featuredGames, localAdditionalGames = [], libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [searchQuery, setSearchQuery] = useState("");
   const [remoteGames, setRemoteGames] = useState([]);
+  const [apiCatalogItems, setApiCatalogItems] = useState(null);
+  const [catalogLoadStatus, setCatalogLoadStatus] = useState('loading');
   const [catalogStatus, setCatalogStatus] = useState('idle');
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-  
-  // Reference for the click-outside logic
-  const filterContainerRef = useRef(null);
 
-  // Advanced Filter State
-  const [activeFilters, setActiveFilters] = useState({
-    players: [],
-    playState: [],
-    features: [],
-    genre: [],
-    hardware: []
-  });
+  useEffect(() => {
+    const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+    setApiCatalogItems(null);
+    setCatalogLoadStatus('loading');
+    let requestController = null;
+    const loadCatalog = () => {
+      requestController?.abort();
+      const controller = new AbortController();
+      requestController = controller;
+      fetch(`${baseUrl}/api/search`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error(`Game catalog returned ${response.status}`);
+          return response.json();
+        })
+        .then((payload) => {
+          if (payload?.success !== true || !Array.isArray(payload.results)) throw new Error('Game catalog returned an invalid response');
+          if (!controller.signal.aborted) {
+            setApiCatalogItems(payload.results);
+            setCatalogLoadStatus('ready');
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setCatalogLoadStatus((current) => current === 'ready' ? 'ready' : 'offline');
+          }
+        });
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'hidden') loadCatalog();
+    };
+    loadCatalog();
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
 
-  const toggleFilter = (category, value) => {
-    setActiveFilters(prev => ({
-      ...prev,
-      [category]: prev[category].includes(value)
-        ? prev[category].filter(v => v !== value)
-        : [...prev[category], value]
-    }));
-  };
+    return () => {
+      requestController?.abort();
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [backendApiUrl]);
 
-  const renderFilterCheckbox = (category, label) => (
-    <FilterCheckbox
-      key={`${category}-${label}`}
-      label={label}
-      checked={activeFilters[category].includes(label)}
-      onToggle={() => toggleFilter(category, label)}
-    />
+  const apiCatalogGames = useMemo(
+    () => Array.isArray(apiCatalogItems) ? normalizeApiGameItems(apiCatalogItems, featuredGames) : [],
+    [apiCatalogItems, featuredGames],
   );
 
   useEffect(() => {
@@ -468,8 +686,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
           return [toGame({
             appId,
             name: name.slice(0, 120),
-            apiImage: typeof item.image === 'string' ? item.image : undefined,
-            poster: getSteamLibraryPosterImage(appId),
+            media: item.media,
           })];
         });
         if (!controller.signal.aborted) {
@@ -481,7 +698,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
         setRemoteGames([]);
         setCatalogStatus('offline');
       }
-    }, 320);
+    }, 120);
 
     return () => {
       window.clearTimeout(timer);
@@ -489,41 +706,25 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
     };
   }, [searchQuery, backendApiUrl]);
 
-  // Search the built-in catalog immediately, then merge in matching API results.
+  // The default view is the curated API JSON only. Saved additions and live
+  // provider results join the list only after the user starts searching.
   const results = useMemo(() => {
-    const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+    const normalizedQuery = normalizeGameSearchText(searchQuery);
+    const primaryCatalog = apiCatalogGames;
+    const catalogIds = new Set(primaryCatalog.map((game) => game.appId));
+    const localOnlyGames = normalizedQuery
+      ? localAdditionalGames.filter((game) => !catalogIds.has(game.appId))
+      : [];
     const uniqueGames = new Map();
-    [...featuredGames, ...remoteGames].forEach((game) => {
+    [...primaryCatalog, ...localOnlyGames, ...(normalizedQuery ? remoteGames : [])].forEach((game) => {
       if (!uniqueGames.has(game.appId)) uniqueGames.set(game.appId, game);
     });
     return [...uniqueGames.values()].filter((game) => {
-      const searchableText = [game.title, game.description, ...game.genres].join(" ").toLocaleLowerCase();
+      const searchableText = normalizeGameSearchText([game.title, game.description, ...game.genres].join(" "));
       const matchesQuery = !normalizedQuery || searchableText.includes(normalizedQuery);
-      const matchesFilters = Object.entries(activeFilters).every(([category, selected]) => {
-        if (!selected.length) return true;
-        const values = category === "genre" ? game.genres : game[category];
-        return selected.some((value) => values?.includes(value));
-      });
-      return matchesQuery && matchesFilters;
+      return matchesQuery;
     });
-  }, [featuredGames, remoteGames, searchQuery, activeFilters]);
-
-  // Click outside listener for the filter menu
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (filterContainerRef.current && !filterContainerRef.current.contains(event.target)) {
-        setIsFilterOpen(false);
-      }
-    };
-
-    if (isFilterOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isFilterOpen]);
+  }, [apiCatalogGames, featuredGames, localAdditionalGames, remoteGames, searchQuery]);
 
   return (
     <div className="relative w-full h-full overflow-hidden">
@@ -532,7 +733,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
         
         {/* Refined Search Header & Input */}
         <div className="flex flex-col w-full mb-12 relative z-20">
-            <div className="flex items-center gap-2 relative sm:gap-4">
+            <div className="flex items-center gap-2 relative border-b border-white/15 pb-3 transition-colors duration-200 focus-within:border-white/40 sm:gap-4">
             <input
               type="text"
               className="min-w-0 flex-1 bg-transparent text-2xl font-bold tracking-tight text-white placeholder-white/20 focus:outline-none transition-colors duration-150 sm:text-3xl md:text-5xl"
@@ -542,114 +743,11 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
               autoFocus
             />
             
-            {/* Filter Button & Connected Popover Container */}
-            <div className="relative flex flex-col justify-end z-30" ref={filterContainerRef}>
-              <button
-                onClick={() => setIsFilterOpen(!isFilterOpen)}
-                className={`flex items-center justify-center w-12 h-12 transition-colors duration-150 flex-shrink-0 relative z-30 focus:outline-none ${
-                  isFilterOpen 
-                    ? 'bg-[#2F3030] text-white border border-white/10 border-b-transparent rounded-t-lg' 
-                    : 'bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white rounded-lg border border-transparent'
-                }`}
-              >
-                {isFilterOpen ? <X size={24} strokeWidth={2.5} /> : <SlidersHorizontal size={24} strokeWidth={2.5} />}
-                
-                {/* Seamless Connection Block - Covers the dropdown's top border exactly under the button */}
-                {isFilterOpen && (
-                  <div className="absolute -bottom-[2px] left-0 right-0 h-[3px] bg-[#2F3030] z-40"></div>
-                )}
-              </button>
-
-              {/* Advanced Filter Popover - Seamlessly connects to button */}
-              <div className={`filter-popover absolute top-full right-0 -mt-[1px] w-[800px] max-w-[calc(100vw-96px)] max-h-[calc(100vh-4.5rem)] overflow-y-auto overscroll-contain bg-[#2F3030] border border-white/10 rounded-xl rounded-tr-none shadow-2xl transition-opacity duration-200 ease-out origin-[top_right] z-20 ${
-                isFilterOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-              }`}>
-                
-                {/* Inner Content - Smooth slide while the outer container stays rigidly connected */}
-                <div className={`p-4 transition-[transform,opacity] duration-200 ease-out sm:p-6 lg:p-8 ${
-                  isFilterOpen ? 'translate-y-0 opacity-100' : '-translate-y-6 opacity-0'
-                }`}>
-                  <h3 className={`${typeClass('title')} text-white mb-8`}>Library Filters</h3>
-                  
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
-                    
-                    {/* Column 1 */}
-                    <div className="flex flex-col gap-8">
-                      <div>
-                        <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Players</h4>
-                        {renderFilterCheckbox("players", "Single player")}
-                        {renderFilterCheckbox("players", "Multiplayer")}
-                        {renderFilterCheckbox("players", "Cooperative")}
-                        {renderFilterCheckbox("players", "Local Multiplayer")}
-                      </div>
-                      <div>
-                        <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Hardware Support</h4>
-                        <FilterSelect placeholder="Gamepad Support" />
-                        <FilterSelect placeholder="Steam Deck Support" />
-                        <div className="mt-4">
-                          {renderFilterCheckbox("hardware", "Controller Preferred")}
-                          {renderFilterCheckbox("hardware", "Full Controller Support")}
-                          {renderFilterCheckbox("hardware", "VR")}
-                          {renderFilterCheckbox("hardware", "Non-VR Games")}
-                        </div>
-                      </div>
-                    </div>
-
-                  {/* Column 2 */}
-                  <div className="flex flex-col gap-8">
-                    <div>
-                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Play State</h4>
-                      {renderFilterCheckbox("playState", "Ready to play")}
-                      {renderFilterCheckbox("playState", "Installed locally")}
-                      {renderFilterCheckbox("playState", "Played")}
-                      {renderFilterCheckbox("playState", "Unplayed")}
-                      {renderFilterCheckbox("playState", "Private")}
-                    </div>
-                    <div>
-                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Features</h4>
-                      {renderFilterCheckbox("features", "Trading cards")}
-                      {renderFilterCheckbox("features", "Workshop")}
-                      {renderFilterCheckbox("features", "Achievements")}
-                      {renderFilterCheckbox("features", "Remote Play Together")}
-                      {renderFilterCheckbox("features", "Family Sharing")}
-                    </div>
-                  </div>
-
-                  {/* Column 3 */}
-                  <div className="flex flex-col gap-8">
-                    <div>
-                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Language</h4>
-                      <FilterSelect placeholder="Any language" />
-                    </div>
-                    <div>
-                      <h4 className="text-white text-[11px] font-bold tracking-widest uppercase mb-4">Genre</h4>
-                      {renderFilterCheckbox("genre", "Action")}
-                      {renderFilterCheckbox("genre", "Adventure")}
-                      {renderFilterCheckbox("genre", "Casual")}
-                      {renderFilterCheckbox("genre", "Indie")}
-                      {renderFilterCheckbox("genre", "Massively Multiplayer")}
-                      {renderFilterCheckbox("genre", "Racing")}
-                      {renderFilterCheckbox("genre", "RPG")}
-                      {renderFilterCheckbox("genre", "Simulation")}
-                      {renderFilterCheckbox("genre", "Sports")}
-                      {renderFilterCheckbox("genre", "Strategy")}
-                    </div>
-                  </div>
-                </div>
-                </div> {/* End of sliding inner content wrapper */}
-              </div>
-            </div>
           </div>
-          <div aria-live="polite" className="mt-3 min-h-4 text-xs text-gray-500">
-            {catalogStatus === 'loading' && 'Searching the game catalog…'}
-            {catalogStatus === 'ready' && searchQuery.trim().length >= 2 && `${remoteGames.length} catalog ${remoteGames.length === 1 ? 'result' : 'results'} · local matches included`}
-            {catalogStatus === 'offline' && searchQuery.trim().length >= 2 && 'Game service unavailable · showing saved and built-in matches'}
-          </div>
-          
         </div>
 
         {/* Results Area */}
-        <div className={`w-full transition-opacity duration-150 ${isFilterOpen ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
+        <div className="w-full">
           {results.length > 0 && (
             <div className="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 xl:gap-8">
               {results.map(game => {
@@ -659,24 +757,21 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
                   key={game.id}
                   className="flex flex-col group text-left"
                 >
-                  <div className="relative aspect-[3/4] rounded-sm overflow-hidden mb-3 bg-[#111] shadow-xl">
+                  <div className="relative aspect-[2/3] rounded-sm overflow-hidden mb-3 bg-[#111] shadow-xl">
                     <img
-                      src={game.poster || game.image}
-                      onError={(event) => handleGameImageError(event, game)}
+                      src={gameMediaUrl(game, 'poster', backendApiUrl)}
+                      onError={(event) => handleGameImageError(event, game, 'poster', backendApiUrl)}
                       alt={game.title}
                       loading="lazy"
                       decoding="async"
                       className="h-full w-full object-cover"
                     />
-                    <button
-                      type="button"
-                      onClick={() => onToggleLibrary(game)}
-                      aria-label={isInLibrary ? `Remove ${game.title} from your library` : `Add ${game.title} to your library`}
-                      title={isInLibrary ? 'Remove from library' : 'Add to library'}
-                      className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-sm shadow-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isInLibrary ? 'bg-[#a94242]/95 text-white hover:bg-[#bd4b4b]' : 'bg-[#242628]/85 text-gray-200 hover:bg-[#343638]/95'}`}
-                    >
-                      {isInLibrary ? <Minus size={14} strokeWidth={2.4} /> : <Plus size={15} strokeWidth={2.2} />}
-                    </button>
+                    <LibraryActionButton
+                      game={game}
+                      isInLibrary={isInLibrary}
+                      onToggle={() => onToggleLibrary(game)}
+                      compact
+                    />
                   </div>
                   <div className="flex items-start gap-3">
                     <span className={`${typeClass('body')} font-medium text-gray-300 group-hover:text-white transition-colors leading-snug truncate`}>
@@ -689,10 +784,29 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
             </div>
           )}
 
-          {results.length === 0 && (
+          {results.length === 0 && !searchQuery.trim() && catalogLoadStatus === 'loading' && (
+            <div className="w-full pt-10 text-gray-500">
+              <p className={typeClass('title')}>Loading game catalog…</p>
+            </div>
+          )}
+
+          {results.length === 0 && !searchQuery.trim() && catalogLoadStatus === 'offline' && (
+            <div className="w-full pt-10 text-gray-500">
+              <p className={typeClass('title')}>Catalog unavailable</p>
+              <p className="mt-2 text-gray-600">Reconnect to the DeadSteam API to load the curated game list.</p>
+            </div>
+          )}
+
+          {results.length === 0 && searchQuery.trim() && searchQuery.trim().length >= 2 && catalogStatus === 'loading' && (
+            <div className="w-full pt-10 text-gray-500">
+              <p className={typeClass('title')}>Searching…</p>
+            </div>
+          )}
+
+          {results.length === 0 && searchQuery.trim() && catalogStatus !== 'loading' && (
             <div className="w-full pt-10 text-gray-500">
               <p className={typeClass('title')}>No results found</p>
-              <p className="mt-2 text-gray-600">Try adjusting your search terms or genre filter.</p>
+              <p className="mt-2 text-gray-600">Try a different game title or check your spelling.</p>
             </div>
           )}
         </div>
@@ -704,16 +818,22 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
   );
 };
 
-const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, sidebarInset = false, autoRotate = true }) => {
+const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
   const [activeRecentGame, setActiveRecentGame] = useState(1144200);
+  const [heroManifest, setHeroManifest] = useState(loadCachedHomeHeroes);
   const pageScrollRef = useRef(null);
   const carouselRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const recentGames = featuredGames.slice(0, 6);
-  const bannerGames = HERO_GAME_IDS.map((appId) => featuredGames.find((game) => game.appId === appId)).filter(Boolean);
+  const bannerGames = useMemo(() => heroManifest.map((hero) => {
+    const appId = Number(hero.appId);
+    const localGame = featuredGames.find((game) => game.appId === appId);
+    const game = toGame({ ...(localGame || {}), ...hero, appId, media: hero.media || localGame?.media });
+    return { ...localGame, ...game, id: appId, appId, title: hero.name, name: hero.name, description: hero.description };
+  }), [featuredGames, heroManifest]);
 
   const handleScroll = (direction) => {
     if (carouselRef.current) {
@@ -731,11 +851,54 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
   }, [autoRotate, bannerGames.length]);
 
   useEffect(() => {
+    const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+    let requestController = null;
+    const loadHeroes = () => {
+      requestController?.abort();
+      const controller = new AbortController();
+      requestController = controller;
+      fetch(`${baseUrl}/api/media/hero`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error(`Artwork service returned ${response.status}`);
+          return response.json();
+        })
+        .then((payload) => {
+          if (payload?.success !== true || !Array.isArray(payload.results)) throw new Error('Artwork service returned an invalid response');
+          const heroes = payload.results.filter((item) => isValidGameId(item?.appId) && typeof item.name === 'string' && typeof item.description === 'string' && typeof item.media?.heroUrl === 'string');
+          if (!heroes.length) throw new Error('Hero endpoint did not return usable games');
+          if (!controller.signal.aborted) {
+            setHeroManifest(heroes);
+            try { window.localStorage.setItem(HOME_HERO_CACHE_KEY, JSON.stringify(heroes)); } catch { /* Keep the fresh list for this session. */ }
+          }
+        })
+        .catch(() => {
+          // Continue showing the last manifest cached by the app.
+        });
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'hidden') loadHeroes();
+    };
+    loadHeroes();
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      requestController?.abort();
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [backendApiUrl]);
+
+  useEffect(() => {
     if (!featuredGames.some((game) => game.id === activeRecentGame)) {
       setActiveRecentGame(featuredGames[0]?.id ?? null);
     }
     if (currentIndex >= bannerGames.length) setCurrentIndex(0);
-  }, [featuredGames, activeRecentGame, currentIndex]);
+  }, [featuredGames, activeRecentGame, currentIndex, bannerGames.length]);
 
 
   return (
@@ -746,14 +909,14 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
         {bannerGames.map((game, index) => (
           <div
             key={game.id}
-          className={`absolute inset-0 transition-opacity duration-300 ${
+            className={`absolute inset-0 transition-opacity duration-300 ${
               index === currentIndex ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
             {/* Background Image */}
             <img 
-              src={game.localBackground || game.image}
-              onError={(event) => handleGameImageError(event, game)}
+              src={gameMediaUrl(game, 'hero', backendApiUrl)}
+              onError={(event) => handleGameImageError(event, game, 'hero', backendApiUrl)}
               alt={game.title}
               loading={index === currentIndex ? "eager" : "lazy"}
               decoding="async"
@@ -773,14 +936,11 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
               </p>
               
               <div className="flex items-center gap-4 mt-2">
-                <Button
-                  variant="primary"
-                  leadingIcon={Plus}
-                  className="shadow-lg pointer-events-auto"
-                  onClick={() => onToggleLibrary(game.appId)}
-                >
-                  {libraryGameIds.has(game.appId) ? "In Library" : "Add to Library"}
-                </Button>
+                <LibraryActionButton
+                  game={game}
+                  isInLibrary={libraryGameIds.has(game.appId)}
+                  onToggle={() => onToggleLibrary(game.appId)}
+                />
               </div>
             </div>
           </div>
@@ -844,8 +1004,8 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   >
                     {/* Background Image */}
       <img
-                      src={game.localRecent || game.localBackground || game.image}
-                      onError={(event) => handleGameImageError(event, game)}
+                      src={gameMediaUrl(game, isActive ? 'header' : 'steam-poster', backendApiUrl)}
+                      onError={(event) => handleGameImageError(event, game, isActive ? 'header' : 'steam-poster', backendApiUrl)}
                       alt={game.title} 
                       loading="lazy"
                       decoding="async"
@@ -920,8 +1080,8 @@ const HomeView = ({ featuredGames, newsItems, runningGameIds, onToggleRunning, l
                   {/* News Image Thumbnail */}
                   <div className="relative aspect-[16/9] overflow-hidden bg-black">
                     <img 
-                      src={item.localRecent || item.localBackground || item.image}
-                      onError={(event) => handleGameImageError(event, item)}
+                      src={gameMediaUrl(item, 'header', backendApiUrl)}
+                      onError={(event) => handleGameImageError(event, item, 'header', backendApiUrl)}
                       loading="lazy"
                       decoding="async"
                       alt={item.title} 
@@ -1045,7 +1205,7 @@ const DownloadsView = ({ sidebarInset = false }) => {
   );
 };
 
-const LibraryMenuRow = ({ action, index, registerItem }) => {
+const LibraryMenuRow = ({ action, index, registerItem, onSelect }) => {
   const rowRef = useRef(null);
   useRegisterFluidHoverItem(registerItem, index, rowRef);
   const Icon = action.icon;
@@ -1054,7 +1214,7 @@ const LibraryMenuRow = ({ action, index, registerItem }) => {
     <button
       ref={rowRef}
       type="button"
-      onClick={() => {}}
+      onClick={() => onSelect?.(action)}
       className={`relative z-10 flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-[13px] leading-5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/70 ${action.danger ? 'text-[#ff777c] hover:text-[#ff9296]' : 'text-gray-200 hover:text-white'}`}
     >
       {Icon && <Icon size={15} fill={action.filled ? 'currentColor' : 'none'} className="flex-shrink-0" />}
@@ -1063,15 +1223,135 @@ const LibraryMenuRow = ({ action, index, registerItem }) => {
   );
 };
 
-const LibraryMenuGroup = ({ actions }) => {
+const LibraryMenuGroup = ({ actions, onSelect }) => {
   const listRef = useRef(null);
   const hover = useFluidHover(listRef, { axis: 'y' });
 
   return (
     <div ref={listRef} {...hover.handlers} className="relative py-0.5">
       <FluidHoverHighlight hover={hover} insetX={8} insetY={2} className="rounded-lg bg-white/[0.09]" />
-      {actions.map((action, index) => <LibraryMenuRow key={action.id} action={action} index={index} registerItem={hover.registerItem} />)}
+      {actions.map((action, index) => <LibraryMenuRow key={action.id} action={action} index={index} registerItem={hover.registerItem} onSelect={onSelect} />)}
     </div>
+  );
+};
+
+const ManageGameWindow = ({ game, backendApiUrl }) => {
+  const [section, setSection] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('section');
+    return requested === 'updates' ? 'updates' : 'general';
+  });
+  const updateKey = `deadsteam:auto-update:${game.appId}`;
+  const [autoUpdate, setAutoUpdate] = useState(() => loadBooleanPreference(updateKey, true));
+  const [overlayEnabled, setOverlayEnabled] = useState(() => loadBooleanPreference(`deadsteam:overlay:${game.appId}`, true));
+  const [cloudSavesEnabled, setCloudSavesEnabled] = useState(() => loadBooleanPreference(`deadsteam:cloud-saves:${game.appId}`, true));
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [launchOptions, setLaunchOptions] = useState(() => {
+    try { return window.localStorage.getItem(`deadsteam:launch-options:${game.appId}`) || ''; }
+    catch { return ''; }
+  });
+  useEffect(() => {
+    const appWindow = getCurrentWindow();
+    let active = true;
+    let unlisten;
+    appWindow.isMaximized().then((maximized) => { if (active) setIsMaximized(maximized); }).catch(() => {});
+    appWindow.onResized(() => {
+      appWindow.isMaximized().then((maximized) => { if (active) setIsMaximized(maximized); }).catch(() => {});
+    }).then((dispose) => {
+      if (active) unlisten = dispose;
+      else dispose();
+    }).catch(() => {});
+    return () => { active = false; unlisten?.(); };
+  }, []);
+
+  const persistBoolean = (key, setter, enabled) => {
+    setter(enabled);
+    try { window.localStorage.setItem(key, String(enabled)); } catch { /* Keep the setting available for this session. */ }
+  };
+  const saveLaunchOptions = () => {
+    try { window.localStorage.setItem(`deadsteam:launch-options:${game.appId}`, launchOptions); }
+    catch { /* Keep the text available for this session. */ }
+  };
+  const toggleMaximize = async () => {
+    try {
+      const appWindow = getCurrentWindow();
+      await appWindow.toggleMaximize();
+      setIsMaximized(await appWindow.isMaximized());
+    } catch (error) {
+      console.error('Unable to toggle properties window state:', error);
+    }
+  };
+
+  const navItems = [
+    { id: 'general', label: 'General' },
+    { id: 'updates', label: 'Updates' },
+  ];
+  const sectionTitle = navItems.find((item) => item.id === section)?.label || 'General';
+  const backgroundImage = gameMediaUrl(game, 'hero', backendApiUrl);
+
+  return (
+    <main className="manage-game-window relative flex h-screen w-screen items-center justify-center overflow-hidden rounded-[16px] bg-[#161616] text-gray-200">
+      <img src={backgroundImage} onError={(event) => handleGameImageError(event, game, 'hero', backendApiUrl)} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[#161616]/40 backdrop-blur-[3px]" />
+      <div data-tauri-drag-region aria-hidden="true" className="absolute inset-x-0 top-0 z-20 h-10 cursor-move" />
+      <div className="absolute right-0 top-0 z-30 flex h-10 items-center">
+        <button type="button" onClick={() => getCurrentWindow().minimize()} aria-label="Minimize" className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white"><Minus size={15} strokeWidth={1.8} /></button>
+        <button type="button" onClick={toggleMaximize} aria-label={isMaximized ? 'Restore' : 'Maximize'} className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white">{isMaximized ? <Copy size={14} strokeWidth={1.8} /> : <Square size={14} strokeWidth={1.8} />}</button>
+        <button type="button" onClick={() => getCurrentWindow().close()} aria-label="Close" className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-red-500 hover:text-white"><X size={15} strokeWidth={1.8} /></button>
+      </div>
+      <section className="relative z-10 grid h-full w-full min-h-0 grid-cols-1 overflow-hidden rounded-[16px] bg-[#161616] sm:grid-cols-[280px_minmax(0,1fr)]">
+        <aside className="min-h-0 overflow-y-auto bg-[#2F3030] px-4 pb-5 pt-8 sm:px-4 sm:pt-9" aria-label="Game properties sidebar">
+          <h1 className="mb-7 break-words px-3 text-xl font-bold leading-tight text-white">{game.title}</h1>
+          <nav aria-label="Game properties sections" className="flex gap-1 sm:flex-col">
+            {navItems.map(({ id, label }) => (
+              <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)} className={`flex min-h-10 flex-1 items-center rounded-md px-4 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:flex-none ${section === id ? 'bg-white/[0.12] text-white' : 'text-gray-400 hover:bg-white/[0.06] hover:text-gray-200'}`}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        <section className="relative flex min-h-0 flex-col overflow-hidden bg-[#161616]">
+          <header className="relative flex h-[82px] flex-shrink-0 items-center px-6 pr-16 sm:px-10 sm:pr-20">
+            <h2 className="pointer-events-none relative z-10 text-2xl font-bold text-white">{sectionTitle}</h2>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 sm:px-10">
+            {section === 'general' && (
+              <div className="max-w-[680px]">
+                <div className="space-y-5">
+                  <label className="flex cursor-pointer items-center gap-3 text-[15px] text-gray-300">
+                    <input type="checkbox" checked={overlayEnabled} onChange={(event) => persistBoolean(`deadsteam:overlay:${game.appId}`, setOverlayEnabled, event.target.checked)} className="h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" />
+                    <span>Enable the DeadSteam Overlay while in-game</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-3 text-[15px] text-gray-300">
+                    <input type="checkbox" checked={cloudSavesEnabled} onChange={(event) => persistBoolean(`deadsteam:cloud-saves:${game.appId}`, setCloudSavesEnabled, event.target.checked)} className="h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" />
+                    <span>Keep game saves in the DeadSteam Cloud</span>
+                  </label>
+                </div>
+
+                <div className="my-7 h-px w-full bg-white/[0.08]" />
+                <label className="block">
+                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">Launch Options</span>
+                  <span className="mt-3 block text-sm leading-relaxed text-gray-500">Advanced users may choose to enter modifications to their launch options.</span>
+                  <input type="text" value={launchOptions} onChange={(event) => setLaunchOptions(event.target.value)} onBlur={saveLaunchOptions} placeholder="e.g. -novid -console" aria-label={`${game.title} launch options`} className="mt-4 h-[54px] w-full rounded-lg border border-white/[0.1] bg-black/45 px-3 text-[15px] text-gray-200 outline-none transition-colors placeholder:text-gray-500 focus:border-white/25 focus:ring-1 focus:ring-white/20" />
+                </label>
+              </div>
+            )}
+
+            {section === 'updates' && (
+              <div className="max-w-[680px]">
+                <p className="text-sm text-gray-400">Choose how this game should receive updates.</p>
+                <label className="mt-6 flex cursor-pointer items-start gap-3 text-[15px] text-gray-300">
+                  <input type="checkbox" checked={autoUpdate} onChange={(event) => persistBoolean(updateKey, setAutoUpdate, event.target.checked)} className="mt-0.5 h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" />
+                  <span>Keep this game updated<span className="mt-1 block text-sm text-gray-500">Automatically keep the game up to date when update support is available.</span></span>
+                </label>
+              </div>
+            )}
+
+          </div>
+        </section>
+      </section>
+    </main>
   );
 };
 
@@ -1105,7 +1385,7 @@ const LibrarySearchBar = ({ value, onChange }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningGameIds, onInstallGame, onToggleRunning, onToggleLibrary, sidebarInset = false }) => {
+const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningGameIds, onInstallGame, onToggleRunning, onToggleLibrary, backendApiUrl, sidebarInset = false }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
@@ -1114,6 +1394,36 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
   const allLibraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
   const normalizedLibrarySearch = librarySearchQuery.trim().toLocaleLowerCase();
   const libraryGames = allLibraryGames.filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch));
+
+  const openGameManagementWindow = async (game, section = 'general') => {
+    const label = `manage-${game.appId}`;
+    try {
+      const existingWindow = await WebviewWindow.getByLabel(label);
+      if (existingWindow) {
+        await existingWindow.setFocus();
+        return;
+      }
+      const manageWindow = new WebviewWindow(label, {
+        url: `/?window=manage&appId=${game.appId}&section=${section}`,
+        title: `Manage · ${game.title}`,
+        width: 1120,
+        height: 720,
+        minWidth: 900,
+        minHeight: 600,
+        resizable: true,
+        decorations: false,
+        center: true,
+        parent: 'main',
+        transparent: false,
+        shadow: false,
+        backgroundColor: { red: 22, green: 22, blue: 22, alpha: 255 },
+        theme: 'dark',
+      });
+      manageWindow.once('tauri://error', (event) => console.error('Unable to open game management window:', event.payload));
+    } catch (error) {
+      console.error('Unable to open game management window:', error);
+    }
+  };
 
   useEffect(() => {
     const dismissOpenMenus = (event) => {
@@ -1146,17 +1456,18 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                 const isRunning = runningGameIds.has(game.appId);
                 const isInstalled = isRunning || installedGameIds.has(game.appId) || game.playState?.includes('Installed locally') === true;
                 const isMenuOpen = openMenuGameId === game.appId;
+                const libraryCardArt = gameMediaUrl(game, 'header', backendApiUrl);
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
-                    <div className="relative aspect-[8/5] bg-[#111]">
+                    <div className="relative aspect-video bg-[#111]">
                       <div className="absolute inset-0 z-0 overflow-hidden rounded-sm">
                         <img
-                          src={game.localRecent || game.localHeader || game.localBackground || game.image || game.poster}
-                          onError={(event) => handleGameImageError(event, game)}
+                          src={libraryCardArt}
+                          onError={(event) => handleGameImageError(event, game, 'header', backendApiUrl)}
                           alt={game.title}
                           loading="lazy"
                           decoding="async"
-                          className="h-full w-full object-cover"
+                          className="relative z-0 block h-full w-full object-cover object-center"
                         />
                         <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
                         <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-4 p-4">
@@ -1205,7 +1516,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                           aria-label={`More options for ${game.title}`}
                           title="More options"
                           onClick={() => setOpenMenuGameId(isMenuOpen ? null : game.appId)}
-                          className="flex h-8 w-8 cursor-pointer items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                          className={`flex h-8 w-8 cursor-pointer items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
                         >
                           <MoreHorizontal size={20} />
                         </button>
@@ -1216,7 +1527,12 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                           inert={!isMenuOpen}
                           className="library-menu-panel absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50"
                         >
-                          <LibraryMenuGroup actions={[
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'manage') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game);
+                            }
+                          }} actions={[
                             {
                               id: 'favorite',
                               label: 'Add to Favorites',
@@ -1236,7 +1552,12 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                             },
                           ]} />
                           <div className="my-1 h-px bg-white/[0.08]" />
-                          <LibraryMenuGroup actions={[
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'properties') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game, 'general');
+                            }
+                          }} actions={[
                             {
                               id: 'uninstall',
                               label: 'Uninstall Game',
@@ -1244,11 +1565,13 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                             },
                           ]} />
                           <div className="my-1 h-px bg-white/[0.08]" />
-                          <LibraryMenuGroup actions={[
-                            {
-                              id: 'properties',
-                              label: 'Properties...',
-                            },
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'properties') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game, 'general');
+                            }
+                          }} actions={[
+                            { id: 'properties', label: 'Properties...' },
                           ]} />
                       </div>
                       </div>
@@ -1257,7 +1580,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, installedGameIds, runningG
                         onClick={() => setConfirmRemoveGame(game)}
                         aria-label={`Remove ${game.title} from your library`}
                         title="Remove from library"
-                        className="absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        className={`absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${isMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
                       >
                         <X size={15} />
                       </button>
@@ -1458,7 +1781,7 @@ const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
   );
 };
 
-export default function App() {
+function MainApp() {
   const [startupPage, setStartupPage] = useState(loadStartupPage);
   const [activeTab, setActiveTab] = useState(loadStartupPage);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => loadBooleanPreference('deadsteam:compact-sidebar'));
@@ -1515,9 +1838,12 @@ export default function App() {
       }
       if (root.dataset.windowResizing !== 'true') root.setAttribute('data-window-resizing', 'true');
       window.clearTimeout(resizeEndTimer);
+      // Native window resize notifications can arrive in uneven bursts. Keep
+      // the lightweight resize styles in place until resizing has genuinely
+      // settled so blur effects do not repeatedly re-enable mid-drag.
       resizeEndTimer = window.setTimeout(() => {
         root.removeAttribute('data-window-resizing');
-      }, 140);
+      }, 360);
       scheduleCompactCheck();
     };
     const observer = new ResizeObserver(measureWindow);
@@ -1608,7 +1934,7 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const compactGames = additionalGames.map(({ appId, name, apiImage }) => ({ appId, name, apiImage }));
+      const compactGames = additionalGames.map(({ appId, name }) => ({ appId, name }));
       window.localStorage.setItem('deadsteam:additional-games', JSON.stringify(compactGames));
     } catch { /* Keep the in-memory catalog usable for this session. */ }
   }, [additionalGames]);
@@ -1640,7 +1966,7 @@ export default function App() {
     if (game && !KNOWN_GAME_IDS.has(appId)) {
       setAdditionalGames((current) => {
         if (current.some((existing) => existing.appId === appId)) return current;
-        const savedGame = toGame({ appId, name: game.name || game.title || 'Steam game', apiImage: game.apiImage || game.localPoster });
+        const savedGame = toGame({ appId, name: game.name || game.title || 'Steam game', media: game.media });
         return [savedGame, ...current].slice(0, 250);
       });
     }
@@ -1763,8 +2089,8 @@ export default function App() {
             {favoriteGame ? (
               <div className={`w-full flex items-center rounded-lg hover:bg-white/10 transition-colors group ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}>
                 <img
-                  src={favoriteGame.poster || favoriteGame.image}
-                  onError={(event) => handleGameImageError(event, favoriteGame)}
+                  src={gameMediaUrl(favoriteGame, 'steam-poster', backendApiUrl)}
+                  onError={(event) => handleGameImageError(event, favoriteGame, 'steam-poster', backendApiUrl)}
                   alt={favoriteGame.title}
                   className={`rounded-md object-cover shadow-sm group-hover:brightness-110 transition-[width,height,filter] duration-150 flex-shrink-0 ${sidebarCollapsed ? 'w-10 h-10' : 'w-12 h-16'}`}
                 />
@@ -1819,6 +2145,7 @@ export default function App() {
               onToggleRunning={toggleRunning}
               libraryGameIds={libraryGameIds}
               onToggleLibrary={toggleLibrary}
+              backendApiUrl={backendApiUrl}
               sidebarInset={frostedSidebar}
               autoRotate={autoRotate}
             />
@@ -1826,6 +2153,7 @@ export default function App() {
           {activeTab === 'search' && (
             <SearchView
               featuredGames={featuredGames}
+              localAdditionalGames={additionalGames}
               libraryGameIds={libraryGameIds}
               onToggleLibrary={toggleLibrary}
               backendApiUrl={backendApiUrl}
@@ -1841,6 +2169,7 @@ export default function App() {
               onInstallGame={installGame}
               onToggleRunning={toggleRunning}
               onToggleLibrary={toggleLibrary}
+              backendApiUrl={backendApiUrl}
               sidebarInset={frostedSidebar}
             />
           )}
@@ -1895,4 +2224,30 @@ export default function App() {
       
     </div>
   );
+}
+
+const ManageGameWindowRoute = () => {
+  const params = new URLSearchParams(window.location.search);
+  const requestedAppId = Number(params.get('appId'));
+  const allGames = [...REAL_GAME_FALLBACK, ...loadAdditionalGames()];
+  const game = allGames.find((item) => item.appId === requestedAppId);
+
+  if (!game) {
+    return (
+      <main className="flex h-screen w-screen items-center justify-center bg-[#161616] px-6 text-center text-gray-300">
+        <div>
+          <h1 className="text-lg font-semibold text-white">Game unavailable</h1>
+          <p className="mt-2 text-sm text-gray-400">Return to your library and open Manage again.</p>
+          <button type="button" onClick={() => getCurrentWindow().close()} className="mt-5 rounded-md bg-white/[0.08] px-4 py-2 text-sm text-white hover:bg-white/[0.13]">Close window</button>
+        </div>
+      </main>
+    );
+  }
+
+  return <ManageGameWindow game={game} backendApiUrl={loadBackendApiUrl()} />;
+};
+
+export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('window') === 'manage' ? <ManageGameWindowRoute /> : <MainApp />;
 }

@@ -83,15 +83,31 @@
     "name": "Dune: Awakening",
     "hero": {
       "path": "/steam-games/1172710-sgdb-hero.webp",
-      "width": 2560,
-      "height": 827,
-      "sourceUrl": "https://cdn2.steamgriddb.com/hero/012bcad86875950b2f76ae2ffb985917.png"
+      "width": 1920,
+      "height": 620,
+      "sourceUrl": "https://cdn2.steamgriddb.com/hero/2560f2c27f0fc02e4356d51b827a7204.png"
     },
     "grid": {
       "path": "/steam-games/1172710-sgdb-grid.webp",
       "width": 600,
       "height": 900,
       "sourceUrl": "https://cdn2.steamgriddb.com/grid/1a78e0623f2eeb86a5d6eaf36739bedf.png"
+    },
+    "provider": "SteamGridDB"
+  },
+  "4115450": {
+    "name": "Phantom Blade Zero",
+    "hero": {
+      "path": "/steam-games/4115450-sgdb-hero.webp",
+      "width": 3840,
+      "height": 1240,
+      "sourceUrl": "https://cdn2.steamgriddb.com/hero/f9b0ca38d146ee5cab4a82e7dfa4b60c.jpg"
+    },
+    "grid": {
+      "path": "/steam-games/4115450-sgdb-grid.webp",
+      "width": 600,
+      "height": 900,
+      "sourceUrl": "https://cdn2.steamgriddb.com/grid/43dc0218005dec578facf6dcc354243e.png"
     },
     "provider": "SteamGridDB"
   },

@@ -41,6 +41,30 @@ button:focus:not(:focus-visible) { outline: none; }
 .filter-popover::-webkit-scrollbar { display: block; width: 6px; }
 .filter-popover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .24); border-radius: 999px; }
 
+.library-action-icon-wrap {
+  position: relative;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  place-items: center;
+}
+
+.library-action-icon {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transform: scale(.72);
+  filter: blur(2px);
+  pointer-events: none;
+  transition: opacity 100ms ease-out, transform 160ms cubic-bezier(.2, .8, .2, 1), filter 100ms ease-out;
+}
+
+.library-action-icon.is-visible {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+
 .app-sidebar-glass {
   background-color: rgba(31, 33, 34, .42);
   -webkit-backdrop-filter: blur(20px) saturate(1.12);
@@ -69,20 +93,29 @@ button:focus:not(:focus-visible) { outline: none; }
 }
 
 [data-window-resizing="true"] .app-sidebar {
-  -webkit-backdrop-filter: blur(3px) saturate(1.02) !important;
-  backdrop-filter: blur(3px) saturate(1.02) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 [data-window-resizing="true"] .app-sidebar-glass {
-  background-color: rgba(31, 33, 34, .38);
-  -webkit-backdrop-filter: blur(8px) saturate(1.06) !important;
-  backdrop-filter: blur(8px) saturate(1.06) !important;
+  background-color: rgba(31, 33, 34, .92);
+  box-shadow: none !important;
+}
+
+[data-window-resizing="true"] .window-stage .frosted-fade,
+[data-window-resizing="true"] .window-stage [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 [data-window-resizing="true"] .window-stage .frosted-fade {
-  -webkit-backdrop-filter: blur(2px) saturate(1.02) !important;
-  backdrop-filter: blur(2px) saturate(1.02) !important;
-  background: linear-gradient(to top, rgba(69, 76, 83, .1), transparent 100%);
+  background: linear-gradient(to top, rgba(69, 76, 83, .12), transparent 100%);
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+[data-window-resizing="true"] .window-stage * {
+  box-shadow: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
