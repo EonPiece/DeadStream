@@ -1,0 +1,1360 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use zip::ZipArchive;
+
+use crate::{discover_steam_root, steam_library_cover_url};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CONFIGURED_REPOSITORIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static BACKEND_API_URL: OnceLock<Mutex<String>> = OnceLock::new();
+static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<u32, CachedGameDetails>>> = OnceLock::new();
+
+pub const DEFAULT_BACKEND_API_URL: &str = "http://127.0.0.1:3000";
+pub const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = 150 * 1024 * 1024; // 150 MB max download
+pub const MAX_EXTRACT_ENTRIES: usize = 2000;                     // Max 2,000 files in ZIP
+pub const MAX_SINGLE_FILE_BYTES: u64 = 50 * 1024 * 1024;        // 50 MB max uncompressed per file
+pub const MAX_TOTAL_EXTRACT_BYTES: u64 = 300 * 1024 * 1024;     // 300 MB max total uncompressed
+pub const GAME_DETAILS_CACHE_TTL_SECS: u64 = 60 * 60;            // 1 hour cache for Steam details
+const GAME_DETAILS_CACHE_LIMIT: usize = 512;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamInstallReceipt {
+    pub success: bool,
+    pub app_id: u32,
+    pub repository_used: Option<String>,
+    pub lua_files_copied: usize,
+    pub manifest_files_copied: usize,
+    pub backup_directory: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LuaGameCardItem {
+    pub app_id: u32,
+    pub name: Option<String>,
+    pub cover_art: Option<String>,
+    pub header_art: Option<String>,
+    pub is_local_art: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamGameDetails {
+    pub app_id: u32,
+    pub name: Option<String>,
+    pub cover_art: Option<String>,
+    pub header_art: Option<String>,
+    pub is_local_cover: bool,
+}
+
+#[derive(Clone, Debug)]
+struct CachedGameDetails {
+    details: SteamGameDetails,
+    cached_at: u64,
+}
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn get_backend_api_url() -> String {
+    let url_lock =
+        BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
+    url_lock
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_else(|_| DEFAULT_BACKEND_API_URL.to_string())
+}
+
+pub fn set_backend_api_url(url: String) -> Result<String, String> {
+    let url_lock =
+        BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
+    let mut guard = url_lock
+        .lock()
+        .map_err(|e| format!("Failed to lock backend URL: {e}"))?;
+    *guard = url.trim().trim_end_matches('/').to_string();
+    Ok(guard.clone())
+}
+
+pub fn get_configured_repositories_list() -> Vec<String> {
+    let repo_lock = CONFIGURED_REPOSITORIES.get_or_init(|| {
+        Mutex::new(vec![
+            format!("{}/api/generate?id={{app_id}}", DEFAULT_BACKEND_API_URL),
+            "https://steamtoolsapp.com/api/files/{app_id}/zip".to_string(),
+            "SteamAutoCrack/ManifestHub".to_string(),
+        ])
+    });
+    repo_lock
+        .lock()
+        .map(|repos| repos.clone())
+        .unwrap_or_else(|_| {
+            vec![
+                format!("{}/api/generate?id={{app_id}}", DEFAULT_BACKEND_API_URL),
+                "https://steamtoolsapp.com/api/files/{app_id}/zip".to_string(),
+                "SteamAutoCrack/ManifestHub".to_string(),
+            ]
+        })
+}
+
+pub fn set_configured_repositories_list(repositories: Vec<String>) -> Result<Vec<String>, String> {
+    let repo_lock = CONFIGURED_REPOSITORIES.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = repo_lock
+        .lock()
+        .map_err(|e| format!("Failed to lock repository configuration: {e}"))?;
+    *guard = repositories
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok(guard.clone())
+}
+
+pub fn resolve_steam_root(configured: Option<&str>) -> Result<PathBuf, String> {
+    let detected_root = discover_steam_root();
+    let requested_root = configured
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let root = requested_root
+        .or(detected_root)
+        .ok_or_else(|| "Could not find the configured Steam installation folder.".to_owned())?;
+    let steam_root = root
+        .canonicalize()
+        .map_err(|error| format!("Could not access Steam folder {}: {error}", root.display()))?;
+
+    #[cfg(target_os = "windows")]
+    let is_valid_steam =
+        steam_root.join("steamapps").is_dir() && steam_root.join("steam.exe").is_file();
+
+    #[cfg(not(target_os = "windows"))]
+    let is_valid_steam = steam_root.join("steamapps").is_dir();
+
+    if !is_valid_steam {
+        return Err(format!(
+            "The configured folder '{}' is not a valid Steam installation (must contain steamapps and steam.exe).",
+            steam_root.display()
+        ));
+    }
+    Ok(steam_root)
+}
+
+pub fn build_zip_url(repo_or_url: &str, app_id: u32) -> String {
+    let trimmed = repo_or_url.trim();
+    if trimmed.contains("{app_id}") {
+        return trimmed.replace("{app_id}", &app_id.to_string());
+    }
+    if trimmed.contains("{id}") {
+        return trimmed.replace("{id}", &app_id.to_string());
+    }
+    if trimmed.contains("{branch}") {
+        return trimmed.replace("{branch}", &app_id.to_string());
+    }
+
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if !trimmed.contains("github.com") {
+            if trimmed.contains("?id=") || trimmed.contains("&id=") {
+                return trimmed.to_string();
+            }
+            let base = trimmed.trim_end_matches('/');
+            if base.ends_with("/api/generate") || base.ends_with("/generate") {
+                return format!("{base}?id={app_id}");
+            }
+            return format!("{base}/api/generate?id={app_id}");
+        }
+    }
+
+    let slug = trimmed
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("http://github.com/")
+        .trim_start_matches("github.com/");
+
+    format!("https://github.com/{slug}/archive/refs/heads/{app_id}.zip")
+}
+
+fn create_random_temp_dir(app_id: u32) -> Result<TempDirGuard, String> {
+    let now_nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir_name = format!("deadsteam_{}_{:x}_{}", app_id, now_nanos, count);
+    let temp_path = std::env::temp_dir().join(dir_name);
+    fs::create_dir_all(&temp_path)
+        .map_err(|e| format!("Could not create temporary extraction folder: {e}"))?;
+    Ok(TempDirGuard(temp_path))
+}
+
+async fn download_zip_to_file(
+    client: &reqwest::Client,
+    url: &str,
+    dest_path: &Path,
+) -> Result<(), String> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+
+    if !response.status().is_success() {
+        return Err(format!("HTTP status {}", response.status()));
+    }
+
+    if let Some(len) = response.content_length() {
+        if len > MAX_ARCHIVE_DOWNLOAD_BYTES {
+            return Err(format!(
+                "Archive size ({len} bytes) exceeds maximum allowed download size of {} MB",
+                MAX_ARCHIVE_DOWNLOAD_BYTES / (1024 * 1024)
+            ));
+        }
+    }
+
+    let mut dest_file = fs::File::create(dest_path)
+        .map_err(|e| format!("Failed to create temporary download file: {e}"))?;
+
+    let mut downloaded: u64 = 0;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("Download stream error: {e}"))?
+    {
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > MAX_ARCHIVE_DOWNLOAD_BYTES {
+            let _ = fs::remove_file(dest_path);
+            return Err(format!(
+                "Archive stream exceeded maximum allowed download size of {} MB",
+                MAX_ARCHIVE_DOWNLOAD_BYTES / (1024 * 1024)
+            ));
+        }
+        use std::io::Write;
+        dest_file
+            .write_all(&chunk)
+            .map_err(|e| format!("Failed to write downloaded chunk: {e}"))?;
+    }
+
+    use std::io::Write;
+    dest_file
+        .flush()
+        .map_err(|e| format!("Failed to flush downloaded file: {e}"))?;
+
+    if downloaded == 0 {
+        let _ = fs::remove_file(dest_path);
+        return Err("Downloaded archive was empty (0 bytes)".to_owned());
+    }
+
+    Ok(())
+}
+
+fn extract_zip_to_dir(zip_path: &Path, target_dir: &Path) -> Result<(), String> {
+    let file = fs::File::open(zip_path)
+        .map_err(|e| format!("Failed to open ZIP archive for reading: {e}"))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| format!("Failed to parse ZIP archive: {e}"))?;
+
+    if archive.len() > MAX_EXTRACT_ENTRIES {
+        return Err(format!(
+            "Archive has too many entries ({}, max allowed is {})",
+            archive.len(),
+            MAX_EXTRACT_ENTRIES
+        ));
+    }
+
+    let mut total_extracted: u64 = 0;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Failed to read ZIP entry {i}: {e}"))?;
+
+        let Some(enclosed_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+
+        let out_path = target_dir.join(&enclosed_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Failed to create directory {}: {e}", out_path.display()))?;
+        } else {
+            if entry.size() > MAX_SINGLE_FILE_BYTES {
+                return Err(format!(
+                    "Entry '{}' exceeds single-file size limit ({} bytes, max {})",
+                    enclosed_path.display(),
+                    entry.size(),
+                    MAX_SINGLE_FILE_BYTES
+                ));
+            }
+            if total_extracted.saturating_add(entry.size()) > MAX_TOTAL_EXTRACT_BYTES {
+                return Err(format!(
+                    "Archive uncompressed size exceeds maximum limit of {} MB",
+                    MAX_TOTAL_EXTRACT_BYTES / (1024 * 1024)
+                ));
+            }
+
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
+            }
+
+            let mut out_file = fs::File::create(&out_path)
+                .map_err(|e| format!("Failed to create file {}: {e}", out_path.display()))?;
+
+            use std::io::Read;
+            let mut limited_reader = (&mut entry).take(MAX_SINGLE_FILE_BYTES + 1);
+            let written = std::io::copy(&mut limited_reader, &mut out_file)
+                .map_err(|e| format!("Failed to write file {}: {e}", out_path.display()))?;
+
+            if written > MAX_SINGLE_FILE_BYTES {
+                return Err(format!(
+                    "Entry '{}' decompressed to more than {} bytes",
+                    out_path.display(),
+                    MAX_SINGLE_FILE_BYTES
+                ));
+            }
+
+            total_extracted = total_extracted.saturating_add(written);
+            if total_extracted > MAX_TOTAL_EXTRACT_BYTES {
+                return Err(format!(
+                    "Archive total uncompressed data exceeded {} MB",
+                    MAX_TOTAL_EXTRACT_BYTES / (1024 * 1024)
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn collect_extracted_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_extracted_files(&path, files);
+            } else if path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct FileCandidate {
+    abs_path: PathBuf,
+    filename: String,
+    extension: String,
+}
+
+fn collect_and_validate_candidates(
+    extracted_dir: &Path,
+    app_id: u32,
+    include_manifests: bool,
+) -> Result<Vec<FileCandidate>, String> {
+    let mut all_files = Vec::new();
+    collect_extracted_files(extracted_dir, &mut all_files);
+
+    let required_lua_name = format!("{app_id}.lua").to_ascii_lowercase();
+    let public_lua_name = format!("{app_id}_public.lua").to_ascii_lowercase();
+    let mut found_required_lua = false;
+    let mut by_filename: HashMap<String, Vec<PathBuf>> = HashMap::new();
+
+    for file_path in all_files {
+        let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower_name = file_name.to_ascii_lowercase();
+        let extension = file_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if extension == "lua" {
+            // Discard any numeric .lua that belongs to a different app ID
+            if let Some(stem) = file_path.file_stem().and_then(|s| s.to_str()) {
+                if let Ok(other_app_id) = stem.parse::<u32>() {
+                    if other_app_id != app_id {
+                        continue;
+                    }
+                }
+            }
+
+            // Normalize {app_id}_public.lua -> {app_id}.lua (supports direct SteamTools archives)
+            let canonical_name = if lower_name == public_lua_name {
+                required_lua_name.clone()
+            } else {
+                lower_name
+            };
+
+            if canonical_name == required_lua_name {
+                found_required_lua = true;
+            }
+
+            by_filename.entry(canonical_name).or_default().push(file_path);
+        } else if extension == "manifest" && include_manifests {
+            by_filename.entry(lower_name).or_default().push(file_path);
+        } else if lower_name == "key.vdf" {
+            // SteamTools decryption keys file
+            by_filename.entry(lower_name).or_default().push(file_path);
+        }
+    }
+
+    // Concern 1 & 3: An install for app_id MUST contain the corresponding {app_id}.lua
+    if !found_required_lua {
+        return Err(format!(
+            "Archive does not contain the required '{app_id}.lua' for App ID {app_id}."
+        ));
+    }
+
+    let mut resolved_candidates = Vec::new();
+
+    for (name_lower, paths) in by_filename {
+        let chosen_path = if paths.len() == 1 {
+            paths.into_iter().next().unwrap()
+        } else {
+            // Collision detected! Compare file contents
+            let first_bytes = fs::read(&paths[0])
+                .map_err(|e| format!("Failed to read {}: {e}", paths[0].display()))?;
+
+            for other_path in &paths[1..] {
+                let other_bytes = fs::read(other_path)
+                    .map_err(|e| format!("Failed to read {}: {e}", other_path.display()))?;
+                if first_bytes != other_bytes {
+                    return Err(format!(
+                        "Filename collision in archive for '{name_lower}': conflicting content in '{}' and '{}'",
+                        paths[0].display(),
+                        other_path.display()
+                    ));
+                }
+            }
+            // Identical contents: pick the one with shallowest depth
+            paths
+                .into_iter()
+                .min_by_key(|p| p.components().count())
+                .unwrap()
+        };
+
+        let raw_filename = chosen_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+
+        // Normalize {app_id}_public.lua -> {app_id}.lua
+        let file_name = if raw_filename.to_ascii_lowercase() == public_lua_name {
+            format!("{app_id}.lua")
+        } else {
+            raw_filename
+        };
+
+        let extension = chosen_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        resolved_candidates.push(FileCandidate {
+            abs_path: chosen_path,
+            filename: file_name,
+            extension,
+        });
+    }
+
+    Ok(resolved_candidates)
+}
+
+struct CopyTarget {
+    src: PathBuf,
+    dest: PathBuf,
+}
+
+enum RollbackAction {
+    DeleteCreated(PathBuf),
+    RestoreBackup { dest: PathBuf, backup: PathBuf },
+}
+
+struct TransactionResult {
+    lua_count: usize,
+    manifest_count: usize,
+    persistent_backup_dir: Option<PathBuf>,
+}
+
+fn execute_transactional_install(
+    candidates: &[FileCandidate],
+    app_id: u32,
+    steam_root: &Path,
+    stplugin_dir: &Path,
+    lua_dir: &Path,
+    config_depotcache: &Path,
+    root_depotcache: &Path,
+    include_manifests: bool,
+    temp_dir: &Path,
+) -> Result<TransactionResult, String> {
+    let mut targets = Vec::new();
+    let mut lua_count = 0;
+    let mut manifest_count = 0;
+
+    for candidate in candidates {
+        if candidate.extension == "lua" {
+            targets.push(CopyTarget {
+                src: candidate.abs_path.clone(),
+                dest: stplugin_dir.join(&candidate.filename),
+            });
+            targets.push(CopyTarget {
+                src: candidate.abs_path.clone(),
+                dest: lua_dir.join(&candidate.filename),
+            });
+            lua_count += 1;
+        } else if candidate.extension == "manifest" && include_manifests {
+            targets.push(CopyTarget {
+                src: candidate.abs_path.clone(),
+                dest: config_depotcache.join(&candidate.filename),
+            });
+            targets.push(CopyTarget {
+                src: candidate.abs_path.clone(),
+                dest: root_depotcache.join(&candidate.filename),
+            });
+            manifest_count += 1;
+        } else if candidate.filename.eq_ignore_ascii_case("key.vdf") {
+            // SteamTools decryption keys file is stored in stplug-in
+            targets.push(CopyTarget {
+                src: candidate.abs_path.clone(),
+                dest: stplugin_dir.join("key.vdf"),
+            });
+        }
+    }
+
+    if targets.is_empty() {
+        return Ok(TransactionResult {
+            lua_count: 0,
+            manifest_count: 0,
+            persistent_backup_dir: None,
+        });
+    }
+
+    // Temporary rollback backup directory inside the temp folder
+    let rollback_dir = temp_dir.join("rollback_backup");
+    fs::create_dir_all(&rollback_dir)
+        .map_err(|e| format!("Could not create rollback backup directory: {e}"))?;
+
+    // Concern 4: Persistent backup directory under Steam config to preserve overwritten user files
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let persistent_backup_dir = steam_root
+        .join("config")
+        .join("deadsteam-backups")
+        .join(format!("{app_id}_{timestamp}"));
+
+    let mut persistent_backup_needed = false;
+    let mut rollback_log: Vec<RollbackAction> = Vec::new();
+
+    // Prepare backups for any existing destination files before modifying
+    for (idx, target) in targets.iter().enumerate() {
+        if target.dest.is_file() {
+            // Backup for rollback
+            let rollback_file = rollback_dir.join(format!("rollback_{idx}.tmp"));
+            fs::copy(&target.dest, &rollback_file).map_err(|e| {
+                format!(
+                    "Failed to create rollback backup for {}: {e}",
+                    target.dest.display()
+                )
+            })?;
+            rollback_log.push(RollbackAction::RestoreBackup {
+                dest: target.dest.clone(),
+                backup: rollback_file,
+            });
+
+            // Backup for user persistence
+            if !persistent_backup_needed {
+                fs::create_dir_all(&persistent_backup_dir).map_err(|e| {
+                    format!(
+                        "Failed to create persistent backup directory {}: {e}",
+                        persistent_backup_dir.display()
+                    )
+                })?;
+                persistent_backup_needed = true;
+            }
+
+            if let Some(filename) = target.dest.file_name() {
+                let persistent_dest = persistent_backup_dir
+                    .join(format!("{idx}_{}", filename.to_string_lossy()));
+                let _ = fs::copy(&target.dest, persistent_dest);
+            }
+        } else {
+            rollback_log.push(RollbackAction::DeleteCreated(target.dest.clone()));
+        }
+    }
+
+    // Execute all copies
+    let mut copy_error: Option<String> = None;
+    for target in &targets {
+        if let Err(e) = fs::copy(&target.src, &target.dest) {
+            copy_error = Some(format!(
+                "Failed copying {} to {}: {e}",
+                target.src.display(),
+                target.dest.display()
+            ));
+            break;
+        }
+    }
+
+    // If an error occurred, perform complete rollback!
+    if let Some(err) = copy_error {
+        for action in rollback_log.into_iter().rev() {
+            match action {
+                RollbackAction::DeleteCreated(path) => {
+                    if path.is_file() {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+                RollbackAction::RestoreBackup { dest, backup } => {
+                    if backup.is_file() {
+                        let _ = fs::copy(&backup, &dest);
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&rollback_dir);
+        if persistent_backup_needed {
+            let _ = fs::remove_dir_all(&persistent_backup_dir);
+        }
+        return Err(format!(
+            "Installation failed (all changes rolled back): {err}"
+        ));
+    }
+
+    // Success: clean up temporary rollback dir
+    let _ = fs::remove_dir_all(&rollback_dir);
+
+    Ok(TransactionResult {
+        lua_count,
+        manifest_count,
+        persistent_backup_dir: if persistent_backup_needed {
+            Some(persistent_backup_dir)
+        } else {
+            None
+        },
+    })
+}
+
+pub fn find_local_cover_art(steam_root: &Path, app_id: u32) -> Option<PathBuf> {
+    let appcache_dir = steam_root
+        .join("appcache")
+        .join("librarycache")
+        .join(app_id.to_string());
+    let flat_dir = steam_root.join("appcache").join("librarycache");
+
+    let candidates = [
+        appcache_dir.join("library_600x900.jpg"),
+        appcache_dir.join("library_600x900_2x.jpg"),
+        flat_dir.join(format!("{app_id}_library_600x900.jpg")),
+        flat_dir.join(format!("{app_id}_library_600x900_2x.jpg")),
+        appcache_dir.join("library_header.jpg"),
+        appcache_dir.join("header.jpg"),
+        flat_dir.join(format!("{app_id}_header.jpg")),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+pub fn find_local_header_art(steam_root: &Path, app_id: u32) -> Option<PathBuf> {
+    let appcache_dir = steam_root
+        .join("appcache")
+        .join("librarycache")
+        .join(app_id.to_string());
+    let flat_dir = steam_root.join("appcache").join("librarycache");
+
+    let candidates = [
+        appcache_dir.join("library_header.jpg"),
+        appcache_dir.join("header.jpg"),
+        flat_dir.join(format!("{app_id}_library_header.jpg")),
+        flat_dir.join(format!("{app_id}_header.jpg")),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+pub async fn install_steam_game_impl(
+    app_id: u32,
+    steam_folder: Option<String>,
+    include_manifests: Option<bool>,
+    repositories: Option<Vec<String>>,
+    backend_url: Option<String>,
+) -> Result<SteamInstallReceipt, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+    let include_manifests = include_manifests.unwrap_or(true);
+
+    // 1. Prepare folders:
+    //    - <Steam folder>\config\stplug-in\
+    //    - <Steam folder>\config\lua\
+    //    - If manifests enabled: <Steam folder>\config\depotcache\ and <Steam folder>\depotcache\
+    let stplugin_dir = steam_root.join("config").join("stplug-in");
+    let lua_dir = steam_root.join("config").join("lua");
+    fs::create_dir_all(&stplugin_dir)
+        .map_err(|e| format!("Could not prepare folder {}: {e}", stplugin_dir.display()))?;
+    fs::create_dir_all(&lua_dir)
+        .map_err(|e| format!("Could not prepare folder {}: {e}", lua_dir.display()))?;
+
+    let config_depotcache = steam_root.join("config").join("depotcache");
+    let root_depotcache = steam_root.join("depotcache");
+    if include_manifests {
+        fs::create_dir_all(&config_depotcache).map_err(|e| {
+            format!("Could not prepare folder {}: {e}", config_depotcache.display())
+        })?;
+        fs::create_dir_all(&root_depotcache).map_err(|e| {
+            format!("Could not prepare folder {}: {e}", root_depotcache.display())
+        })?;
+    }
+
+    // Assemble list of sources to try:
+    // If backend_url is passed, try {backend_url}/api/generate?id={app_id} first!
+    let mut sources_to_try = Vec::new();
+
+    let configured_backend = backend_url
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(get_backend_api_url);
+
+    sources_to_try.push(configured_backend);
+
+    match repositories {
+        Some(repos) if !repos.is_empty() => {
+            for repo in repos {
+                if !sources_to_try.contains(&repo) {
+                    sources_to_try.push(repo);
+                }
+            }
+        }
+        _ => {
+            for default_source in get_configured_repositories_list() {
+                if !sources_to_try.contains(&default_source) {
+                    sources_to_try.push(default_source);
+                }
+            }
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .user_agent("DeadSteam/0.1")
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let mut last_error = String::new();
+
+    // 2. Try configured sources in order
+    for source in &sources_to_try {
+        let zip_url = build_zip_url(source, app_id);
+
+        let temp_dir = match create_random_temp_dir(app_id) {
+            Ok(dir) => dir,
+            Err(err) => {
+                last_error = err;
+                continue;
+            }
+        };
+        let temp_zip_path = temp_dir.path().join("archive.zip");
+
+        // Download bounded ZIP stream to temporary file
+        if let Err(err) = download_zip_to_file(&client, &zip_url, &temp_zip_path).await {
+            last_error = format!("Source '{source}' download error: {err}");
+            continue;
+        }
+
+        // Offload extraction, candidate validation, and transactional copy to spawn_blocking
+        let steam_root_c = steam_root.clone();
+        let stplugin_dir_c = stplugin_dir.clone();
+        let lua_dir_c = lua_dir.clone();
+        let config_depotcache_c = config_depotcache.clone();
+        let root_depotcache_c = root_depotcache.clone();
+        let temp_dir_c = temp_dir.path().to_path_buf();
+        let temp_zip_path_c = temp_zip_path.clone();
+
+        let install_result = tauri::async_runtime::spawn_blocking(move || -> Result<TransactionResult, String> {
+            let extract_dir = temp_dir_c.join("extracted");
+            fs::create_dir_all(&extract_dir)
+                .map_err(|e| format!("Failed to create extraction folder: {e}"))?;
+
+            // Extract with size and entry limits
+            extract_zip_to_dir(&temp_zip_path_c, &extract_dir)?;
+
+            // Concern 1 & 3: Collect candidates, ensure {app_id}.lua exists, and detect/resolve collisions
+            let candidates = collect_and_validate_candidates(&extract_dir, app_id, include_manifests)?;
+
+            // Concern 4: Execute transactional install with persistent backup of overwritten files & rollback
+            let tx_result = execute_transactional_install(
+                &candidates,
+                app_id,
+                &steam_root_c,
+                &stplugin_dir_c,
+                &lua_dir_c,
+                &config_depotcache_c,
+                &root_depotcache_c,
+                include_manifests,
+                &temp_dir_c,
+            )?;
+
+            Ok(tx_result)
+        })
+        .await
+        .map_err(|e| format!("Installation worker thread failed: {e}"))?;
+
+        match install_result {
+            Ok(tx) if tx.lua_count > 0 => {
+                let backup_msg = match &tx.persistent_backup_dir {
+                    Some(dir) => format!(" Previous files backed up to '{}'.", dir.display()),
+                    None => String::new(),
+                };
+
+                return Ok(SteamInstallReceipt {
+                    success: true,
+                    app_id,
+                    repository_used: Some(source.clone()),
+                    lua_files_copied: tx.lua_count,
+                    manifest_files_copied: tx.manifest_count,
+                    backup_directory: tx.persistent_backup_dir.map(|p| p.to_string_lossy().into_owned()),
+                    message: format!(
+                        "Successfully installed from {source}: {} Lua file(s), {} manifest(s).{backup_msg}",
+                        tx.lua_count, tx.manifest_count
+                    ),
+                });
+            }
+            Ok(_) => {
+                last_error = format!("Source '{source}' contained no valid files for App ID {app_id}.");
+            }
+            Err(err) => {
+                last_error = format!("Source '{source}' processing failed: {err}");
+            }
+        }
+    }
+
+    Err(if last_error.is_empty() {
+        format!("No suitable files found for App ID {app_id} in configured sources.")
+    } else {
+        format!("Installation failed for App ID {app_id}: {last_error}")
+    })
+}
+
+pub fn scan_lua_game_cards_sync(
+    steam_folder: Option<String>,
+) -> Result<Vec<LuaGameCardItem>, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+    let lua_folder = steam_root.join("config").join("lua");
+    let Ok(entries) = fs::read_dir(&lua_folder) else {
+        return Ok(Vec::new());
+    };
+
+    let mut app_ids = BTreeSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file()
+            || !path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+        {
+            continue;
+        }
+
+        let Some(app_id) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.split('_').next())
+            .and_then(|id_str| id_str.parse::<u32>().ok())
+            .filter(|app_id| *app_id > 0)
+        else {
+            continue;
+        };
+        app_ids.insert(app_id);
+    }
+
+    let mut cards = Vec::new();
+    for app_id in app_ids {
+        let local_cover = find_local_cover_art(&steam_root, app_id);
+        let local_header = find_local_header_art(&steam_root, app_id);
+
+        let (cover_art, is_local_art) = match local_cover {
+            Some(path) => (Some(path.to_string_lossy().into_owned()), true),
+            None => (
+                Some(format!(
+                    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg"
+                )),
+                false,
+            ),
+        };
+
+        let header_art = match local_header {
+            Some(path) => Some(path.to_string_lossy().into_owned()),
+            None => Some(format!(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg"
+            )),
+        };
+
+        cards.push(LuaGameCardItem {
+            app_id,
+            name: None,
+            cover_art,
+            header_art,
+            is_local_art,
+        });
+    }
+
+    Ok(cards)
+}
+
+pub async fn fetch_steam_game_details_impl(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<SteamGameDetails, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let steam_root = resolve_steam_root(steam_folder.as_deref()).ok();
+
+    // Check in-memory cache first to prevent repeated requests
+    let cache_lock = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = cache_lock.lock() {
+        guard.retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
+        if let Some(cached) = guard.get(&app_id) {
+            let mut details = cached.details.clone();
+            if let Some(ref root) = steam_root {
+                if let Some(local_cover) = find_local_cover_art(root, app_id) {
+                    details.cover_art = Some(local_cover.to_string_lossy().into_owned());
+                    details.is_local_cover = true;
+                }
+                if let Some(local_header) = find_local_header_art(root, app_id) {
+                    details.header_art = Some(local_header.to_string_lossy().into_owned());
+                }
+            }
+            return Ok(details);
+        }
+    }
+
+    // Query Steam's public AppDetails endpoint
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent("DeadSteam/0.1")
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let response = client
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[
+            ("appids", app_id.to_string()),
+            ("l", "english".to_owned()),
+            ("cc", "us".to_owned()),
+        ])
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| format!("Steam App Details request failed: {error}"))?;
+
+    let payload = response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("Steam returned invalid App Details data: {error}"))?;
+
+    let (local_cover, local_header) = match steam_root.as_deref() {
+        Some(root) => (
+            find_local_cover_art(root, app_id),
+            find_local_header_art(root, app_id),
+        ),
+        None => (None, None),
+    };
+
+    let entry = &payload[app_id.to_string()];
+    let name = entry["data"]["name"].as_str().map(str::to_owned);
+    let remote_header = entry["data"]["header_image"]
+        .as_str()
+        .filter(|url| {
+            url.starts_with("https://")
+                && url.contains(".steamstatic.com/store_item_assets/steam/apps/")
+        })
+        .map(str::to_owned);
+    let remote_cover = remote_header.as_deref().and_then(steam_library_cover_url);
+
+    let (cover_art, is_local_cover) = match local_cover {
+        Some(path) => (Some(path.to_string_lossy().into_owned()), true),
+        None => (
+            remote_cover.or_else(|| {
+                Some(format!(
+                    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/library_600x900.jpg"
+                ))
+            }),
+            false,
+        ),
+    };
+
+    let header_art = match local_header {
+        Some(path) => Some(path.to_string_lossy().into_owned()),
+        None => remote_header.or_else(|| {
+            Some(format!(
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg"
+            ))
+        }),
+    };
+
+    let details = SteamGameDetails {
+        app_id,
+        name,
+        cover_art,
+        header_art,
+        is_local_cover,
+    };
+
+    // Store in cache
+    if let Ok(mut guard) = cache_lock.lock() {
+        guard.retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
+        guard.insert(
+            app_id,
+            CachedGameDetails {
+                details: details.clone(),
+                cached_at: now,
+            },
+        );
+        if guard.len() > GAME_DETAILS_CACHE_LIMIT {
+            let excess = guard.len() - GAME_DETAILS_CACHE_LIMIT;
+            let mut oldest = guard
+                .iter()
+                .map(|(app_id, cached)| (*app_id, cached.cached_at))
+                .collect::<Vec<_>>();
+            oldest.sort_unstable_by_key(|(_, cached_at)| *cached_at);
+            for (app_id, _) in oldest.into_iter().take(excess) {
+                guard.remove(&app_id);
+            }
+        }
+    }
+
+    Ok(details)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn test_build_zip_url() {
+        assert_eq!(
+            build_zip_url("http://127.0.0.1:3000", 1173370),
+            "http://127.0.0.1:3000/api/generate?id=1173370"
+        );
+        assert_eq!(
+            build_zip_url("http://127.0.0.1:3000/api/generate", 1173370),
+            "http://127.0.0.1:3000/api/generate?id=1173370"
+        );
+        assert_eq!(
+            build_zip_url("http://127.0.0.1:3000/api/generate?id={app_id}", 1173370),
+            "http://127.0.0.1:3000/api/generate?id=1173370"
+        );
+        assert_eq!(
+            build_zip_url("https://steamtoolsapp.com/api/files/{app_id}/zip", 1173370),
+            "https://steamtoolsapp.com/api/files/1173370/zip"
+        );
+        assert_eq!(
+            build_zip_url("SteamAutoCrack/ManifestHub", 1173370),
+            "https://github.com/SteamAutoCrack/ManifestHub/archive/refs/heads/1173370.zip"
+        );
+        assert_eq!(
+            build_zip_url("https://github.com/SteamAutoCrack/ManifestHub", 1173370),
+            "https://github.com/SteamAutoCrack/ManifestHub/archive/refs/heads/1173370.zip"
+        );
+    }
+
+    #[test]
+    fn test_zip_extraction_and_transactional_install_with_persistent_backup() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_tx_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let steam_dir = temp_dir.join("Steam");
+        let stplugin_dir = steam_dir.join("config").join("stplug-in");
+        let lua_dir = steam_dir.join("config").join("lua");
+        let config_depotcache = steam_dir.join("config").join("depotcache");
+        let root_depotcache = steam_dir.join("depotcache");
+
+        fs::create_dir_all(&stplugin_dir).unwrap();
+        fs::create_dir_all(&lua_dir).unwrap();
+        fs::create_dir_all(&config_depotcache).unwrap();
+        fs::create_dir_all(&root_depotcache).unwrap();
+
+        // Write an existing file to test overwriting and persistent backup
+        fs::write(lua_dir.join("1173370.lua"), b"existing lua content").unwrap();
+
+        // Create an in-memory ZIP with .lua and .manifest and key.vdf files
+        let zip_path = temp_dir.join("test.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+            zip.start_file("1173370.lua", options).unwrap();
+            zip.write_all(b"new lua content").unwrap();
+
+            zip.start_file("1173371.manifest", options).unwrap();
+            zip.write_all(b"manifest data").unwrap();
+
+            zip.start_file("key.vdf", options).unwrap();
+            zip.write_all(b"\"depots\" { }").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let extract_dir = temp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir).unwrap();
+        extract_zip_to_dir(&zip_path, &extract_dir).unwrap();
+
+        // Validate candidates & detect collisions, ensuring 1173370.lua is present
+        let candidates = collect_and_validate_candidates(&extract_dir, 1173370, true).unwrap();
+        assert_eq!(candidates.len(), 3);
+
+        // Execute transactional install
+        let tx = execute_transactional_install(
+            &candidates,
+            1173370,
+            &steam_dir,
+            &stplugin_dir,
+            &lua_dir,
+            &config_depotcache,
+            &root_depotcache,
+            true,
+            &temp_dir,
+        )
+        .unwrap();
+
+        assert_eq!(tx.lua_count, 1);
+        assert_eq!(tx.manifest_count, 1);
+        assert!(tx.persistent_backup_dir.is_some());
+
+        // Verify files exist in expected destinations
+        assert_eq!(
+            fs::read_to_string(lua_dir.join("1173370.lua")).unwrap(),
+            "new lua content"
+        );
+        assert!(stplugin_dir.join("1173370.lua").is_file());
+        assert!(stplugin_dir.join("key.vdf").is_file());
+        assert!(config_depotcache.join("1173371.manifest").is_file());
+        assert!(root_depotcache.join("1173371.manifest").is_file());
+
+        // Verify persistent backup exists
+        let backup_dir = tx.persistent_backup_dir.unwrap();
+        assert!(backup_dir.is_dir());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_public_lua_normalization() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("ds_test_pub_lua_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let zip_path = temp_dir.join("pub.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+            zip.start_file("1173370_public.lua", options).unwrap();
+            zip.write_all(b"print('public lua')").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let extract_dir = temp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir).unwrap();
+        extract_zip_to_dir(&zip_path, &extract_dir).unwrap();
+
+        let candidates = collect_and_validate_candidates(&extract_dir, 1173370, true).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].filename, "1173370.lua");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_archive_missing_required_lua_rejected() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("ds_test_missing_lua_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let zip_path = temp_dir.join("manifest_only.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+            zip.start_file("1173371.manifest", options).unwrap();
+            zip.write_all(b"manifest data").unwrap();
+
+            // Wrong lua file belonging to another game
+            zip.start_file("999999.lua", options).unwrap();
+            zip.write_all(b"other game lua").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let extract_dir = temp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir).unwrap();
+        extract_zip_to_dir(&zip_path, &extract_dir).unwrap();
+
+        // Must reject because 1173370.lua is missing!
+        let result = collect_and_validate_candidates(&extract_dir, 1173370, true);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("does not contain the required '1173370.lua'"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_steam_root_validation() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("ds_test_steam_root_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        // Folder with only config (should FAIL)
+        let invalid_folder = temp_dir.join("fake_steam");
+        fs::create_dir_all(invalid_folder.join("config")).unwrap();
+        assert!(resolve_steam_root(Some(invalid_folder.to_str().unwrap())).is_err());
+
+        // Folder with only steamapps (should FAIL on Windows because steam.exe is missing)
+        #[cfg(target_os = "windows")]
+        {
+            fs::create_dir_all(invalid_folder.join("steamapps")).unwrap();
+            assert!(resolve_steam_root(Some(invalid_folder.to_str().unwrap())).is_err());
+
+            // Add steam.exe (now it should SUCCEED)
+            fs::write(invalid_folder.join("steam.exe"), b"executable").unwrap();
+            assert!(resolve_steam_root(Some(invalid_folder.to_str().unwrap())).is_ok());
+        }
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_filename_collision_conflicting_contents() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_coll_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let zip_path = temp_dir.join("collision.zip");
+        {
+            let file = fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+            zip.start_file("folder_a/1173370.lua", options).unwrap();
+            zip.write_all(b"version A").unwrap();
+
+            zip.start_file("folder_b/1173370.lua", options).unwrap();
+            zip.write_all(b"version B (conflicting!)").unwrap();
+
+            zip.finish().unwrap();
+        }
+
+        let extract_dir = temp_dir.join("extracted");
+        fs::create_dir_all(&extract_dir).unwrap();
+        extract_zip_to_dir(&zip_path, &extract_dir).unwrap();
+
+        let result = collect_and_validate_candidates(&extract_dir, 1173370, true);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Filename collision"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_transactional_rollback_on_failure() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("ds_test_rollback_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let steam_dir = temp_dir.join("Steam");
+        let stplugin_dir = steam_dir.join("config").join("stplug-in");
+        let lua_dir = steam_dir.join("config").join("lua");
+        let config_depotcache = steam_dir.join("config").join("depotcache");
+        let root_depotcache = steam_dir.join("depotcache");
+
+        fs::create_dir_all(&stplugin_dir).unwrap();
+        fs::create_dir_all(&lua_dir).unwrap();
+        fs::create_dir_all(&config_depotcache).unwrap();
+
+        // Original lua file that should be preserved on rollback
+        let original_file = lua_dir.join("1173370.lua");
+        fs::write(&original_file, b"original content").unwrap();
+
+        let source_file = temp_dir.join("source.lua");
+        fs::write(&source_file, b"incoming content").unwrap();
+
+        let candidates = vec![FileCandidate {
+            abs_path: source_file,
+            filename: "1173370.lua".to_string(),
+            extension: "lua".to_string(),
+        }];
+
+        // Intentionally point stplugin_dir to an existing file instead of directory so copy will fail
+        let invalid_stplugin = temp_dir.join("invalid_file_as_dir");
+        fs::write(&invalid_stplugin, b"file").unwrap();
+
+        let result = execute_transactional_install(
+            &candidates,
+            1173370,
+            &steam_dir,
+            &invalid_stplugin,
+            &lua_dir,
+            &config_depotcache,
+            &root_depotcache,
+            true,
+            &temp_dir,
+        );
+
+        assert!(result.is_err());
+        // Verify original content was restored by rollback!
+        assert_eq!(
+            fs::read_to_string(&original_file).unwrap(),
+            "original content"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+}

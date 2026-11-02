@@ -1,14 +1,18 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tauri::{AppHandle, Manager};
+
+mod installer;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static ARTWORK_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+const ARTWORK_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,8 +49,19 @@ struct SteamRemovalReceipt {
 #[serde(rename_all = "camelCase")]
 struct SteamArtworkLinks {
     app_id: u32,
+    name: Option<String>,
     header_url: Option<String>,
     cover_url: Option<String>,
+    local_cover_path: Option<String>,
+    local_header_path: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtworkCacheMetadata {
+    source_url: String,
+    cached_at: u64,
+    content_type: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -222,26 +237,27 @@ fn child_object<'a>(
     object(find_value(values, key)?)
 }
 
-fn discover_steam_root() -> Option<PathBuf> {
+pub(crate) fn discover_steam_root() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        for (key, value_name) in [
-            (r"HKCU\Software\Valve\Steam", "SteamPath"),
-            (r"HKLM\Software\WOW6432Node\Valve\Steam", "InstallPath"),
-            (r"HKLM\Software\Valve\Steam", "InstallPath"),
+        use winreg::{HKCU, HKLM};
+
+        for (root, subkey, value_name) in [
+            (&HKCU, r"Software\DeadSteam", "SteamPath"),
+            (&HKLM, r"Software\DeadSteam", "SteamPath"),
+            (&HKCU, r"Software\Valve\Steam", "SteamPath"),
+            (&HKLM, r"Software\WOW6432Node\Valve\Steam", "InstallPath"),
+            (&HKLM, r"Software\Valve\Steam", "InstallPath"),
         ] {
-            let output = Command::new("reg.exe")
-                .args(["query", key, "/v", value_name])
-                .output()
-                .ok()?;
-            let text = String::from_utf8_lossy(&output.stdout);
-            for line in text.lines() {
-                if let Some((_, path)) = line.split_once("REG_SZ") {
-                    let candidate = PathBuf::from(path.trim());
-                    if candidate.join("steamapps").exists() {
-                        return Some(candidate);
-                    }
-                }
+            let Ok(registry_key) = root.open_subkey(subkey) else {
+                continue;
+            };
+            let Ok(path) = registry_key.get_value::<String, _>(value_name) else {
+                continue;
+            };
+            let candidate = PathBuf::from(path.trim());
+            if candidate.join("steamapps").is_dir() {
+                return Some(candidate);
             }
         }
     }
@@ -286,7 +302,8 @@ fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>) {
         let Some(app_id) = path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .and_then(|stem| stem.parse::<u32>().ok())
+            .and_then(|stem| stem.split('_').next())
+            .and_then(|id_str| id_str.parse::<u32>().ok())
             .filter(|app_id| *app_id > 0)
         else {
             continue;
@@ -443,13 +460,19 @@ fn game_stats(local_config: Option<&Path>) -> Vec<SteamAppStats> {
     stats
 }
 
-#[tauri::command]
-fn scan_steam_library() -> SteamLibrarySnapshot {
+fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapshot {
     let scanned_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
-    let Some(steam_root) = discover_steam_root() else {
+    let detected_root = discover_steam_root();
+    let requested_root = custom_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let steam_root = requested_root.or(detected_root);
+    let Some(steam_root) = steam_root else {
         return SteamLibrarySnapshot {
             steam_found: false,
             steam_root: None,
@@ -487,7 +510,17 @@ fn scan_steam_library() -> SteamLibrarySnapshot {
     }
 }
 
-fn steam_library_cover_url(header_url: &str) -> Option<String> {
+#[tauri::command]
+async fn scan_steam_library(steam_folder: Option<String>) -> Result<SteamLibrarySnapshot, String> {
+    // Steam discovery reads registry values, walks library folders, and parses
+    // localconfig.vdf. Keep that synchronous disk work off Tauri's UI thread so
+    // the window can render and respond while the local library is scanned.
+    tauri::async_runtime::spawn_blocking(move || scan_steam_library_sync(steam_folder))
+        .await
+        .map_err(|error| format!("Steam library scan task failed: {error}"))
+}
+
+pub(crate) fn steam_library_cover_url(header_url: &str) -> Option<String> {
     let (path, query) = header_url.split_once('?').unwrap_or((header_url, ""));
     let (directory, filename) = path.rsplit_once('/')?;
     if filename != "header.jpg"
@@ -505,10 +538,31 @@ fn steam_library_cover_url(header_url: &str) -> Option<String> {
 }
 
 #[tauri::command]
-async fn fetch_steam_artwork_links(app_id: u32) -> Result<SteamArtworkLinks, String> {
+async fn fetch_steam_artwork_links(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<SteamArtworkLinks, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required.".to_owned());
     }
+
+    let detected_root = discover_steam_root();
+    let requested_root = steam_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let steam_root = requested_root.or(detected_root);
+
+    let (local_cover_path, local_header_path) = match steam_root.as_deref() {
+        Some(root) => (
+            installer::find_local_cover_art(root, app_id)
+                .map(|p| p.to_string_lossy().into_owned()),
+            installer::find_local_header_art(root, app_id)
+                .map(|p| p.to_string_lossy().into_owned()),
+        ),
+        None => (None, None),
+    };
 
     let client = STEAM_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -533,6 +587,7 @@ async fn fetch_steam_artwork_links(app_id: u32) -> Result<SteamArtworkLinks, Str
         .await
         .map_err(|error| format!("Steam returned invalid App Details data: {error}"))?;
     let entry = &payload[app_id.to_string()];
+    let name = entry["data"]["name"].as_str().map(str::to_owned);
     let header_url = entry["data"]["header_image"]
         .as_str()
         .filter(|url| {
@@ -544,9 +599,264 @@ async fn fetch_steam_artwork_links(app_id: u32) -> Result<SteamArtworkLinks, Str
 
     Ok(SteamArtworkLinks {
         app_id,
+        name,
         header_url,
         cover_url,
+        local_cover_path,
+        local_header_path,
     })
+}
+
+fn artwork_extension(content_type: &str) -> Option<&'static str> {
+    match content_type
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "image/jpeg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        "image/avif" => Some("avif"),
+        _ => None,
+    }
+}
+
+fn is_cacheable_artwork_source(url: &reqwest::Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1")),
+        _ => false,
+    }
+}
+
+fn artwork_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_cache_dir()
+        .map(|path| path.join("artwork"))
+        .map_err(|error| format!("Could not locate the artwork cache: {error}"))
+}
+
+fn artwork_source_hash(source_url: &str) -> String {
+    let hash = source_url
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+fn remove_cached_artwork_files(cache_dir: &Path, app_id: u32) -> Result<usize, String> {
+    if !cache_dir.exists() {
+        return Ok(0);
+    }
+    let prefix = format!("{app_id}-");
+    let mut removed = 0;
+    for entry in fs::read_dir(cache_dir)
+        .map_err(|error| format!("Could not read the artwork cache: {error}"))?
+        .flatten()
+    {
+        let path = entry.path();
+        let matches_app = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&prefix));
+        let is_file = fs::symlink_metadata(&path)
+            .map(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
+            .unwrap_or(false);
+        if matches_app && is_file {
+            fs::remove_file(&path).map_err(|error| {
+                format!(
+                    "Could not remove cached artwork {}: {error}",
+                    path.display()
+                )
+            })?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn cache_artwork_image(
+    app: AppHandle,
+    app_id: u32,
+    kind: String,
+    source_url: String,
+) -> Result<String, String> {
+    if app_id == 0 || !matches!(kind.as_str(), "cover" | "header") {
+        return Err("A valid game artwork request is required.".to_owned());
+    }
+
+    let local_file = if let Ok(url) = reqwest::Url::parse(&source_url) {
+        if url.scheme() == "file" {
+            url.to_file_path().ok()
+        } else {
+            None
+        }
+    } else {
+        let p = PathBuf::from(&source_url);
+        if p.is_file() {
+            Some(p)
+        } else {
+            None
+        }
+    };
+
+    let cache_dir = artwork_cache_dir(&app)?;
+    fs::create_dir_all(&cache_dir)
+        .map_err(|error| format!("Could not create the artwork cache: {error}"))?;
+
+    if let Some(file_path) = local_file {
+        if file_path.is_file() {
+            let ext = file_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("jpg")
+                .to_ascii_lowercase();
+            let source_hash = artwork_source_hash(&source_url);
+            let cache_stem = format!("{app_id}-{kind}-{source_hash}");
+            let target_path = cache_dir.join(format!("{cache_stem}.{ext}"));
+            if !target_path.is_file() {
+                let _ = fs::copy(&file_path, &target_path);
+            }
+            return Ok(target_path.to_string_lossy().into_owned());
+        }
+    }
+
+    let source = reqwest::Url::parse(&source_url)
+        .map_err(|error| format!("Invalid artwork URL: {error}"))?;
+    if !is_cacheable_artwork_source(&source) {
+        return Err("This artwork URL cannot be cached by DeadSteam.".to_owned());
+    }
+
+    let source_hash = artwork_source_hash(&source_url);
+    let cache_stem = format!("{app_id}-{kind}-{source_hash}");
+    let metadata_path = cache_dir.join(format!("{cache_stem}.json"));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    if let Ok(metadata_bytes) = fs::read(&metadata_path) {
+        if let Ok(metadata) = serde_json::from_slice::<ArtworkCacheMetadata>(&metadata_bytes) {
+            if metadata.source_url == source_url
+                && now.saturating_sub(metadata.cached_at) < ARTWORK_CACHE_TTL_SECS
+            {
+                if let Some(extension) = artwork_extension(&metadata.content_type) {
+                    let image_path = cache_dir.join(format!("{cache_stem}.{extension}"));
+                    if image_path.is_file() {
+                        return Ok(image_path.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent("DeadSteam/0.1")
+            .build()
+            .expect("valid Steam HTTP client configuration")
+    });
+    let response = client
+        .get(source)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| format!("Artwork request failed: {error}"))?;
+    if !is_cacheable_artwork_source(response.url()) {
+        return Err("Artwork redirected to a URL that cannot be cached.".to_owned());
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > 20 * 1024 * 1024)
+    {
+        return Err("Artwork image is larger than the cache limit.".to_owned());
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let extension = artwork_extension(&content_type)
+        .ok_or_else(|| "The artwork response was not a supported image.".to_owned())?;
+    let image_bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("Could not read artwork image: {error}"))?;
+    if image_bytes.is_empty() || image_bytes.len() > 20 * 1024 * 1024 {
+        return Err("The artwork response had an invalid image size.".to_owned());
+    }
+
+    let image_path = cache_dir.join(format!("{cache_stem}.{extension}"));
+    let temp_path = cache_dir.join(format!("{cache_stem}.tmp"));
+    let metadata = ArtworkCacheMetadata {
+        source_url,
+        cached_at: now,
+        content_type,
+    };
+    let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
+    fs::write(&temp_path, &image_bytes)
+        .map_err(|error| format!("Could not write artwork cache: {error}"))?;
+    for old_extension in ["jpg", "png", "webp", "avif"] {
+        let old_path = cache_dir.join(format!("{cache_stem}.{old_extension}"));
+        if old_path != image_path && old_path.is_file() {
+            let _ = fs::remove_file(old_path);
+        }
+    }
+    if image_path.is_file() {
+        let _ = fs::remove_file(&image_path);
+    }
+    fs::rename(&temp_path, &image_path)
+        .map_err(|error| format!("Could not finalize artwork cache: {error}"))?;
+    let metadata_json = serde_json::to_vec(&metadata)
+        .map_err(|error| format!("Could not encode artwork cache metadata: {error}"))?;
+    fs::write(&metadata_path, metadata_json)
+        .map_err(|error| format!("Could not save artwork cache metadata: {error}"))?;
+
+    Ok(image_path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn remove_artwork_cache_for_game(app: AppHandle, app_id: u32) -> Result<usize, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+    let cache_dir = artwork_cache_dir(&app)?;
+    let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
+    remove_cached_artwork_files(&cache_dir, app_id)
+}
+
+#[tauri::command]
+async fn clear_artwork_cache(app: AppHandle) -> Result<usize, String> {
+    let cache_dir = artwork_cache_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+            .lock()
+            .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
+        if !cache_dir.exists() {
+            return Ok(0);
+        }
+        let removed_files = fs::read_dir(&cache_dir)
+            .map_err(|error| format!("Could not read the artwork cache: {error}"))?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .count();
+        fs::remove_dir_all(&cache_dir)
+            .map_err(|error| format!("Could not clear the artwork cache: {error}"))?;
+        Ok(removed_files)
+    })
+    .await
+    .map_err(|error| format!("Artwork cache clear task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -587,7 +897,9 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
         .flatten()
         .filter(|item| item["type"].as_str() == Some("app"))
         .filter_map(|item| {
-            let app_id = item["id"].as_u64().and_then(|value| u32::try_from(value).ok())?;
+            let app_id = item["id"]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())?;
             let name = item["name"].as_str()?.trim();
             if app_id == 0 || name.is_empty() || !seen.insert(app_id) {
                 return None;
@@ -603,6 +915,29 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
     Ok(results)
 }
 
+fn clean_path_str(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        stripped.to_owned()
+    } else {
+        s.into_owned()
+    }
+}
+
+fn is_path_within(child: &Path, parent: &Path) -> bool {
+    let child_s = clean_path_str(child).to_ascii_lowercase().replace('/', "\\");
+    let parent_s = clean_path_str(parent).to_ascii_lowercase().replace('/', "\\");
+    let parent_trimmed = parent_s.trim_end_matches('\\');
+    if child_s == parent_trimmed {
+        return true;
+    }
+    if child_s.starts_with(parent_trimmed) {
+        let remainder = &child_s[parent_trimmed.len()..];
+        return remainder.starts_with('\\');
+    }
+    false
+}
+
 fn remove_file_if_present(path: &Path, allowed_root: &Path) -> Result<bool, String> {
     let Some(parent) = path.parent() else {
         return Err(format!("Invalid Steam file path: {}", path.display()));
@@ -613,7 +948,7 @@ fn remove_file_if_present(path: &Path, allowed_root: &Path) -> Result<bool, Stri
     let canonical_parent = parent
         .canonicalize()
         .map_err(|error| format!("Could not access {}: {error}", parent.display()))?;
-    if !canonical_parent.starts_with(allowed_root) {
+    if !is_path_within(&canonical_parent, allowed_root) {
         return Err(format!(
             "Refusing to remove a file outside the Steam folder: {}",
             path.display()
@@ -670,13 +1005,13 @@ fn validated_install_directory(
     let common_root = common_dir
         .canonicalize()
         .map_err(|error| format!("Could not verify Steam's common folder: {error}"))?;
-    if !common_root.starts_with(steamapps_root) {
+    if !is_path_within(&common_root, steamapps_root) {
         return Err("Refusing to remove a game folder outside this Steam library.".to_owned());
     }
     let canonical_target = target
         .canonicalize()
         .map_err(|error| format!("Could not verify game folder {}: {error}", target.display()))?;
-    if canonical_target.parent() != Some(common_root.as_path()) {
+    if !is_path_within(&canonical_target, &common_root) {
         return Err(format!(
             "Refusing to remove a game folder outside Steam: {}",
             target.display()
@@ -685,8 +1020,7 @@ fn validated_install_directory(
     Ok(Some(canonical_target))
 }
 
-#[tauri::command]
-fn remove_steam_game(
+fn remove_steam_game_sync(
     app_id: u32,
     steam_folder: Option<String>,
 ) -> Result<SteamRemovalReceipt, String> {
@@ -701,7 +1035,7 @@ fn remove_steam_game(
         .filter(|path| !path.is_empty())
         .map(PathBuf::from);
     let root = requested_root
-        .or(detected_root.clone())
+        .or(detected_root)
         .ok_or_else(|| "Could not find the configured Steam installation folder.".to_owned())?;
     let steam_root = root
         .canonicalize()
@@ -709,39 +1043,64 @@ fn remove_steam_game(
     if !steam_root.join("steamapps").is_dir() || !steam_root.join("steam.exe").is_file() {
         return Err("The configured folder does not look like a Steam installation.".to_owned());
     }
-    if let Some(detected_root) = detected_root {
-        if let Ok(detected_root) = detected_root.canonicalize() {
-            if steam_root != detected_root {
-                return Err(
-                    "The configured Steam folder changed. Refresh the Steam library and try again."
-                        .to_owned(),
-                );
+
+    let mut config_paths = Vec::new();
+    let exact_lua = format!("{app_id}.lua").to_ascii_lowercase();
+    let prefix_lua = format!("{app_id}_").to_ascii_lowercase();
+
+    for folder_name in ["stplug-in", "lua"] {
+        let dir = steam_root.join("config").join(folder_name);
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let lower = name.to_ascii_lowercase();
+                if lower == exact_lua
+                    || (lower.starts_with(&prefix_lua) && lower.ends_with(".lua"))
+                {
+                    config_paths.push(path);
+                }
             }
         }
     }
 
-    let app_id_filename = format!("{app_id}.lua");
-    let config_paths = [
-        steam_root
-            .join("config")
-            .join("stplug-in")
-            .join(&app_id_filename),
-        steam_root.join("config").join("lua").join(&app_id_filename),
-        steam_root
-            .join("config")
-            .join("depotcache")
-            .join(format!("{app_id}.manifest")),
-    ];
+    for depot_dir in [
+        steam_root.join("config").join("depotcache"),
+        steam_root.join("depotcache"),
+    ] {
+        if let Ok(entries) = fs::read_dir(&depot_dir) {
+            let exact_manifest = format!("{app_id}.manifest").to_ascii_lowercase();
+            let prefix_manifest = format!("{app_id}_").to_ascii_lowercase();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let lower = name.to_ascii_lowercase();
+                if lower == exact_manifest
+                    || (lower.starts_with(&prefix_manifest) && lower.ends_with(".manifest"))
+                {
+                    config_paths.push(path);
+                }
+            }
+        }
+    }
 
     let mut manifest_paths = Vec::new();
     let mut game_directories = Vec::new();
     for library_root in library_roots(&steam_root) {
-        let canonical_library = library_root.canonicalize().map_err(|error| {
-            format!(
-                "Could not access Steam library {}: {error}",
-                library_root.display()
-            )
-        })?;
+        let canonical_library = match library_root.canonicalize() {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
         let steamapps = canonical_library.join("steamapps");
         if !steamapps.is_dir() {
             continue;
@@ -821,14 +1180,178 @@ fn remove_steam_game(
     })
 }
 
+#[tauri::command]
+async fn remove_steam_game(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<SteamRemovalReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_steam_game_sync(app_id, steam_folder))
+        .await
+        .map_err(|error| format!("Game removal task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn install_steam_game(
+    app_id: u32,
+    steam_folder: Option<String>,
+    include_manifests: Option<bool>,
+    repositories: Option<Vec<String>>,
+    backend_url: Option<String>,
+) -> Result<installer::SteamInstallReceipt, String> {
+    installer::install_steam_game_impl(
+        app_id,
+        steam_folder,
+        include_manifests,
+        repositories,
+        backend_url,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_lua_game_cards(
+    steam_folder: Option<String>,
+) -> Result<Vec<installer::LuaGameCardItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || installer::scan_lua_game_cards_sync(steam_folder))
+        .await
+        .map_err(|e| format!("Lua game cards scan failed: {e}"))?
+}
+
+#[tauri::command]
+async fn fetch_steam_game_details(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<installer::SteamGameDetails, String> {
+    installer::fetch_steam_game_details_impl(app_id, steam_folder).await
+}
+
+#[tauri::command]
+fn get_configured_repositories() -> Vec<String> {
+    installer::get_configured_repositories_list()
+}
+
+#[tauri::command]
+fn set_configured_repositories(repositories: Vec<String>) -> Result<Vec<String>, String> {
+    installer::set_configured_repositories_list(repositories)
+}
+
+#[tauri::command]
+fn get_backend_api_url() -> String {
+    installer::get_backend_api_url()
+}
+
+#[tauri::command]
+fn set_backend_api_url(url: String) -> Result<String, String> {
+    installer::set_backend_api_url(url)
+}
+
+#[tauri::command]
+fn validate_steam_folder(path: String) -> Result<String, String> {
+    let canonical = installer::resolve_steam_root(Some(&path))?;
+    Ok(clean_path_str(&canonical))
+}
+
+#[tauri::command]
+fn detect_steam_folder() -> Result<String, String> {
+    let canonical = installer::resolve_steam_root(None)?;
+    Ok(clean_path_str(&canonical))
+}
+
+#[tauri::command]
+fn set_steam_folder_registry(path: String) -> Result<String, String> {
+    let canonical = installer::resolve_steam_root(Some(&path))?;
+    let clean = clean_path_str(&canonical);
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(r"Software\DeadSteam")
+            .map_err(|e| format!("Failed to create registry key: {e}"))?;
+        key.set_value("SteamPath", &clean)
+            .map_err(|e| format!("Failed to write SteamPath to registry: {e}"))?;
+    }
+    Ok(clean)
+}
+
+#[tauri::command]
+fn pick_steam_folder() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title("Select Steam Installation Directory")
+        .pick_folder()
+        .map(|path| clean_path_str(&path))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             remove_steam_game,
+            install_steam_game,
+            get_lua_game_cards,
+            fetch_steam_game_details,
+            get_configured_repositories,
+            set_configured_repositories,
+            get_backend_api_url,
+            set_backend_api_url,
+            validate_steam_folder,
+            detect_steam_folder,
+            set_steam_folder_registry,
+            pick_steam_folder,
             fetch_steam_artwork_links,
+            cache_artwork_image,
+            remove_artwork_cache_for_game,
+            clear_artwork_cache,
             search_steam_games
         ])
         .run(tauri::generate_context!())
         .expect("error while running DeadSteam");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_remove_steam_game_sync_with_suffixed_lua() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_remove_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let steam_dir = temp_dir.join("Steam");
+        let steamapps = steam_dir.join("steamapps");
+        let config_lua = steam_dir.join("config").join("lua");
+        let config_stplugin = steam_dir.join("config").join("stplug-in");
+        let config_depot = steam_dir.join("config").join("depotcache");
+        let root_depot = steam_dir.join("depotcache");
+
+        fs::create_dir_all(&steamapps).unwrap();
+        fs::create_dir_all(&config_lua).unwrap();
+        fs::create_dir_all(&config_stplugin).unwrap();
+        fs::create_dir_all(&config_depot).unwrap();
+        fs::create_dir_all(&root_depot).unwrap();
+
+        fs::write(steam_dir.join("steam.exe"), b"exe").unwrap();
+
+        let suffixed_lua = config_lua.join("247430_crackworld.lua");
+        let stplugin_suffixed = config_stplugin.join("247430_crackworld.lua");
+        let manifest_suffixed = config_depot.join("247430_12345.manifest");
+        let root_manifest = root_depot.join("247430.manifest");
+
+        fs::write(&suffixed_lua, b"lua").unwrap();
+        fs::write(&stplugin_suffixed, b"lua").unwrap();
+        fs::write(&manifest_suffixed, b"manifest").unwrap();
+        fs::write(&root_manifest, b"manifest").unwrap();
+
+        let receipt = remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string())).unwrap();
+        assert_eq!(receipt.steam_files_removed, 4);
+        assert!(!suffixed_lua.exists());
+        assert!(!stplugin_suffixed.exists());
+        assert!(!manifest_suffixed.exists());
+        assert!(!root_manifest.exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
 }

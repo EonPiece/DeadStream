@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Download, Plus, Home, Search, Library, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart, LoaderCircle } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { ChevronLeft, ChevronRight, Sidebar, ChevronUp, ChevronDown, Settings, Play, Square, Download, Plus, Home, Search, Library, Check, X, Minus, Copy, MoreHorizontal, Clock3, Tags, Heart, LoaderCircle, FolderOpen } from 'lucide-react';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import steamGridDbArt from './steamgriddb-art.json';
@@ -100,17 +101,20 @@ const LibraryActionButton = ({ game, isInLibrary, onToggle, compact = false }) =
     window.clearTimeout(timersRef.current.reset);
   }, []);
 
-  const handleClick = () => {
+  const handleClick = async () => {
     if (isBusy) return;
     window.clearTimeout(timersRef.current.action);
     window.clearTimeout(timersRef.current.reset);
     const adding = !isInLibrary;
     setActionState(adding ? 'adding' : 'removing');
-    timersRef.current.action = window.setTimeout(() => {
-      onToggle();
+    try {
+      await onToggle?.();
       setActionState(adding ? 'added' : 'removed');
+    } catch {
+      setActionState('idle');
+    } finally {
       timersRef.current.reset = window.setTimeout(() => setActionState('idle'), 1100);
-    }, adding ? 380 : 300);
+    }
   };
 
   const accessibleLabel = visibleState === 'adding'
@@ -241,16 +245,23 @@ const gameMediaUrl = (game, type, apiBaseUrl) => {
   return resolveMediaUrl(game.media?.[key] || mediaRouteFor(routeType, game.appId), apiBaseUrl);
 };
 
-const STEAM_ARTWORK_CACHE_KEY = 'deadsteam:steam-artwork-links:v1';
-const STEAM_ARTWORK_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+// This stores Steam's resolved artwork URLs (the WebView caches image bytes).
+// Bump the key so entries written with the former 30-day lifetime are refreshed.
+const STEAM_ARTWORK_CACHE_KEY = 'deadsteam:steam-artwork-links:v2';
+const STEAM_ARTWORK_CACHE_TTL = 24 * 60 * 60 * 1000;
 const STEAM_ARTWORK_CACHE_LIMIT = 500;
 let steamArtworkCache;
 const steamArtworkRequests = new Map();
 
 const readSteamArtworkCache = () => {
   try {
+    window.localStorage.removeItem('deadsteam:steam-artwork-links:v1');
     const value = JSON.parse(window.localStorage.getItem(STEAM_ARTWORK_CACHE_KEY) || '{}');
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value)
+      .filter(([, entry]) => isFreshSteamArtwork(entry))
+      .sort(([, left], [, right]) => Number(right?.cachedAt) - Number(left?.cachedAt))
+      .slice(0, STEAM_ARTWORK_CACHE_LIMIT));
   } catch {
     return {};
   }
@@ -365,6 +376,171 @@ const handleSteamArtworkError = (event, game, mode, artworkById = {}) => {
   return false;
 };
 
+const ARTWORK_IMAGE_SRC_CACHE_KEY = 'deadsteam:artwork-image-paths:v1';
+const ARTWORK_IMAGE_CACHE_TTL = 24 * 60 * 60 * 1000;
+const readArtworkImageSrcCache = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(ARTWORK_IMAGE_SRC_CACHE_KEY) || '{}');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return new Map();
+    const recent = Object.entries(saved)
+      .filter(([, entry]) => entry?.src && Date.now() - Number(entry.cachedAt) < ARTWORK_IMAGE_CACHE_TTL)
+      .sort(([, left], [, right]) => Number(right?.cachedAt) - Number(left?.cachedAt))
+      .slice(0, 750);
+    return new Map(recent);
+  } catch {
+    return new Map();
+  }
+};
+const artworkImageRequests = new Map();
+const artworkImageSrcCache = readArtworkImageSrcCache();
+let artworkImageCacheSaveTimer = null;
+let artworkCacheClearing = false;
+const flushArtworkImageSrcCache = () => {
+  if (artworkImageCacheSaveTimer !== null) {
+    window.clearTimeout(artworkImageCacheSaveTimer);
+    artworkImageCacheSaveTimer = null;
+  }
+  try {
+    const recent = [...artworkImageSrcCache.entries()]
+      .sort(([, left], [, right]) => Number(right?.cachedAt) - Number(left?.cachedAt))
+      .slice(0, 750);
+    artworkImageSrcCache.clear();
+    recent.forEach(([key, value]) => artworkImageSrcCache.set(key, value));
+    window.localStorage.setItem(ARTWORK_IMAGE_SRC_CACHE_KEY, JSON.stringify(Object.fromEntries(artworkImageSrcCache)));
+  } catch {
+    // Disk artwork remains available even if browser storage is full.
+  }
+};
+const saveArtworkImageSrcCache = () => {
+  if (artworkImageCacheSaveTimer !== null) return;
+  artworkImageCacheSaveTimer = window.setTimeout(flushArtworkImageSrcCache, 180);
+};
+window.addEventListener('pagehide', flushArtworkImageSrcCache);
+const dropArtworkImageSrcCacheForGame = (appId) => {
+  const prefix = `${Number(appId)}:`;
+  for (const key of artworkImageSrcCache.keys()) {
+    if (key.startsWith(prefix)) artworkImageSrcCache.delete(key);
+  }
+  for (const key of artworkImageRequests.keys()) {
+    if (key.startsWith(prefix)) artworkImageRequests.delete(key);
+  }
+  flushArtworkImageSrcCache();
+};
+const forgetArtworkImageSrcCache = (key) => {
+  artworkImageSrcCache.delete(key);
+  flushArtworkImageSrcCache();
+};
+const removeCachedArtworkForGame = async (appId) => {
+  const prefix = `${Number(appId)}:`;
+  const pendingRequests = [...artworkImageRequests.entries()]
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([, request]) => request);
+  await Promise.allSettled(pendingRequests);
+  const removed = await invoke('remove_artwork_cache_for_game', { appId: Number(appId) });
+  dropArtworkImageSrcCacheForGame(appId);
+  return removed;
+};
+const fetchCachedArtworkImage = (appId, kind, sourceUrl) => {
+  if (artworkCacheClearing) return Promise.resolve(sourceUrl);
+  const key = `${appId}:${kind}:${sourceUrl}`;
+  const cached = artworkImageSrcCache.get(key);
+  if (cached?.src && Date.now() - Number(cached.cachedAt) < ARTWORK_IMAGE_CACHE_TTL) return Promise.resolve(cached.src);
+  if (artworkImageRequests.has(key)) return artworkImageRequests.get(key);
+  const request = invoke('cache_artwork_image', {
+    appId: Number(appId),
+    kind,
+    sourceUrl,
+  })
+    .then((path) => {
+      const cachedUrl = `${convertFileSrc(path)}?v=${Date.now()}`;
+      artworkImageSrcCache.set(key, { src: cachedUrl, cachedAt: Date.now() });
+      saveArtworkImageSrcCache();
+      return cachedUrl;
+    })
+    .finally(() => artworkImageRequests.delete(key));
+  artworkImageRequests.set(key, request);
+  return request;
+};
+
+const CachedArtworkImage = ({ appId, kind, sourceUrl, ...imageProps }) => {
+  const imageRef = useRef(null);
+  const [shouldLoad, setShouldLoad] = useState(imageProps.loading === 'eager');
+  const requestKey = `${appId}:${kind}:${sourceUrl}`;
+  const [resolvedImage, setResolvedImage] = useState(() => ({ key: requestKey, src: artworkImageSrcCache.get(requestKey)?.src || '' }));
+  const loading = imageProps.loading || 'lazy';
+
+  useEffect(() => {
+    if (!sourceUrl) return undefined;
+    if (loading !== 'lazy' || !('IntersectionObserver' in window)) {
+      setShouldLoad(true);
+      return undefined;
+    }
+
+    setShouldLoad(false);
+    const image = imageRef.current;
+    if (!image) {
+      setShouldLoad(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setShouldLoad(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '180px 0px' });
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, [requestKey, sourceUrl, loading]);
+
+  useEffect(() => {
+    if (!sourceUrl || !shouldLoad) return undefined;
+    const cached = artworkImageSrcCache.get(requestKey);
+    if (cached?.src) {
+      setResolvedImage({ key: requestKey, src: cached.src });
+      if (Date.now() - Number(cached.cachedAt) < ARTWORK_IMAGE_CACHE_TTL) return undefined;
+    }
+    let active = true;
+    const useImage = (src) => {
+      if (!active) return;
+      const currentImage = imageRef.current;
+      // Keep an already visible image in place. The local file is recorded for
+      // the next mount, while this card avoids a remote-to-local source flash.
+      if (!currentImage?.complete || currentImage.naturalWidth === 0) {
+        setResolvedImage({ key: requestKey, src });
+      }
+    };
+
+    if (!window.__TAURI_INTERNALS__) {
+      useImage(sourceUrl);
+      return () => { active = false; };
+    }
+
+    fetchCachedArtworkImage(appId, kind, sourceUrl)
+      .catch(() => sourceUrl)
+      .then(useImage);
+
+    return () => { active = false; };
+  }, [appId, kind, requestKey, shouldLoad, sourceUrl]);
+
+  const { style, onError, ...props } = imageProps;
+  const src = resolvedImage.key === requestKey && resolvedImage.src
+    ? resolvedImage.src
+    : (artworkImageSrcCache.get(requestKey)?.src || sourceUrl || '');
+  return (
+    <img
+      {...props}
+      ref={imageRef}
+      src={src || undefined}
+      style={style}
+      loading={loading}
+      onError={(event) => {
+        forgetArtworkImageSrcCache(requestKey);
+        onError?.(event);
+      }}
+    />
+  );
+};
+
 const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, className, fallbackClassName, alt, loading = 'lazy', decoding = 'async' }) => {
   const [imageState, setImageState] = useState({ key: '', stage: 'steam' });
   const imageUrl = steamArtworkUrl(game, mode, artworkById);
@@ -395,14 +571,14 @@ const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, className, fal
     };
     return (
       <div aria-label={alt} role="img" className={`pointer-events-none overflow-hidden bg-[#101112] ${fallbackClassName || ''}`}>
-        <img key={`backdrop:${fallbackUrl}`} src={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-2xl" />
-        <img key={`cover:${fallbackUrl}`} src={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 z-[1] h-full w-full object-contain" />
+        <CachedArtworkImage key={`backdrop:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-2xl" />
+        <CachedArtworkImage key={`cover:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 z-[1] h-full w-full object-contain" />
       </div>
     );
   }
 
   const src = stage === 'api' ? apiUrl : imageUrl;
-  return <img key={`${stage}:${src}`} src={src} onLoad={handleSteamArtworkLoad} onError={handleError} alt={alt} loading={loading} decoding={decoding} className={className} />;
+  return <CachedArtworkImage key={`${stage}:${src}`} appId={game.appId} kind={mode} sourceUrl={src} onLoad={handleSteamArtworkLoad} onError={handleError} alt={alt} loading={loading} decoding={decoding} className={className} />;
 };
 
 const FALLBACK_GAMES = [
@@ -546,16 +722,6 @@ const loadBackendApiUrl = () => {
   }
   return 'http://127.0.0.1:3000';
 };
-const HOME_HERO_CACHE_KEY = 'deadsteam:home-hero-manifest';
-const loadCachedHomeHeroes = () => {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(HOME_HERO_CACHE_KEY) || '[]');
-    if (!Array.isArray(saved)) return [];
-    return saved.filter((game) => isValidGameId(game?.appId) && typeof game.name === 'string' && typeof game.description === 'string');
-  } catch {
-    return [];
-  }
-};
 const loadBooleanPreference = (key, fallback = false) => {
   try {
     const stored = window.localStorage.getItem(key);
@@ -673,6 +839,14 @@ const initialSteamScanStatus = () => {
   return cached?.steamFound ? 'cached' : 'loading';
 };
 
+const loadCustomSteamFolder = () => {
+  try {
+    return window.localStorage.getItem('deadsteam:custom-steam-folder') || '';
+  } catch {
+    return '';
+  }
+};
+
 const loadLastPlayedAt = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
@@ -700,6 +874,7 @@ const useOverlayScrollbar = (scrollRef) => {
   const trackRef = useRef(null);
   const thumbRef = useRef(null);
   const metricsRef = useRef({ hasOverflow: false, thumbHeight: 0 });
+  const stopDraggingRef = useRef(null);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -763,6 +938,7 @@ const useOverlayScrollbar = (scrollRef) => {
       element.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", scheduleResizeMeasure);
       resizeObserver.disconnect();
+      stopDraggingRef.current?.();
       window.clearTimeout(hideTimer);
       window.clearTimeout(resizeMeasureTimer);
       window.cancelAnimationFrame(measureFrame);
@@ -786,7 +962,10 @@ const useOverlayScrollbar = (scrollRef) => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      if (stopDraggingRef.current === onPointerUp) stopDraggingRef.current = null;
     };
+    stopDraggingRef.current?.();
+    stopDraggingRef.current = onPointerUp;
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp, { once: true });
     window.addEventListener("pointercancel", onPointerUp, { once: true });
@@ -828,9 +1007,12 @@ const normalizeApiGameItems = (items, localGames = []) => {
   });
 };
 
-const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false }) => {
+const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, isActive = true }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const catalogApiUrlRef = useRef(backendApiUrl);
   const [searchQuery, setSearchQuery] = useState("");
   const [remoteGames, setRemoteGames] = useState([]);
   const [apiCatalogItems, setApiCatalogItems] = useState(null);
@@ -840,8 +1022,11 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
 
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
-    setApiCatalogItems(null);
-    setCatalogLoadStatus('loading');
+    if (catalogApiUrlRef.current !== backendApiUrl) {
+      catalogApiUrlRef.current = backendApiUrl;
+      setApiCatalogItems(null);
+      setCatalogLoadStatus('loading');
+    }
     let requestController = null;
     const loadCatalog = () => {
       requestController?.abort();
@@ -870,9 +1055,9 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
         });
     };
     const refreshWhenVisible = () => {
-      if (document.visibilityState !== 'hidden') loadCatalog();
+      if (isActiveRef.current && document.visibilityState !== 'hidden') loadCatalog();
     };
-    loadCatalog();
+    if (isActive) loadCatalog();
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
@@ -881,7 +1066,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [backendApiUrl]);
+  }, [backendApiUrl, isActive]);
 
   const apiCatalogGames = useMemo(
     () => Array.isArray(apiCatalogItems) ? normalizeApiGameItems(apiCatalogItems, featuredGames) : [],
@@ -891,6 +1076,7 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
   useEffect(() => {
     const query = searchQuery.trim();
     const requestId = ++searchRequestId.current;
+    if (!isActive) return undefined;
     if (query.length < 2) {
       setRemoteGames([]);
       setCatalogStatus('idle');
@@ -924,13 +1110,13 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
           setCatalogStatus('offline');
         }
       }
-    }, 120);
+    }, 220);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [isActive, searchQuery]);
 
   // The API supplies only the default catalogue. Entered queries use Steam's
   // store search command and do not query the DeadSteam API.
@@ -1039,14 +1225,16 @@ const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApi
   );
 };
 
-const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true }) => {
+const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
   const [activeRecentGame, setActiveRecentGame] = useState(null);
-  const [heroManifest, setHeroManifest] = useState(loadCachedHomeHeroes);
+  const [heroManifest, setHeroManifest] = useState([]);
   const pageScrollRef = useRef(null);
   const carouselRef = useRef(null);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const recentGames = steamRecentGames.slice(0, 6);
   const steamArtwork = useSteamArtwork(recentGames);
@@ -1075,6 +1263,7 @@ const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScan
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
     let requestController = null;
+    try { window.localStorage.removeItem('deadsteam:home-hero-manifest'); } catch { /* Hero content stays API-only. */ }
     const loadHeroes = () => {
       requestController?.abort();
       const controller = new AbortController();
@@ -1094,17 +1283,16 @@ const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScan
           if (!heroes.length) throw new Error('Hero endpoint did not return usable games');
           if (!controller.signal.aborted) {
             setHeroManifest(heroes);
-            try { window.localStorage.setItem(HOME_HERO_CACHE_KEY, JSON.stringify(heroes)); } catch { /* Keep the fresh list for this session. */ }
           }
         })
         .catch(() => {
-          // Continue showing the last manifest cached by the app.
+          // Keep rotating hero content API-only; don't restore a stale local manifest.
         });
     };
     const refreshWhenVisible = () => {
-      if (document.visibilityState !== 'hidden') loadHeroes();
+      if (isActiveRef.current && document.visibilityState !== 'hidden') loadHeroes();
     };
-    loadHeroes();
+    if (isActive) loadHeroes();
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
 
@@ -1113,7 +1301,7 @@ const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScan
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [backendApiUrl]);
+  }, [backendApiUrl, isActive]);
 
   useEffect(() => {
     if (!recentGames.some((game) => game.id === activeRecentGame)) {
@@ -1161,7 +1349,7 @@ const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScan
                 <LibraryActionButton
                   game={game}
                   isInLibrary={libraryGameIds.has(game.appId)}
-                  onToggle={() => onToggleLibrary(game.appId)}
+                  onToggle={() => onToggleLibrary(game)}
                 />
               </div>
             </div>
@@ -1617,7 +1805,24 @@ const LibrarySearchBar = ({ value, onChange }) => {
   );
 };
 
-const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, installedGameIds, runningGameIds, onInstallGame, onToggleRunning, onToggleLibrary, onRemoveGame, onToggleFavorite, steamScanStatus = 'loading', backendApiUrl, sidebarInset = false }) => {
+const LibraryView = ({
+  featuredGames,
+  libraryGameIds,
+  favoriteGameIds,
+  installedGameIds,
+  runningGameIds,
+  onInstallGame,
+  onToggleRunning,
+  onToggleLibrary,
+  onRemoveGame,
+  onToggleFavorite,
+  steamScanStatus = 'loading',
+  backendApiUrl,
+  sidebarInset = false,
+  installingGameIds = new Set(),
+  installError = '',
+  onDismissInstallError,
+}) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
@@ -1642,9 +1847,8 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, installed
     setRemovingAppIds((current) => new Set(current).add(game.appId));
     setRemoveError('');
     try {
-      await onRemoveGame(game.appId);
       if (runningGameIds.has(game.appId)) onToggleRunning(game.appId);
-      onToggleLibrary(game.appId);
+      await onToggleLibrary(game.appId);
     } catch (error) {
       setRemoveError(String(error?.message || error || 'Steam could not remove this game.'));
     } finally {
@@ -1705,6 +1909,12 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, installed
               <button type="button" onClick={() => setRemoveError('')} aria-label="Dismiss removal error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
             </div>
           )}
+          {installError && (
+            <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <span className="min-w-0 break-words">{installError}</span>
+              <button type="button" onClick={() => onDismissInstallError?.()} aria-label="Dismiss installation error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
+            </div>
+          )}
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div>
               <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
@@ -1722,6 +1932,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, installed
               {pageGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
                 const isInstalled = isRunning || installedGameIds.has(game.appId);
+                const isInstalling = installingGameIds?.has(game.appId);
                 const isMenuOpen = openMenuGameId === game.appId;
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
@@ -1754,7 +1965,7 @@ const LibraryView = ({ featuredGames, libraryGameIds, favoriteGameIds, installed
                           ) : (
                             <button
                               type="button"
-                              onClick={() => onInstallGame(game.appId)}
+                              onClick={() => onInstallGame?.(game.appId)}
                               aria-label={`Install ${game.title}`}
                               title={`Install ${game.title}`}
                               className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/20 bg-white/[0.12] px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
@@ -1954,17 +2165,41 @@ const SettingsView = ({
   onStartupPageChange,
   backendApiUrl,
   onBackendApiUrlChange,
+  includeManifests = true,
+  onIncludeManifestsChange,
+  steamDirectory = '',
+  onSteamDirectoryChange,
+  onBrowseSteamDirectory,
+  onAutoDetectSteamDirectory,
+  steamDirectoryStatus = null,
   steamScanStatus,
   steamGameCount,
   steamScanError,
   onRefreshSteamLibrary,
   libraryCount,
   onClearLibrary,
+  onClearArtworkCache,
+  onClearWebviewCache,
   sidebarInset = false,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [cacheAction, setCacheAction] = useState('');
+  const [cacheMessage, setCacheMessage] = useState('');
+
+  const runCacheAction = async (action, callback) => {
+    if (cacheAction) return;
+    setCacheAction(action);
+    setCacheMessage('');
+    try {
+      setCacheMessage(await callback());
+    } catch (error) {
+      setCacheMessage(String(error?.message || error || 'Could not clear the cache.'));
+    } finally {
+      setCacheAction('');
+    }
+  };
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
@@ -2027,8 +2262,74 @@ const SettingsView = ({
             </SettingRow>
           </section>
 
+          <section aria-labelledby="cache-heading" className="mb-8">
+            <h2 id="cache-heading" className="text-base font-semibold text-white">Cache &amp; storage</h2>
+            <SettingRow title="Downloaded game images" description="Remove the local covers and headers DeadSteam saved for your library and search cards. Images download again when needed.">
+              <button
+                type="button"
+                disabled={Boolean(cacheAction)}
+                onClick={() => runCacheAction('artwork', onClearArtworkCache)}
+                className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white disabled:cursor-wait disabled:opacity-50"
+              >{cacheAction === 'artwork' ? 'Clearing…' : 'Clear downloaded images'}</button>
+            </SettingRow>
+            <SettingRow title="WebView cache" description="Clear the WebView’s cached files and site data. DeadSteam’s local settings and library data are restored afterward." last>
+              <button
+                type="button"
+                disabled={Boolean(cacheAction)}
+                onClick={() => runCacheAction('webview', onClearWebviewCache)}
+                className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white disabled:cursor-wait disabled:opacity-50"
+              >{cacheAction === 'webview' ? 'Clearing…' : 'Clear WebView cache'}</button>
+            </SettingRow>
+            {cacheMessage && <p role="status" className="mt-2 text-xs text-gray-400">{cacheMessage}</p>}
+          </section>
+
           <section aria-labelledby="steam-library-heading" className="mb-8">
             <h2 id="steam-library-heading" className="text-base font-semibold text-white">Steam library</h2>
+            <SettingRow
+              title="Steam directory"
+              description="Location of your Steam installation. DeadSteam auto-detects this folder, or you can browse and set it manually."
+            >
+              <div className="flex flex-col gap-2 w-full sm:w-auto">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={steamDirectory}
+                    onChange={(e) => onSteamDirectoryChange?.(e.target.value)}
+                    placeholder="Auto-detected Steam folder"
+                    spellCheck="false"
+                    className="h-9 w-full min-w-56 rounded-md border border-white/10 bg-[#242526] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus-visible:ring-2 focus-visible:ring-white/60 sm:w-72"
+                  />
+                  <button
+                    type="button"
+                    onClick={onBrowseSteamDirectory}
+                    title="Browse for folder"
+                    className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <FolderOpen size={14} />
+                    <span>Browse</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAutoDetectSteamDirectory}
+                    title="Auto-detect Steam folder"
+                    className="inline-flex h-9 flex-shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white"
+                  >
+                    Detect
+                  </button>
+                </div>
+                {steamDirectoryStatus && (
+                  <p role="status" className={`text-xs ${steamDirectoryStatus.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                    {steamDirectoryStatus.message}
+                  </p>
+                )}
+              </div>
+            </SettingRow>
+            <SettingRow
+              title="Include manifests"
+              description="Copy depot manifests when installing games to your Steam library."
+            >
+              <SettingSwitch label="Include manifests" checked={includeManifests} onChange={onIncludeManifestsChange} />
+            </SettingRow>
             <SettingRow
               title="Local Steam sync"
               description="Reads game IDs from Steam’s local files and playtime from this PC’s Steam account config."
@@ -2109,9 +2410,136 @@ const SidebarSettingsButton = ({ active, collapsed, onClick }) => {
   );
 };
 
+const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
+  const [folderPath, setFolderPath] = useState(defaultPath || '');
+  const [error, setError] = useState('');
+  const [isValidating, setIsValidating] = useState(false);
+
+  const handleBrowse = async () => {
+    try {
+      const selected = await invoke('pick_steam_folder');
+      if (selected) {
+        setFolderPath(selected);
+        setError('');
+      }
+    } catch (err) {
+      console.error('Failed to pick folder:', err);
+    }
+  };
+
+  const handleAutoDetect = async () => {
+    try {
+      const detected = await invoke('detect_steam_folder');
+      if (detected) {
+        setFolderPath(detected);
+        setError('');
+      }
+    } catch {
+      setError('Could not auto-detect Steam folder on this PC. Please select it manually.');
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault();
+    if (!folderPath.trim()) {
+      setError('Please enter or select a Steam directory.');
+      return;
+    }
+    setIsValidating(true);
+    setError('');
+    try {
+      const valid = await invoke('validate_steam_folder', { path: folderPath.trim() });
+      await invoke('set_steam_folder_registry', { path: valid }).catch(() => {});
+      await onSave(valid);
+    } catch (err) {
+      setError(String(err?.message || err || 'Invalid Steam installation folder (must contain steamapps and steam.exe).'));
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150">
+      <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#1e1e1e] p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-white">Set Steam Directory</h2>
+            <p className="mt-1 text-xs text-gray-400">
+              DeadSteam needs your Steam installation directory to place game configuration and manifest files.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+              Steam Directory Path
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={folderPath}
+                onChange={(e) => { setFolderPath(e.target.value); setError(''); }}
+                placeholder="C:\Program Files (x86)\Steam"
+                spellCheck="false"
+                className="h-9 w-full rounded-md border border-white/10 bg-[#2b2b2b] px-3 text-xs text-gray-100 outline-none transition-colors hover:border-white/20 focus-visible:ring-2 focus-visible:ring-white/60"
+              />
+              <button
+                type="button"
+                onClick={handleBrowse}
+                className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.08] px-3 text-xs font-medium text-gray-200 transition-colors hover:bg-white/[0.14] hover:text-white"
+              >
+                <FolderOpen size={14} />
+                <span>Browse</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoDetect}
+                className="inline-flex h-9 flex-shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.08] px-3 text-xs font-medium text-gray-200 transition-colors hover:bg-white/[0.14] hover:text-white"
+              >
+                Detect
+              </button>
+            </div>
+            {error && (
+              <p className="mt-2 text-xs text-red-400">{error}</p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/[0.08]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-white/10 px-4 py-2 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isValidating}
+              className="inline-flex items-center gap-1.5 rounded-md bg-white/[0.15] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/[0.22] disabled:cursor-wait disabled:opacity-50"
+            >
+              {isValidating ? <LoaderCircle size={14} className="animate-spin" /> : null}
+              <span>Save &amp; Continue</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
 function MainApp() {
   const [startupPage, setStartupPage] = useState(loadStartupPage);
   const [activeTab, setActiveTab] = useState(loadStartupPage);
+  const [mountedTabs, setMountedTabs] = useState(() => new Set([loadStartupPage()]));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => loadBooleanPreference('deadsteam:compact-sidebar'));
   const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
   const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
@@ -2130,8 +2558,14 @@ function MainApp() {
   const [steamSnapshot, setSteamSnapshot] = useState(loadCachedSteamLibrary);
   const [steamAppDetails, setSteamAppDetails] = useState(loadCachedSteamAppDetails);
   const [steamScanStatus, setSteamScanStatus] = useState(initialSteamScanStatus);
+  const [customSteamFolder, setCustomSteamFolder] = useState(loadCustomSteamFolder);
+  const [steamDirectoryStatus, setSteamDirectoryStatus] = useState(null);
+  const [pendingSteamFolderInstall, setPendingSteamFolderInstall] = useState(null);
   const [steamScanError, setSteamScanError] = useState('');
   const [steamScanRequest, setSteamScanRequest] = useState(0);
+  const [includeManifests, setIncludeManifests] = useState(() => loadBooleanPreference('deadsteam:include-manifests', true));
+  const [installingGameIds, setInstallingGameIds] = useState(() => new Set());
+  const [installError, setInstallError] = useState('');
   const steamLibraryIds = useMemo(() => new Set([
     ...(steamSnapshot?.appIds || []),
     ...(steamSnapshot?.installedAppIds || []),
@@ -2212,6 +2646,7 @@ function MainApp() {
   const resizeStatusTimer = useRef(null);
 
   const navigateToTab = (tab) => {
+    setMountedTabs((current) => current.has(tab) ? current : new Set([...current, tab]));
     setActiveTab(tab);
   };
 
@@ -2361,6 +2796,34 @@ function MainApp() {
   }, [backendApiUrl]);
 
   useEffect(() => {
+    try { window.localStorage.setItem('deadsteam:include-manifests', JSON.stringify(includeManifests)); }
+    catch { /* Keep preference in memory for this session if storage is unavailable. */ }
+  }, [includeManifests]);
+
+  useEffect(() => {
+    try {
+      if (customSteamFolder) {
+        window.localStorage.setItem('deadsteam:custom-steam-folder', customSteamFolder);
+      } else {
+        window.localStorage.removeItem('deadsteam:custom-steam-folder');
+      }
+    } catch { /* Keep preference in memory for this session if storage is unavailable. */ }
+  }, [customSteamFolder]);
+
+  useEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return;
+    if (!customSteamFolder) {
+      invoke('detect_steam_folder')
+        .then((detected) => {
+          if (detected) {
+            setCustomSteamFolder(detected);
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const hasCachedSteamData = Boolean(steamSnapshot?.steamFound);
     if (!window.__TAURI_INTERNALS__) {
@@ -2370,7 +2833,7 @@ function MainApp() {
 
     setSteamScanStatus(hasCachedSteamData ? 'refreshing' : 'loading');
     setSteamScanError('');
-    invoke('scan_steam_library')
+    invoke('scan_steam_library', { steamFolder: customSteamFolder || null })
       .then((payload) => {
         if (!active) return;
         const appIds = Array.isArray(payload?.appIds)
@@ -2410,7 +2873,7 @@ function MainApp() {
       });
 
     return () => { active = false; };
-  }, [steamScanRequest]);
+  }, [steamScanRequest, customSteamFolder]);
 
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
@@ -2419,15 +2882,16 @@ function MainApp() {
       ...(steamSnapshot?.installedAppIds || []),
       ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
       ...(steamSnapshot?.recentGames || []).map((game) => game.appId),
-    ].map(Number).filter(isValidGameId))];
+    ].map(Number).filter(isValidGameId))].filter((appId) => !steamAppDetails[appId]?.name);
     if (!baseUrl || !appIds.length) return undefined;
 
     let active = true;
     const controller = new AbortController();
     const batches = [];
-    for (let index = 0; index < appIds.length; index += 50) batches.push(appIds.slice(index, index + 50));
+    for (let index = 0; index < appIds.length; index += 100) batches.push(appIds.slice(index, index + 100));
 
-    Promise.allSettled(batches.map(async (batch) => {
+    let nextBatchIndex = 0;
+    const fetchBatch = async (batch) => {
       const params = new URLSearchParams({ appIds: batch.join(',') });
       const response = await fetch(`${baseUrl}/api/steam/apps?${params}`, {
         signal: controller.signal,
@@ -2437,7 +2901,22 @@ function MainApp() {
       const payload = await response.json();
       if (payload?.success !== true || !Array.isArray(payload.results)) throw new Error('Steam details service returned invalid data');
       return payload.results;
-    }))
+    };
+    const workers = Array.from({ length: Math.min(2, batches.length) }, async () => {
+      const results = [];
+      while (active && nextBatchIndex < batches.length) {
+        const batch = batches[nextBatchIndex++];
+        try {
+          results.push(...await fetchBatch(batch));
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          console.warn('Unable to resolve a Steam details batch:', error);
+        }
+      }
+      return results;
+    });
+
+    Promise.allSettled(workers)
       .then((outcomes) => {
         if (!active) return;
         const results = outcomes.flatMap((outcome) => outcome.status === 'fulfilled' ? outcome.value : []);
@@ -2473,15 +2952,64 @@ function MainApp() {
     });
     if (isLaunching) setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
   };
-  const installGame = (appId) => {
-    setInstalledGameIds((current) => new Set(current).add(Number(appId)));
+  const installGame = (_appId) => {
+    // Currently reserved for a different function; does nothing for now.
   };
+  const handleSteamDirectoryChange = async (value) => {
+    const trimmed = (value || '').trim();
+    setCustomSteamFolder(trimmed);
+    if (!trimmed) {
+      setSteamDirectoryStatus(null);
+      setSteamScanRequest((r) => r + 1);
+      return;
+    }
+    if (window.__TAURI_INTERNALS__) {
+      try {
+        const canonical = await invoke('validate_steam_folder', { path: trimmed });
+        setCustomSteamFolder(canonical);
+        invoke('set_steam_folder_registry', { path: canonical }).catch(() => {});
+        setSteamDirectoryStatus({ isError: false, message: `Valid Steam folder: ${canonical}` });
+        setSteamScanRequest((r) => r + 1);
+      } catch (err) {
+        setSteamDirectoryStatus({ isError: true, message: String(err?.message || err || 'Invalid Steam installation.') });
+      }
+    }
+  };
+
+  const handleBrowseSteamDirectory = async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      const selected = await invoke('pick_steam_folder');
+      if (selected) {
+        await handleSteamDirectoryChange(selected);
+      }
+    } catch (err) {
+      console.error('Failed to browse folder:', err);
+    }
+  };
+
+  const handleAutoDetectSteamDirectory = async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      const detected = await invoke('detect_steam_folder');
+      if (detected) {
+        setCustomSteamFolder(detected);
+        invoke('set_steam_folder_registry', { path: detected }).catch(() => {});
+        setSteamDirectoryStatus({ isError: false, message: `Auto-detected: ${detected}` });
+        setSteamScanRequest((r) => r + 1);
+      }
+    } catch {
+      setSteamDirectoryStatus({ isError: true, message: 'Could not auto-detect Steam folder on this PC. Please set it manually.' });
+    }
+  };
+
   const removeSteamGame = async (appId) => {
     if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadSteam desktop app.');
     try {
+      await removeCachedArtworkForGame(appId);
       const receipt = await invoke('remove_steam_game', {
         appId: Number(appId),
-        steamFolder: steamSnapshot?.steamRoot || null,
+        steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
       });
       setInstalledGameIds((current) => {
         const next = new Set(current);
@@ -2494,10 +3022,12 @@ function MainApp() {
       setSteamScanRequest((request) => request + 1);
     }
   };
-  const toggleLibrary = (gameOrAppId) => {
+
+  const executeInstall = async (gameOrAppId, targetSteamFolder) => {
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
     const appId = Number(game ? game.appId : gameOrAppId);
     if (!isValidGameId(appId)) return;
+
     if (game && !KNOWN_GAME_IDS.has(appId)) {
       setAdditionalGames((current) => {
         if (current.some((existing) => existing.appId === appId)) return current;
@@ -2505,33 +3035,162 @@ function MainApp() {
         return [savedGame, ...current].slice(0, 250);
       });
     }
-    if (steamLibraryIds.has(appId)) {
-      if (libraryGameIdsForUi.has(appId)) {
-        setHiddenLuaAppIds((current) => new Set(current).add(appId));
+
+    setHiddenLuaAppIds((current) => {
+      const next = new Set(current);
+      next.delete(appId);
+      return next;
+    });
+    setLibraryGameIds((current) => new Set(current).add(appId));
+
+    const effectiveFolder = targetSteamFolder || customSteamFolder || steamSnapshot?.steamRoot || null;
+
+    if (window.__TAURI_INTERNALS__) {
+      try {
+        const receipt = await invoke('install_steam_game', {
+          appId,
+          steamFolder: effectiveFolder,
+          includeManifests: Boolean(includeManifests),
+          backendUrl: backendApiUrl || null,
+        });
+
+        if (receipt && receipt.success) {
+          setInstalledGameIds((current) => new Set(current).add(appId));
+        }
+      } catch (err) {
+        console.error('Failed to download and install game files:', err);
         setLibraryGameIds((current) => {
           const next = new Set(current);
           next.delete(appId);
           return next;
         });
-      } else {
         setHiddenLuaAppIds((current) => {
-          const next = new Set(current);
-          next.delete(appId);
+          const next = new Set(current).add(appId);
+          try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...next])); } catch {}
           return next;
         });
+        throw err;
+      } finally {
+        setSteamScanRequest((request) => request + 1);
       }
+    } else {
+      setInstalledGameIds((current) => new Set(current).add(appId));
+    }
+  };
+
+  const toggleLibrary = async (gameOrAppId) => {
+    const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
+    const appId = Number(game ? game.appId : gameOrAppId);
+    if (!isValidGameId(appId)) return;
+
+    const isInLibrary = libraryGameIdsForUi.has(appId);
+
+    if (isInLibrary) {
+      // Removing: delete files and remove from library
+      if (window.__TAURI_INTERNALS__) {
+        await removeSteamGame(appId);
+      }
+      setHiddenLuaAppIds((current) => {
+        const next = new Set(current).add(appId);
+        try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...next])); } catch {}
+        return next;
+      });
+      setLibraryGameIds((current) => {
+        const next = new Set(current);
+        next.delete(appId);
+        return next;
+      });
+      setInstalledGameIds((current) => {
+        const next = new Set(current);
+        next.delete(appId);
+        return next;
+      });
+      setSteamScanRequest((request) => request + 1);
       return;
     }
-    setLibraryGameIds((current) => {
-      const next = new Set(current);
-      if (next.has(appId)) next.delete(appId);
-      else next.add(appId);
-      return next;
-    });
+
+    // Adding: check if we have a valid Steam folder or can autodetect it
+    let targetFolder = customSteamFolder || steamSnapshot?.steamRoot;
+    if (window.__TAURI_INTERNALS__) {
+      let folderValid = false;
+      if (targetFolder) {
+        try {
+          const valid = await invoke('validate_steam_folder', { path: targetFolder });
+          targetFolder = valid;
+          folderValid = true;
+        } catch {
+          folderValid = false;
+        }
+      }
+
+      if (!folderValid) {
+        // Try autodetecting
+        try {
+          const detected = await invoke('detect_steam_folder');
+          if (detected) {
+            targetFolder = detected;
+            setCustomSteamFolder(detected);
+            folderValid = true;
+          }
+        } catch {
+          folderValid = false;
+        }
+      }
+
+      if (!folderValid) {
+        // Cannot autodetect: ask user to set Steam directory!
+        setPendingSteamFolderInstall(game || appId);
+        return;
+      }
+    }
+
+    await executeInstall(game || appId, targetFolder);
   };
   const clearLibrary = () => {
     setLibraryGameIds(new Set());
     setHiddenLuaAppIds(new Set(steamLibraryIds));
+  };
+  const clearArtworkCache = async () => {
+    if (!window.__TAURI_INTERNALS__) throw new Error('Artwork cache clearing is available in the desktop app.');
+    artworkCacheClearing = true;
+    try {
+      await Promise.allSettled([...artworkImageRequests.values()]);
+      const removed = await invoke('clear_artwork_cache');
+      steamArtworkCache = {};
+      steamArtworkRequests.clear();
+      artworkImageRequests.clear();
+      artworkImageSrcCache.clear();
+      if (artworkImageCacheSaveTimer !== null) {
+        window.clearTimeout(artworkImageCacheSaveTimer);
+        artworkImageCacheSaveTimer = null;
+      }
+      try { window.localStorage.removeItem(ARTWORK_IMAGE_SRC_CACHE_KEY); } catch { /* The disk cache is still cleared. */ }
+      try { window.localStorage.removeItem(STEAM_ARTWORK_CACHE_KEY); } catch { /* The disk cache is still cleared. */ }
+      setMountedTabs(new Set([activeTab]));
+      return `Cleared ${Number(removed) || 0} cached artwork files.`;
+    } finally {
+      artworkCacheClearing = false;
+    }
+  };
+  const clearWebviewCache = async () => {
+    if (!window.__TAURI_INTERNALS__) throw new Error('WebView cache clearing is available in the desktop app.');
+    const entries = Array.from({ length: window.localStorage.length }, (_, index) => {
+      const key = window.localStorage.key(index);
+      return key === null ? null : [key, window.localStorage.getItem(key)];
+    }).filter(Boolean);
+    let clearError;
+    try {
+      await getCurrentWebview().clearAllBrowsingData();
+    } catch (error) {
+      clearError = error;
+    }
+    try {
+      entries.forEach(([key, value]) => window.localStorage.setItem(key, value));
+    } catch (error) {
+      if (!clearError) clearError = error;
+    }
+    if (clearError) throw clearError;
+    return 'WebView cache cleared. DeadSteam settings and library data were restored.';
   };
   const toggleFavorite = (gameOrAppId) => {
     const appId = Number(typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId.appId : gameOrAppId);
@@ -2710,72 +3369,111 @@ function MainApp() {
       <main className={`relative z-10 flex-1 h-full min-w-0 overflow-hidden ${frostedSidebar ? 'absolute inset-0 w-full' : ''}`}>
 
         <div className="window-stage absolute inset-0 z-0">
-          {activeTab === 'home' && (
-            <HomeView
-              featuredGames={featuredGames}
-              recentGames={steamRecentGames}
-              steamScanStatus={steamScanStatus}
-              newsItems={newsItems}
-              runningGameIds={runningGameIds}
-              onToggleRunning={toggleRunning}
-              libraryGameIds={libraryGameIdsForUi}
-              onToggleLibrary={toggleLibrary}
-              backendApiUrl={backendApiUrl}
-              sidebarInset={frostedSidebar}
-              autoRotate={autoRotate}
-            />
+          {mountedTabs.has('home') && (
+            <div className={activeTab === 'home' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'home'} inert={activeTab !== 'home'}>
+              <HomeView
+                featuredGames={featuredGames}
+                recentGames={steamRecentGames}
+                steamScanStatus={steamScanStatus}
+                newsItems={newsItems}
+                runningGameIds={runningGameIds}
+                onToggleRunning={toggleRunning}
+                libraryGameIds={libraryGameIdsForUi}
+                onToggleLibrary={toggleLibrary}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+                autoRotate={autoRotate && activeTab === 'home'}
+                isActive={activeTab === 'home'}
+              />
+            </div>
           )}
-          {activeTab === 'search' && (
-            <SearchView
-              featuredGames={featuredGames}
-              libraryGameIds={libraryGameIdsForUi}
-              onToggleLibrary={toggleLibrary}
-              backendApiUrl={backendApiUrl}
-              sidebarInset={frostedSidebar}
-            />
+          {mountedTabs.has('search') && (
+            <div className={activeTab === 'search' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'search'} inert={activeTab !== 'search'}>
+              <SearchView
+                featuredGames={featuredGames}
+                libraryGameIds={libraryGameIdsForUi}
+                onToggleLibrary={toggleLibrary}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+                isActive={activeTab === 'search'}
+              />
+            </div>
           )}
-          {activeTab === 'library' && (
-            <LibraryView
-              featuredGames={libraryCatalogGames}
-              libraryGameIds={libraryGameIdsForUi}
-              favoriteGameIds={favoriteGameIds}
-              installedGameIds={installedGameIds}
-              runningGameIds={runningGameIds}
-              onInstallGame={installGame}
-              onToggleRunning={toggleRunning}
-              onToggleLibrary={toggleLibrary}
-              onRemoveGame={removeSteamGame}
-              onToggleFavorite={toggleFavorite}
-              steamScanStatus={steamScanStatus}
-              backendApiUrl={backendApiUrl}
-              sidebarInset={frostedSidebar}
-            />
+          {mountedTabs.has('library') && (
+            <div className={activeTab === 'library' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'library'} inert={activeTab !== 'library'}>
+              <LibraryView
+                featuredGames={libraryCatalogGames}
+                libraryGameIds={libraryGameIdsForUi}
+                favoriteGameIds={favoriteGameIds}
+                installedGameIds={installedGameIds}
+                runningGameIds={runningGameIds}
+                installingGameIds={installingGameIds}
+                installError={installError}
+                onDismissInstallError={() => setInstallError('')}
+                onInstallGame={installGame}
+                onToggleRunning={toggleRunning}
+                onToggleLibrary={toggleLibrary}
+                onRemoveGame={removeSteamGame}
+                onToggleFavorite={toggleFavorite}
+                steamScanStatus={steamScanStatus}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+              />
+            </div>
           )}
-          {activeTab === 'downloads' && <DownloadsView sidebarInset={frostedSidebar} />}
-          {activeTab === 'settings' && (
-            <SettingsView
-              frostedSidebar={frostedSidebar}
-              onFrostedSidebarChange={setFrostedSidebar}
-              sidebarCollapsed={isSidebarCollapsed}
-              onSidebarCollapsedChange={setIsSidebarCollapsed}
-              autoRotate={autoRotate}
-              onAutoRotateChange={setAutoRotate}
-              reduceMotion={reduceMotion}
-              onReduceMotionChange={setReduceMotion}
-              startupPage={startupPage}
-              onStartupPageChange={setStartupPage}
-              backendApiUrl={backendApiUrl}
-              onBackendApiUrlChange={setBackendApiUrl}
-              steamScanStatus={steamScanStatus}
-              steamGameCount={steamLibraryGames.length}
-              steamScanError={steamScanError}
-              onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
-              libraryCount={libraryGameIdsForUi.size}
-              onClearLibrary={clearLibrary}
-              sidebarInset={frostedSidebar}
-            />
+          {mountedTabs.has('downloads') && (
+            <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
+              <DownloadsView sidebarInset={frostedSidebar} />
+            </div>
+          )}
+          {mountedTabs.has('settings') && (
+            <div className={activeTab === 'settings' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'settings'} inert={activeTab !== 'settings'}>
+              <SettingsView
+                frostedSidebar={frostedSidebar}
+                onFrostedSidebarChange={setFrostedSidebar}
+                sidebarCollapsed={isSidebarCollapsed}
+                onSidebarCollapsedChange={setIsSidebarCollapsed}
+                autoRotate={autoRotate}
+                onAutoRotateChange={setAutoRotate}
+                reduceMotion={reduceMotion}
+                onReduceMotionChange={setReduceMotion}
+                startupPage={startupPage}
+                onStartupPageChange={setStartupPage}
+                backendApiUrl={backendApiUrl}
+                onBackendApiUrlChange={setBackendApiUrl}
+                includeManifests={includeManifests}
+                onIncludeManifestsChange={setIncludeManifests}
+                steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
+                onSteamDirectoryChange={handleSteamDirectoryChange}
+                onBrowseSteamDirectory={handleBrowseSteamDirectory}
+                onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
+                steamDirectoryStatus={steamDirectoryStatus}
+                steamScanStatus={steamScanStatus}
+                steamGameCount={steamLibraryGames.length}
+                steamScanError={steamScanError}
+                onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
+                libraryCount={libraryGameIdsForUi.size}
+                onClearLibrary={clearLibrary}
+                onClearArtworkCache={clearArtworkCache}
+                onClearWebviewCache={clearWebviewCache}
+                sidebarInset={frostedSidebar}
+              />
+            </div>
           )}
         </div>
+
+        {pendingSteamFolderInstall && (
+          <SetSteamFolderModal
+            defaultPath={customSteamFolder || steamSnapshot?.steamRoot || 'C:\\Program Files (x86)\\Steam'}
+            onClose={() => setPendingSteamFolderInstall(null)}
+            onSave={async (folderPath) => {
+              setCustomSteamFolder(folderPath);
+              const gameToInstall = pendingSteamFolderInstall;
+              setPendingSteamFolderInstall(null);
+              await executeInstall(gameToInstall, folderPath);
+            }}
+          />
+        )}
         
         {/* In-app Window Controls */}
         <div className="absolute top-0 right-0 z-50 flex items-center">
