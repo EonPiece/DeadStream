@@ -1,0 +1,357 @@
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Heart, Minus, Play, Sidebar, Square, X } from 'lucide-react';
+import { typeClass } from '../components/ui/Button';
+import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
+import { SearchView } from '../views/SearchView';
+import { HomeView } from '../views/HomeView';
+import { SidebarNavigation } from '../components/sidebar/SidebarNavigation';
+import { DownloadsView } from '../views/DownloadsView';
+import { LibraryView } from '../views/LibraryView';
+import { SettingsView } from '../views/SettingsView';
+import { SidebarSettingsButton } from '../components/sidebar/SidebarSettingsButton';
+import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
+
+export default function AppShell({
+  activeTab,
+  appRootRef,
+  autoRotate,
+  backendApiUrl,
+  clearArtworkCache,
+  clearLibrary,
+  clearWebviewCache,
+  closeWindow,
+  customSteamFolder,
+  executeInstall,
+  favoriteGameIds,
+  favoriteGames,
+  featuredGames,
+  frostedSidebar,
+  handleAutoDetectSteamDirectory,
+  handleBrowseSteamDirectory,
+  handleSteamDirectoryChange,
+  includeManifests,
+  installError,
+  installGame,
+  installedGameIds,
+  installingGameIds,
+  isCompactWindow,
+  isMaximized,
+  isSidebarCollapsed,
+  libraryCatalogGames,
+  libraryGameIdsForUi,
+  minimizeWindow,
+  mountedTabs,
+  navigateToTab,
+  newsItems,
+  pendingSteamFolderInstall,
+  reduceMotion,
+  removeSteamGame,
+  resizeHandles,
+  runningGameIds,
+  setAutoRotate,
+  setBackendApiUrl,
+  setCustomSteamFolder,
+  setFrostedSidebar,
+  setIncludeManifests,
+  setInstallError,
+  setIsSidebarCollapsed,
+  setPendingSteamFolderInstall,
+  setReduceMotion,
+  setStartupPage,
+  setSteamScanRequest,
+  sidebarCollapsed,
+  startWindowResize,
+  startupPage,
+  steamDirectoryStatus,
+  steamLibraryGames,
+  steamRecentGames,
+  steamScanError,
+  steamScanStatus,
+  steamSnapshot,
+  toggleFavorite,
+  toggleLibrary,
+  toggleMaximize,
+  toggleRunning,
+}) {
+  return (
+    // Background colors inverted: Main is #161616, Sidebar is #2F3030
+    <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans ${frostedSidebar ? 'has-frosted-sidebar' : ''}`}>
+      <div
+        data-tauri-drag-region
+        onDoubleClick={toggleMaximize}
+        aria-hidden="true"
+        style={{ left: sidebarCollapsed ? "72px" : "256px" }}
+        className="absolute right-[144px] top-0 z-40 h-10 cursor-move"
+      />
+
+      {/* Sidebar - Now collapsible */}
+      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out ${frostedSidebar ? 'app-sidebar-glass absolute inset-y-0 left-0 z-30 border-white/15' : 'relative z-20 bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
+
+        {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
+        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-1.5 animate-in fade-in duration-150">
+              <button className="text-gray-400 hover:text-white transition-colors">
+                <ChevronLeft size={20} strokeWidth={2.5} />
+              </button>
+              <button className="text-gray-400 hover:text-white transition-colors">
+                <ChevronRight size={20} strokeWidth={2.5} />
+              </button>
+            </div>
+          )}
+
+          <button
+            onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            disabled={isCompactWindow}
+            title={isCompactWindow ? 'Widen the window to expand the sidebar' : undefined}
+            className="text-gray-400 hover:text-white transition-colors flex-shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Sidebar size={18} strokeWidth={2.5} />
+          </button>
+        </div>
+
+        {/* DeadSteam Logo & Profile Switcher */}
+        <div className={`flex items-center mb-4 h-12 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
+
+          {/* Left Aligned: Logo & Title */}
+          <div className="flex items-center gap-0.5">
+            <img
+              src="/deadsteam-logo.png"
+              alt="DeadSteam emblem"
+              className="w-7 h-7 object-contain flex-shrink-0"
+            />
+            {!sidebarCollapsed && (
+              <span className={`${typeClass("subtitle")} text-white tracking-tight -ml-1 animate-in fade-in duration-150`}>
+                DeadSteam
+              </span>
+            )}
+          </div>
+
+          {/* Right Aligned: Profile Switcher */}
+          {!sidebarCollapsed && (
+            <button
+              aria-label="Profile switcher"
+              className="flex items-center gap-2 hover:bg-white/5 p-1 -mr-1 rounded-md transition-colors animate-in fade-in duration-150"
+            >
+              <img
+                src="https://cdn.discordapp.com/avatars/607399373638205450/cfe64d8529cd1313f8894724d7493016.png?size=64"
+                alt="Profile"
+                decoding="async"
+                className="w-6 h-6 rounded-full object-cover"
+              />
+              <div className="flex flex-col items-center justify-center gap-[2px]">
+                <ChevronUp size={10} strokeWidth={3} className="text-gray-400" />
+                <ChevronDown size={10} strokeWidth={3} className="text-gray-400" />
+              </div>
+            </button>
+          )}
+        </div>
+
+        {/* Navigation hover updates stay inside this small component instead of rerendering the whole app. */}
+        <SidebarNavigation activeTab={activeTab} setActiveTab={navigateToTab} sidebarCollapsed={sidebarCollapsed} />
+
+        {/* Content Below Nav */}
+        <div className="flex-1 px-3 overflow-hidden">
+          {/* Separator */}
+          <div className="py-2.5 -mx-3">
+            <div className="h-px bg-white/5 w-full"></div>
+          </div>
+
+          {/* Favorites */}
+          <div className="flex flex-col mt-1 overflow-hidden whitespace-nowrap">
+            {!sidebarCollapsed && (
+              <span className={`px-3 ${typeClass("caption", "compact")} font-medium text-gray-400 mb-2 animate-in fade-in duration-150`}>
+                Favorites
+              </span>
+            )}
+            {favoriteGames.length ? (
+              <div className="flex max-h-[38vh] flex-col gap-1 overflow-y-auto overscroll-contain">
+                {favoriteGames.map((game) => {
+                  const isRunning = runningGameIds.has(game.appId);
+                  return (
+                    <div key={game.appId} title={game.title} className={`w-full flex min-w-0 items-center rounded-lg transition-colors group hover:bg-white/10 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}>
+                      <img
+                        src={gameMediaUrl(game, 'steam-poster', backendApiUrl)}
+                        onError={(event) => handleGameImageError(event, game, 'steam-poster', backendApiUrl)}
+                        alt={game.title}
+                        className={`rounded-md object-cover shadow-sm transition-[width,height,filter] duration-150 flex-shrink-0 group-hover:brightness-110 ${sidebarCollapsed ? 'w-10 h-10' : 'w-12 h-16'}`}
+                      />
+                      {!sidebarCollapsed && (
+                        <>
+                          <div className="flex min-w-0 flex-1 flex-col overflow-hidden animate-in fade-in duration-150">
+                            <span className={`${typeClass("caption")} truncate text-gray-300 transition-colors group-hover:text-white`}>{game.title}</span>
+                            <span className={`${typeClass("micro")} mt-0.5 truncate ${isRunning ? 'font-semibold text-[#98E650]' : 'text-gray-400'}`}>
+                              {isRunning ? 'Running' : game.playtime || 'No playtime recorded'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleRunning(game.appId)}
+                            className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors ${isRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'text-gray-400 hover:bg-white/20 group-hover:text-white'}`}
+                            aria-label={`${isRunning ? 'Stop' : 'Start'} ${game.title}`}
+                          >
+                            {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className={`flex items-center text-gray-500 ${sidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'}`}>
+                <Heart size={sidebarCollapsed ? 18 : 16} />
+                {!sidebarCollapsed && <span className="text-xs">Favorite a game to pin it here.</span>}
+              </div>
+            )}
+          </div>
+
+        </div>
+
+        {/* Fixed Bottom Settings */}
+        <div className="w-full flex flex-col mt-auto pb-2 overflow-hidden whitespace-nowrap">
+          <div className="h-px bg-white/5 w-full mb-2"></div>
+          <SidebarSettingsButton active={activeTab === 'settings'} collapsed={sidebarCollapsed} onClick={() => navigateToTab('settings')} />
+        </div>
+
+      </aside>
+
+      {/* Main Content Area */}
+      <main className={`relative z-10 flex-1 h-full min-w-0 overflow-hidden ${frostedSidebar ? 'absolute inset-0 w-full' : ''}`}>
+
+        <div className="window-stage absolute inset-0 z-0">
+          {mountedTabs.has('home') && (
+            <div className={activeTab === 'home' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'home'} inert={activeTab !== 'home'}>
+              <HomeView
+                featuredGames={featuredGames}
+                recentGames={steamRecentGames}
+                steamScanStatus={steamScanStatus}
+                newsItems={newsItems}
+                runningGameIds={runningGameIds}
+                onToggleRunning={toggleRunning}
+                libraryGameIds={libraryGameIdsForUi}
+                onToggleLibrary={toggleLibrary}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+                autoRotate={autoRotate && activeTab === 'home'}
+                isActive={activeTab === 'home'}
+              />
+            </div>
+          )}
+          {mountedTabs.has('search') && (
+            <div className={activeTab === 'search' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'search'} inert={activeTab !== 'search'}>
+              <SearchView
+                featuredGames={featuredGames}
+                libraryGameIds={libraryGameIdsForUi}
+                onToggleLibrary={toggleLibrary}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+                isActive={activeTab === 'search'}
+              />
+            </div>
+          )}
+          {mountedTabs.has('library') && (
+            <div className={activeTab === 'library' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'library'} inert={activeTab !== 'library'}>
+              <LibraryView
+                featuredGames={libraryCatalogGames}
+                libraryGameIds={libraryGameIdsForUi}
+                favoriteGameIds={favoriteGameIds}
+                installedGameIds={installedGameIds}
+                runningGameIds={runningGameIds}
+                installingGameIds={installingGameIds}
+                installError={installError}
+                onDismissInstallError={() => setInstallError('')}
+                onInstallGame={installGame}
+                onToggleRunning={toggleRunning}
+                onToggleLibrary={toggleLibrary}
+                onRemoveGame={removeSteamGame}
+                onToggleFavorite={toggleFavorite}
+                steamScanStatus={steamScanStatus}
+                backendApiUrl={backendApiUrl}
+                sidebarInset={frostedSidebar}
+              />
+            </div>
+          )}
+          {mountedTabs.has('downloads') && (
+            <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
+              <DownloadsView sidebarInset={frostedSidebar} />
+            </div>
+          )}
+          {mountedTabs.has('settings') && (
+            <div className={activeTab === 'settings' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'settings'} inert={activeTab !== 'settings'}>
+              <SettingsView
+                frostedSidebar={frostedSidebar}
+                onFrostedSidebarChange={setFrostedSidebar}
+                sidebarCollapsed={isSidebarCollapsed}
+                onSidebarCollapsedChange={setIsSidebarCollapsed}
+                autoRotate={autoRotate}
+                onAutoRotateChange={setAutoRotate}
+                reduceMotion={reduceMotion}
+                onReduceMotionChange={setReduceMotion}
+                startupPage={startupPage}
+                onStartupPageChange={setStartupPage}
+                backendApiUrl={backendApiUrl}
+                onBackendApiUrlChange={setBackendApiUrl}
+                includeManifests={includeManifests}
+                onIncludeManifestsChange={setIncludeManifests}
+                steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
+                onSteamDirectoryChange={handleSteamDirectoryChange}
+                onBrowseSteamDirectory={handleBrowseSteamDirectory}
+                onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
+                steamDirectoryStatus={steamDirectoryStatus}
+                steamScanStatus={steamScanStatus}
+                steamGameCount={steamLibraryGames.length}
+                steamScanError={steamScanError}
+                onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
+                libraryCount={libraryGameIdsForUi.size}
+                onClearLibrary={clearLibrary}
+                onClearArtworkCache={clearArtworkCache}
+                onClearWebviewCache={clearWebviewCache}
+                sidebarInset={frostedSidebar}
+              />
+            </div>
+          )}
+        </div>
+
+        {pendingSteamFolderInstall && (
+          <SetSteamFolderModal
+            defaultPath={customSteamFolder || steamSnapshot?.steamRoot || 'C:\\Program Files (x86)\\Steam'}
+            onClose={() => setPendingSteamFolderInstall(null)}
+            onSave={async (folderPath) => {
+              setCustomSteamFolder(folderPath);
+              const gameToInstall = pendingSteamFolderInstall;
+              setPendingSteamFolderInstall(null);
+              await executeInstall(gameToInstall, folderPath);
+            }}
+          />
+        )}
+
+        {/* In-app Window Controls */}
+        <div className="absolute top-0 right-0 z-50 flex items-center">
+          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
+            <Minus size={16} strokeWidth={2} />
+          </button>
+          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
+            <span className="relative h-4 w-4" aria-hidden="true">
+              <Square size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-75 opacity-0' : 'scale-100 opacity-100'}`} />
+              <Copy size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`} />
+            </span>
+          </button>
+          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
+            <X size={16} strokeWidth={2} />
+          </button>
+        </div>
+
+      </main>
+
+      {!isMaximized && resizeHandles.map(({ direction, edge }) => (
+        <div
+          key={direction}
+          aria-hidden="true"
+          className={`window-resize-handle window-resize-${edge}`}
+          onPointerDown={(event) => startWindowResize(event, direction)}
+        />
+      ))}
+
+    </div>
+  );
+}

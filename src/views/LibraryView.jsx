@@ -1,0 +1,331 @@
+import { useRef, useState, useEffect } from 'react';
+import { ChevronLeft, ChevronRight, Play, Square, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle } from 'lucide-react';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
+import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
+import { typeClass } from '../components/ui/Button';
+import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/LibraryMenu';
+
+export const LibraryView = ({
+  featuredGames,
+  libraryGameIds,
+  favoriteGameIds,
+  installedGameIds,
+  runningGameIds,
+  onInstallGame,
+  onToggleRunning,
+  onToggleLibrary,
+  onRemoveGame,
+  onToggleFavorite,
+  steamScanStatus = 'loading',
+  backendApiUrl,
+  sidebarInset = false,
+  installingGameIds = new Set(),
+  installError = '',
+  onDismissInstallError,
+}) => {
+  const pageScrollRef = useRef(null);
+  const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
+  const [openMenuGameId, setOpenMenuGameId] = useState(null);
+  const [removingAppIds, setRemovingAppIds] = useState(() => new Set());
+  const [removeError, setRemoveError] = useState('');
+  const [librarySearchQuery, setLibrarySearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(0);
+  const allLibraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
+  const normalizedLibrarySearch = librarySearchQuery.trim().toLocaleLowerCase();
+  const filteredLibraryGames = allLibraryGames.filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch));
+  const libraryGames = filteredLibraryGames;
+  const gamesPerPage = 12;
+  const pageCount = Math.ceil(libraryGames.length / gamesPerPage);
+  const pageGames = libraryGames.slice(currentPage * gamesPerPage, (currentPage + 1) * gamesPerPage);
+  const steamArtwork = useSteamArtwork(pageGames);
+
+  useEffect(() => setCurrentPage(0), [normalizedLibrarySearch]);
+  useEffect(() => setCurrentPage((page) => Math.min(page, Math.max(0, pageCount - 1))), [pageCount]);
+
+  const removeGame = async (game) => {
+    if (removingAppIds.has(game.appId)) return;
+    setRemovingAppIds((current) => new Set(current).add(game.appId));
+    setRemoveError('');
+    try {
+      if (runningGameIds.has(game.appId)) onToggleRunning(game.appId);
+      await onToggleLibrary(game.appId);
+    } catch (error) {
+      setRemoveError(String(error?.message || error || 'Steam could not remove this game.'));
+    } finally {
+      setRemovingAppIds((current) => {
+        const next = new Set(current);
+        next.delete(game.appId);
+        return next;
+      });
+    }
+  };
+
+  const openGameManagementWindow = async (game, section = 'general') => {
+    const label = `manage-${game.appId}`;
+    try {
+      const existingWindow = await WebviewWindow.getByLabel(label);
+      if (existingWindow) {
+        await existingWindow.setFocus();
+        return;
+      }
+      const manageWindow = new WebviewWindow(label, {
+        url: `/?window=manage&appId=${game.appId}&section=${section}`,
+        title: `Manage · ${game.title}`,
+        width: 1120,
+        height: 720,
+        minWidth: 900,
+        minHeight: 600,
+        resizable: true,
+        decorations: false,
+        center: true,
+        parent: 'main',
+        transparent: false,
+        shadow: false,
+        backgroundColor: { red: 22, green: 22, blue: 22, alpha: 255 },
+        theme: 'dark',
+      });
+      manageWindow.once('tauri://error', (event) => console.error('Unable to open game management window:', event.payload));
+    } catch (error) {
+      console.error('Unable to open game management window:', error);
+    }
+  };
+
+  useEffect(() => {
+    const dismissOpenMenus = (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('.library-manage-menu')) setOpenMenuGameId(null);
+    };
+    document.addEventListener('pointerdown', dismissOpenMenus);
+    return () => document.removeEventListener('pointerdown', dismissOpenMenus);
+  }, []);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
+      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto overscroll-y-none px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
+        <div className="mx-auto max-w-[1400px]">
+          {removeError && (
+            <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <span className="min-w-0 break-words">{removeError}</span>
+              <button type="button" onClick={() => setRemoveError('')} aria-label="Dismiss removal error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
+            </div>
+          )}
+          {installError && (
+            <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <span className="min-w-0 break-words">{installError}</span>
+              <button type="button" onClick={() => onDismissInstallError?.()} aria-label="Dismiss installation error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
+            </div>
+          )}
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
+            <div>
+              <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
+              <p className="mt-2 text-sm text-gray-400">
+                {normalizedLibrarySearch
+                  ? `${libraryGames.length} of ${allLibraryGames.length} games`
+                  : `${allLibraryGames.length} ${allLibraryGames.length === 1 ? 'game' : 'games'} in your collection`}
+              </p>
+            </div>
+            <LibrarySearchBar value={librarySearchQuery} onChange={setLibrarySearchQuery} />
+          </div>
+
+          {libraryGames.length > 0 ? (
+            <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
+              {pageGames.map((game) => {
+                const isRunning = runningGameIds.has(game.appId);
+                const isInstalled = isRunning || installedGameIds.has(game.appId);
+                const isInstalling = installingGameIds?.has(game.appId);
+                const isMenuOpen = openMenuGameId === game.appId;
+                return (
+                  <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
+                    <div className="relative aspect-video bg-[#111]">
+                      <div className="absolute inset-0 z-0 overflow-hidden rounded-sm">
+                        <SteamArtworkImage
+                          game={game}
+                          mode="header"
+                          artworkById={steamArtwork}
+                          apiBaseUrl={backendApiUrl}
+                          alt={game.title}
+                          className="relative z-0 block h-full w-full object-cover object-center"
+                        />
+                        <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
+                        <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-4 p-4">
+                          <div className="min-w-0">
+                            <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
+                            <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
+                          </div>
+                          {isInstalled ? (
+                            <button
+                              type="button"
+                              onClick={() => onToggleRunning(game.appId)}
+                              aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
+                              title={isRunning ? 'Stop game' : 'Launch game'}
+                              className={`inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-lg backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/10'}`}
+                            >
+                              {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={19} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onInstallGame?.(game.appId)}
+                              aria-label={`Install ${game.title}`}
+                              title={`Install ${game.title}`}
+                              className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/20 bg-white/[0.12] px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                            >
+                              <Download size={15} strokeWidth={2.2} />
+                              <span>INSTALL</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        className="library-manage-menu absolute left-2 top-2 z-40"
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            setOpenMenuGameId(null);
+                            event.currentTarget.querySelector('[data-menu-trigger]')?.focus();
+                          }
+                        }}
+                      >
+                        <button
+                          type="button"
+                          data-menu-trigger
+                          aria-expanded={isMenuOpen}
+                          aria-controls={`library-menu-${game.appId}`}
+                          aria-label={`More options for ${game.title}`}
+                          title="More options"
+                          onClick={() => setOpenMenuGameId(isMenuOpen ? null : game.appId)}
+                          className={`flex h-8 w-8 cursor-pointer items-center justify-center text-gray-100 drop-shadow-md transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
+                        >
+                          <MoreHorizontal size={20} />
+                        </button>
+                        <div
+                          id={`library-menu-${game.appId}`}
+                          data-open={isMenuOpen}
+                          aria-hidden={!isMenuOpen}
+                          inert={!isMenuOpen}
+                          className="library-menu-panel absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50"
+                        >
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'favorite') {
+                              onToggleFavorite(game.appId);
+                              setOpenMenuGameId(null);
+                            } else if (action.id === 'manage') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game);
+                            }
+                          }} actions={[
+                            {
+                              id: 'favorite',
+                              label: favoriteGameIds.has(game.appId) ? 'Remove from Favorites' : 'Add to Favorites',
+                              icon: Heart,
+                              filled: favoriteGameIds.has(game.appId),
+                            },
+                            {
+                              id: 'manage',
+                              label: 'Manage',
+                            },
+                            {
+                              id: 'browse',
+                              label: 'Browse Local Files',
+                            },
+                            {
+                              id: 'shortcut',
+                              label: 'Create Desktop Shortcut',
+                            },
+                          ]} />
+                          <div className="my-1 h-px bg-white/[0.08]" />
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'properties') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game, 'general');
+                            }
+                          }} actions={[
+                            {
+                              id: 'uninstall',
+                              label: 'Uninstall Game',
+                              danger: true,
+                            },
+                          ]} />
+                          <div className="my-1 h-px bg-white/[0.08]" />
+                          <LibraryMenuGroup onSelect={(action) => {
+                            if (action.id === 'properties') {
+                              setOpenMenuGameId(null);
+                              openGameManagementWindow(game, 'general');
+                            }
+                          }} actions={[
+                            { id: 'properties', label: 'Properties...' },
+                          ]} />
+                      </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeGame(game)}
+                        disabled={removingAppIds.has(game.appId)}
+                        aria-label={`Remove ${game.title} from your library`}
+                        title="Remove from library and delete Steam game files"
+                        className={`absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-wait disabled:opacity-70 ${isMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
+                      >
+                        {removingAppIds.has(game.appId) ? <LoaderCircle size={15} className="animate-spin" /> : <X size={15} />}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : allLibraryGames.length > 0 ? (
+            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+              <div className="mb-5 text-gray-400"><Search size={38} strokeWidth={1.6} /></div>
+              <h2 className={`${typeClass('title')} text-white`}>No games found</h2>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">No library games match “{librarySearchQuery.trim()}”.</p>
+              <button type="button" onClick={() => setLibrarySearchQuery('')} className="mt-4 rounded-md px-3 py-2 text-sm text-gray-300 transition-colors hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">Clear search</button>
+            </div>
+          ) : (
+            <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+              <div className="mb-5 text-gray-300">
+                <Library size={44} strokeWidth={1.6} />
+              </div>
+              <h2 className={`${typeClass('title')} text-white`}>
+                {steamScanStatus === 'loading' || steamScanStatus === 'refreshing'
+                  ? 'Scanning your Steam library…'
+                  : steamScanStatus === 'not-found'
+                    ? 'Steam was not found on this PC'
+                    : steamScanStatus === 'error'
+                      ? 'Could not read your Steam library'
+                      : 'No games in your library yet'}
+              </h2>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">
+                {steamScanStatus === 'loading' || steamScanStatus === 'refreshing'
+                    ? 'DeadSteam is checking Steam’s local game files and account history.'
+                  : steamScanStatus === 'not-found'
+                    ? 'Install or launch Steam on this PC, then refresh the scan.'
+                    : steamScanStatus === 'error'
+                      ? 'Check that Steam is installed and its library folders are accessible, then refresh.'
+                      : 'Games from Steam’s local files and play history appear here. You can also add games from Search.'}
+              </p>
+            </div>
+          )}
+          {pageCount > 1 && (
+            <nav aria-label="Library pages" className="mt-8 flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
+                disabled={currentPage === 0}
+                aria-label="Previous page"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 text-gray-300 transition-colors hover:bg-white/[0.07] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              ><ChevronLeft size={17} /></button>
+              <span className="text-xs tabular-nums text-gray-400">{currentPage + 1} / {pageCount}</span>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((page) => Math.min(pageCount - 1, page + 1))}
+                disabled={currentPage >= pageCount - 1}
+                aria-label="Next page"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 text-gray-300 transition-colors hover:bg-white/[0.07] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              ><ChevronRight size={17} /></button>
+            </nav>
+          )}
+        </div>
+      </div>
+      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+    </div>
+  );
+};

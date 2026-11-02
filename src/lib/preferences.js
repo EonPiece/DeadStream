@@ -1,0 +1,169 @@
+import { isValidGameId } from './gameIds';
+import { toGame } from '../data/gameCatalog';
+
+export const loadBackendApiUrl = () => {
+  try {
+    const stored = window.localStorage.getItem('deadsteam:backend-api-url')?.trim().replace(/\/$/, '');
+    if (stored && /^https?:\/\//i.test(stored)) return stored;
+  } catch {
+    // Use the local backend default if preferences are unavailable.
+  }
+  return 'http://127.0.0.1:3000';
+};
+
+export const loadBooleanPreference = (key, fallback = false) => {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return stored === null ? fallback : stored === 'true';
+  } catch {
+    return fallback;
+  }
+};
+
+export const loadStartupPage = () => {
+  try {
+    const stored = window.localStorage.getItem('deadsteam:startup-page');
+    return ['home', 'search', 'library'].includes(stored) ? stored : 'home';
+  } catch {
+    return 'home';
+  }
+};
+
+export const loadLibraryGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:library') || 'null');
+    if (Array.isArray(saved)) {
+      return new Set(saved.map(Number).filter(isValidGameId));
+    }
+  } catch {
+    // Keep the default collection available if local storage is unavailable or malformed.
+  }
+  return new Set([1144200]);
+};
+
+export const loadHiddenLuaAppIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:hidden-lua-apps') || '[]');
+    return Array.isArray(saved) ? new Set(saved.map(Number).filter(isValidGameId)) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+export const loadFavoriteGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:favorites') || 'null');
+    if (Array.isArray(saved)) {
+      return new Set(saved.map(Number).filter(isValidGameId));
+    }
+  } catch {
+    // Keep the default favorite available if local storage is unavailable or malformed.
+  }
+  return new Set([1144200]);
+};
+
+export const loadInstalledGameIds = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(INSTALLED_GAMES_CACHE_KEY) || '[]');
+    return Array.isArray(saved) ? new Set(saved.map(Number).filter(isValidGameId)) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+export const STEAM_LIBRARY_CACHE_KEY = 'deadsteam:local-steam-library-v3';
+
+export const STEAM_APP_DETAILS_CACHE_KEY = 'deadsteam:steam-app-details';
+
+export const INSTALLED_GAMES_CACHE_KEY = 'deadsteam:installed-games-v2';
+
+export const formatSteamPlaytime = (minutes) => {
+  const totalMinutes = Number(minutes);
+  if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return 'No playtime recorded';
+  if (totalMinutes < 60) return `${Math.round(totalMinutes)} min`;
+  return `${(totalMinutes / 60).toFixed(1)} hrs`;
+};
+
+export const normalizeLocalSteamGame = (game) => {
+  const appId = Number(game?.appId);
+  if (!isValidGameId(appId) || typeof game?.name !== 'string' || !game.name.trim()) return null;
+  const playtimeMinutes = Number(game.playtimeMinutes) || 0;
+  return toGame({
+    ...game,
+    appId,
+    name: game.name.trim(),
+    playtimeMinutes,
+    playtimeTwoWeeksMinutes: Number(game.playtimeTwoWeeksMinutes) || 0,
+    playtime: formatSteamPlaytime(playtimeMinutes),
+  });
+};
+
+export const loadCachedSteamLibrary = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(STEAM_LIBRARY_CACHE_KEY) || 'null');
+    if (!saved || typeof saved.steamFound !== 'boolean' || !Array.isArray(saved.recentGames)) return null;
+    const appIds = Array.isArray(saved.appIds)
+      ? saved.appIds
+      : (Array.isArray(saved.games) ? saved.games.map((game) => game?.appId) : []);
+    return {
+      ...saved,
+      appIds: [...new Set(appIds.map(Number).filter(isValidGameId))],
+      installedAppIds: Array.isArray(saved.installedAppIds) ? [...new Set(saved.installedAppIds.map(Number).filter(isValidGameId))] : [],
+      gameStats: Array.isArray(saved.gameStats) ? saved.gameStats.filter((game) => isValidGameId(game?.appId)) : [],
+      recentGames: saved.recentGames.filter((game) => isValidGameId(game?.appId) && Number(game?.lastPlayedAt) > 0),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const loadCachedSteamAppDetails = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(STEAM_APP_DETAILS_CACHE_KEY) || '{}');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    return Object.fromEntries(Object.entries(saved).filter(([appId, game]) =>
+      isValidGameId(appId) && typeof game?.name === 'string' && game.name.trim(),
+    ).map(([appId, game]) => {
+      const { media: _unusedMedia, ...gameDetails } = game;
+      return [appId, { ...gameDetails, appId: Number(appId) }];
+    }));
+  } catch {
+    return {};
+  }
+};
+
+export const initialSteamScanStatus = () => {
+  const cached = loadCachedSteamLibrary();
+  return cached?.steamFound ? 'cached' : 'loading';
+};
+
+export const loadCustomSteamFolder = () => {
+  try {
+    return window.localStorage.getItem('deadsteam:custom-steam-folder') || '';
+  } catch {
+    return '';
+  }
+};
+
+export const loadLastPlayedAt = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      return Object.fromEntries(
+        Object.entries(saved).filter(([appId, timestamp]) => isValidGameId(appId) && Number.isFinite(Number(timestamp))),
+      );
+    }
+  } catch {
+    // Last-played labels are optional; empty state is used if storage is unavailable.
+  }
+  return {};
+};
+
+export const formatLastPlayed = (timestamp) => {
+  if (!timestamp) return 'Not recorded';
+  const playedOn = new Date(Number(timestamp));
+  if (Number.isNaN(playedOn.getTime())) return 'Not recorded';
+  const today = new Date();
+  if (playedOn.toDateString() === today.toDateString()) return 'Today';
+  return playedOn.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
