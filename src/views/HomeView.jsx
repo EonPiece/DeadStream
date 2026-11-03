@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ChevronDown, Settings, Play, Square } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Settings, Play, X } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage } from '../lib/gameMedia';
 import { toGame } from '../data/gameCatalog';
@@ -7,7 +7,7 @@ import { isValidGameId } from '../lib/gameIds';
 import { typeClass } from '../components/ui/Button';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
-export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems, runningGameIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
+export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems, runningGameIds, installedGameIds, gameActionIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
@@ -194,6 +194,9 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                 </div>
               ) : recentGames.map((game) => {
                 const isActive = game.id === activeRecentGame;
+                const isRunning = runningGameIds.has(game.appId);
+                const isInstalled = installedGameIds.has(game.appId);
+                const isGameActionPending = gameActionIds.has(game.appId);
 
                 return (
                   <div
@@ -221,7 +224,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                       <div className="relative z-10 p-4 flex items-center justify-between gap-3">
                         <div className="flex flex-col overflow-hidden">
                           <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
-                          {runningGameIds.has(game.appId) ? (
+                          {isRunning ? (
                             <span className={`${typeClass('micro')} text-[#98E650] font-semibold drop-shadow-md`}>Running</span>
                           ) : (
                             <span className={`${typeClass('micro')} text-gray-300 drop-shadow-md`}>Total: {game.playtime}</span>
@@ -232,10 +235,12 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                             e.stopPropagation();
                             onToggleRunning(game.appId);
                           }}
-                          aria-label={runningGameIds.has(game.appId) ? `Stop ${game.title}` : `Start ${game.title}`}
-                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md ${runningGameIds.has(game.appId) ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-white/10 hover:scale-105 text-white'}`}
+                          disabled={isGameActionPending || (!isInstalled && !isRunning)}
+                          title={isInstalled || isRunning ? `${isRunning ? 'Stop' : 'Launch'} ${game.title}` : `${game.title} is not installed`}
+                          aria-label={`${isRunning ? 'Stop' : 'Launch'} ${game.title}`}
+                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md disabled:cursor-not-allowed disabled:opacity-40 ${isRunning ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-white/10 hover:scale-105 text-white'}`}
                         >
-                          {runningGameIds.has(game.appId) ? <Square size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                          {isGameActionPending ? <LoaderCircle size={16} className="animate-spin" /> : isRunning ? <X size={16} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
                         </button>
                       </div>
                     </div>

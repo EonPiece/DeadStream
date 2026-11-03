@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Heart, Minus, Play, Sidebar, Square, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
 import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
 import { SearchView } from '../views/SearchView';
@@ -9,6 +9,7 @@ import { LibraryView } from '../views/LibraryView';
 import { SettingsView } from '../views/SettingsView';
 import { SidebarSettingsButton } from '../components/sidebar/SidebarSettingsButton';
 import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
+import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
 
 export default function AppShell({
   activeTab,
@@ -24,15 +25,19 @@ export default function AppShell({
   favoriteGameIds,
   favoriteGames,
   featuredGames,
+  gameActionIds,
   frostedSidebar,
   handleAutoDetectSteamDirectory,
   handleBrowseSteamDirectory,
   handleSteamDirectoryChange,
+  handleReinstallBetterSteamTools,
   includeManifests,
   installError,
   installGame,
   installedGameIds,
   installingGameIds,
+  isApiOffline,
+  launchError,
   isCompactWindow,
   isMaximized,
   isSidebarCollapsed,
@@ -51,8 +56,10 @@ export default function AppShell({
   setBackendApiUrl,
   setCustomSteamFolder,
   setFrostedSidebar,
+  setIsApiOffline,
   setIncludeManifests,
   setInstallError,
+  setLaunchError,
   setIsSidebarCollapsed,
   setPendingSteamFolderInstall,
   setReduceMotion,
@@ -75,6 +82,7 @@ export default function AppShell({
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
     <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans ${frostedSidebar ? 'has-frosted-sidebar' : ''}`}>
+      <ApiOfflineDialog open={isApiOffline} onDismiss={() => setIsApiOffline(false)} />
       <div
         data-tauri-drag-region
         onDoubleClick={toggleMaximize}
@@ -167,6 +175,8 @@ export default function AppShell({
               <div className="flex max-h-[38vh] flex-col gap-1 overflow-y-auto overscroll-contain">
                 {favoriteGames.map((game) => {
                   const isRunning = runningGameIds.has(game.appId);
+                  const isGameActionPending = gameActionIds.has(game.appId);
+                  const isInstalled = installedGameIds.has(game.appId);
                   return (
                     <div key={game.appId} title={game.title} className={`w-full flex min-w-0 items-center rounded-lg transition-colors group hover:bg-white/10 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}>
                       <img
@@ -186,10 +196,12 @@ export default function AppShell({
                           <button
                             type="button"
                             onClick={() => toggleRunning(game.appId)}
-                            className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors ${isRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'text-gray-400 hover:bg-white/20 group-hover:text-white'}`}
-                            aria-label={`${isRunning ? 'Stop' : 'Start'} ${game.title}`}
+                            disabled={isGameActionPending || (!isInstalled && !isRunning)}
+                            title={isInstalled || isRunning ? `${isRunning ? 'Stop' : 'Launch'} ${game.title}` : `${game.title} is not installed`}
+                            className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${isRunning ? 'bg-red-500/90 text-white hover:bg-red-500' : 'text-gray-400 hover:bg-white/20 group-hover:text-white'}`}
+                            aria-label={`${isRunning ? 'Stop' : 'Launch'} ${game.title}`}
                           >
-                            {isRunning ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                            {isGameActionPending ? <LoaderCircle size={15} className="animate-spin" /> : isRunning ? <X size={15} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
                           </button>
                         </>
                       )}
@@ -218,6 +230,13 @@ export default function AppShell({
       {/* Main Content Area */}
       <main className={`relative z-10 flex-1 h-full min-w-0 overflow-hidden ${frostedSidebar ? 'absolute inset-0 w-full' : ''}`}>
 
+        {launchError && activeTab !== 'library' && (
+          <div role="alert" className="absolute right-4 top-12 z-50 flex max-w-[min(28rem,calc(100%-2rem))] items-start justify-between gap-3 rounded-md border border-red-300/20 bg-[#321f20]/95 px-4 py-3 text-sm text-red-100 shadow-xl backdrop-blur-lg">
+            <span className="min-w-0 break-words">{launchError}</span>
+            <button type="button" onClick={() => setLaunchError('')} aria-label="Dismiss game launch error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 transition-colors hover:text-white"><X size={15} /></button>
+          </div>
+        )}
+
         <div className="window-stage absolute inset-0 z-0">
           {mountedTabs.has('home') && (
             <div className={activeTab === 'home' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'home'} inert={activeTab !== 'home'}>
@@ -227,6 +246,8 @@ export default function AppShell({
                 steamScanStatus={steamScanStatus}
                 newsItems={newsItems}
                 runningGameIds={runningGameIds}
+                installedGameIds={installedGameIds}
+                gameActionIds={gameActionIds}
                 onToggleRunning={toggleRunning}
                 libraryGameIds={libraryGameIdsForUi}
                 onToggleLibrary={toggleLibrary}
@@ -258,6 +279,9 @@ export default function AppShell({
                 installedGameIds={installedGameIds}
                 runningGameIds={runningGameIds}
                 installingGameIds={installingGameIds}
+                gameActionIds={gameActionIds}
+                launchError={launchError}
+                onDismissLaunchError={() => setLaunchError('')}
                 installError={installError}
                 onDismissInstallError={() => setInstallError('')}
                 onInstallGame={installGame}
@@ -297,6 +321,7 @@ export default function AppShell({
                 onSteamDirectoryChange={handleSteamDirectoryChange}
                 onBrowseSteamDirectory={handleBrowseSteamDirectory}
                 onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
+                onReinstallBetterSteamTools={handleReinstallBetterSteamTools}
                 steamDirectoryStatus={steamDirectoryStatus}
                 steamScanStatus={steamScanStatus}
                 steamGameCount={steamLibraryGames.length}

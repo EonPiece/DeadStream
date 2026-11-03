@@ -62,20 +62,9 @@ export const loadFavoriteGameIds = () => {
   return new Set([1144200]);
 };
 
-export const loadInstalledGameIds = () => {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(INSTALLED_GAMES_CACHE_KEY) || '[]');
-    return Array.isArray(saved) ? new Set(saved.map(Number).filter(isValidGameId)) : new Set();
-  } catch {
-    return new Set();
-  }
-};
-
 export const STEAM_LIBRARY_CACHE_KEY = 'deadsteam:local-steam-library-v3';
 
 export const STEAM_APP_DETAILS_CACHE_KEY = 'deadsteam:steam-app-details';
-
-export const INSTALLED_GAMES_CACHE_KEY = 'deadsteam:installed-games-v2';
 
 export const formatSteamPlaytime = (minutes) => {
   const totalMinutes = Number(minutes);

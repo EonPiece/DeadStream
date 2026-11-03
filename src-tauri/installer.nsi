@@ -858,6 +858,12 @@ Section Install
   ; Save Steam directory in registry
   ${If} $SteamDir != ""
     WriteRegStr HKCU "Software\DeadSteam" "SteamPath" "$SteamDir"
+
+    ; Run initial BetterSteamTools installation into the set Steam path
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      DetailPrint "Installing BetterSteamTools integration..."
+      nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --install-better-steam-tools --steam-folder "$SteamDir"'
+    ${EndIf}
   ${EndIf}
 
   !if "${INSTALLMODE}" == "both"

@@ -20,10 +20,10 @@ static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<u32, CachedGameDetails>>> = On
 
 pub const DEFAULT_BACKEND_API_URL: &str = "http://127.0.0.1:3000";
 pub const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = 150 * 1024 * 1024; // 150 MB max download
-pub const MAX_EXTRACT_ENTRIES: usize = 2000;                     // Max 2,000 files in ZIP
-pub const MAX_SINGLE_FILE_BYTES: u64 = 50 * 1024 * 1024;        // 50 MB max uncompressed per file
-pub const MAX_TOTAL_EXTRACT_BYTES: u64 = 300 * 1024 * 1024;     // 300 MB max total uncompressed
-pub const GAME_DETAILS_CACHE_TTL_SECS: u64 = 60 * 60;            // 1 hour cache for Steam details
+pub const MAX_EXTRACT_ENTRIES: usize = 2000; // Max 2,000 files in ZIP
+pub const MAX_SINGLE_FILE_BYTES: u64 = 50 * 1024 * 1024; // 50 MB max uncompressed per file
+pub const MAX_TOTAL_EXTRACT_BYTES: u64 = 300 * 1024 * 1024; // 300 MB max total uncompressed
+pub const GAME_DETAILS_CACHE_TTL_SECS: u64 = 60 * 60; // 1 hour cache for Steam details
 const GAME_DETAILS_CACHE_LIMIT: usize = 512;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +35,16 @@ pub struct SteamInstallReceipt {
     pub lua_files_copied: usize,
     pub manifest_files_copied: usize,
     pub backup_directory: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BetterSteamToolsReceipt {
+    pub success: bool,
+    pub steam_root: String,
+    pub files_copied: usize,
+    pub stplugin_synced_to_lua: usize,
     pub message: String,
 }
 
@@ -79,8 +89,7 @@ impl Drop for TempDirGuard {
 }
 
 pub fn get_backend_api_url() -> String {
-    let url_lock =
-        BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
+    let url_lock = BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
     url_lock
         .lock()
         .map(|guard| guard.clone())
@@ -88,13 +97,39 @@ pub fn get_backend_api_url() -> String {
 }
 
 pub fn set_backend_api_url(url: String) -> Result<String, String> {
-    let url_lock =
-        BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
+    let url_lock = BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
     let mut guard = url_lock
         .lock()
         .map_err(|e| format!("Failed to lock backend URL: {e}"))?;
     *guard = url.trim().trim_end_matches('/').to_string();
     Ok(guard.clone())
+}
+
+static BETTER_STEAM_TOOLS_URL: OnceLock<Mutex<String>> = OnceLock::new();
+pub const DEFAULT_BETTER_STEAM_TOOLS_URL: &str = "https://release-assets.githubusercontent.com/github-production-release-asset/1444299834/4ba53e4c-83ad-49b0-a0a3-94c93db67183?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-11-03T14%3A24%3A57Z&rscd=attachment%3B+filename%3Dbettersteamtools.zip&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-11-03T13%3A24%3A53Z&ske=2026-11-03T14%3A24%3A57Z&sks=b&skv=2018-11-09&sig=rX%2FskakjiiplSRtg4HqkSHU7lh%2FzA7v8nShT%2BIyb%2F4Y%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5MzcxMjU5MywibmJmIjoxNzkzNzEyMjkzLCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.P3utYaLU4HuoM-pf_91QZWAU61EM9i1Pow8HmeLh0rA&response-content-disposition=attachment%3B%20filename%3Dbettersteamtools.zip&response-content-type=application%2Foctet-stream";
+
+pub fn get_better_steam_tools_url() -> String {
+    let url_lock = BETTER_STEAM_TOOLS_URL.get_or_init(|| {
+        Mutex::new(
+            std::env::var("BETTER_STEAM_TOOLS_URL")
+                .unwrap_or_else(|_| DEFAULT_BETTER_STEAM_TOOLS_URL.to_string()),
+        )
+    });
+    url_lock
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_else(|_| DEFAULT_BETTER_STEAM_TOOLS_URL.to_string())
+}
+
+pub fn set_better_steam_tools_url(url: String) -> Result<String, String> {
+    let trimmed = url.trim().to_string();
+    let url_lock = BETTER_STEAM_TOOLS_URL
+        .get_or_init(|| Mutex::new(DEFAULT_BETTER_STEAM_TOOLS_URL.to_string()));
+    let mut guard = url_lock
+        .lock()
+        .map_err(|e| format!("Failed to lock BetterSteamTools URL: {e}"))?;
+    *guard = trimmed.clone();
+    Ok(trimmed)
 }
 
 pub fn get_configured_repositories_list() -> Vec<String> {
@@ -270,8 +305,8 @@ async fn download_zip_to_file(
 fn extract_zip_to_dir(zip_path: &Path, target_dir: &Path) -> Result<(), String> {
     let file = fs::File::open(zip_path)
         .map_err(|e| format!("Failed to open ZIP archive for reading: {e}"))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| format!("Failed to parse ZIP archive: {e}"))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| format!("Failed to parse ZIP archive: {e}"))?;
 
     if archive.len() > MAX_EXTRACT_ENTRIES {
         return Err(format!(
@@ -411,7 +446,10 @@ fn collect_and_validate_candidates(
                 found_required_lua = true;
             }
 
-            by_filename.entry(canonical_name).or_default().push(file_path);
+            by_filename
+                .entry(canonical_name)
+                .or_default()
+                .push(file_path);
         } else if extension == "manifest" && include_manifests {
             by_filename.entry(lower_name).or_default().push(file_path);
         } else if lower_name == "key.vdf" {
@@ -492,6 +530,73 @@ struct CopyTarget {
 enum RollbackAction {
     DeleteCreated(PathBuf),
     RestoreBackup { dest: PathBuf, backup: PathBuf },
+}
+
+fn safe_remove_file(path: &Path) -> std::io::Result<()> {
+    if let Ok(metadata) = fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        if permissions.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            let _ = fs::set_permissions(path, permissions);
+        }
+    }
+    fs::remove_file(path)
+}
+
+struct RollbackGuard {
+    actions: Vec<RollbackAction>,
+    armed: bool,
+}
+
+impl RollbackGuard {
+    fn new() -> Self {
+        Self {
+            actions: Vec::new(),
+            armed: true,
+        }
+    }
+
+    fn push(&mut self, action: RollbackAction) {
+        self.actions.push(action);
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    fn rollback(&mut self) {
+        if !self.armed {
+            return;
+        }
+        for action in self.actions.iter().rev() {
+            match action {
+                RollbackAction::DeleteCreated(path) => {
+                    if path.is_file() {
+                        let _ = safe_remove_file(path);
+                    }
+                }
+                RollbackAction::RestoreBackup { dest, backup } => {
+                    if backup.is_file() {
+                        if let Some(parent) = dest.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        if dest.is_file() {
+                            let _ = safe_remove_file(dest);
+                        }
+                        let _ = fs::copy(backup, dest);
+                    }
+                }
+            }
+        }
+        self.armed = false;
+    }
+}
+
+impl Drop for RollbackGuard {
+    fn drop(&mut self) {
+        self.rollback();
+    }
 }
 
 struct TransactionResult {
@@ -599,8 +704,8 @@ fn execute_transactional_install(
             }
 
             if let Some(filename) = target.dest.file_name() {
-                let persistent_dest = persistent_backup_dir
-                    .join(format!("{idx}_{}", filename.to_string_lossy()));
+                let persistent_dest =
+                    persistent_backup_dir.join(format!("{idx}_{}", filename.to_string_lossy()));
                 let _ = fs::copy(&target.dest, persistent_dest);
             }
         } else {
@@ -724,10 +829,16 @@ pub async fn install_steam_game_impl(
     let root_depotcache = steam_root.join("depotcache");
     if include_manifests {
         fs::create_dir_all(&config_depotcache).map_err(|e| {
-            format!("Could not prepare folder {}: {e}", config_depotcache.display())
+            format!(
+                "Could not prepare folder {}: {e}",
+                config_depotcache.display()
+            )
         })?;
         fs::create_dir_all(&root_depotcache).map_err(|e| {
-            format!("Could not prepare folder {}: {e}", root_depotcache.display())
+            format!(
+                "Could not prepare folder {}: {e}",
+                root_depotcache.display()
+            )
         })?;
     }
 
@@ -795,34 +906,36 @@ pub async fn install_steam_game_impl(
         let temp_dir_c = temp_dir.path().to_path_buf();
         let temp_zip_path_c = temp_zip_path.clone();
 
-        let install_result = tauri::async_runtime::spawn_blocking(move || -> Result<TransactionResult, String> {
-            let extract_dir = temp_dir_c.join("extracted");
-            fs::create_dir_all(&extract_dir)
-                .map_err(|e| format!("Failed to create extraction folder: {e}"))?;
+        let install_result =
+            tauri::async_runtime::spawn_blocking(move || -> Result<TransactionResult, String> {
+                let extract_dir = temp_dir_c.join("extracted");
+                fs::create_dir_all(&extract_dir)
+                    .map_err(|e| format!("Failed to create extraction folder: {e}"))?;
 
-            // Extract with size and entry limits
-            extract_zip_to_dir(&temp_zip_path_c, &extract_dir)?;
+                // Extract with size and entry limits
+                extract_zip_to_dir(&temp_zip_path_c, &extract_dir)?;
 
-            // Concern 1 & 3: Collect candidates, ensure {app_id}.lua exists, and detect/resolve collisions
-            let candidates = collect_and_validate_candidates(&extract_dir, app_id, include_manifests)?;
+                // Concern 1 & 3: Collect candidates, ensure {app_id}.lua exists, and detect/resolve collisions
+                let candidates =
+                    collect_and_validate_candidates(&extract_dir, app_id, include_manifests)?;
 
-            // Concern 4: Execute transactional install with persistent backup of overwritten files & rollback
-            let tx_result = execute_transactional_install(
-                &candidates,
-                app_id,
-                &steam_root_c,
-                &stplugin_dir_c,
-                &lua_dir_c,
-                &config_depotcache_c,
-                &root_depotcache_c,
-                include_manifests,
-                &temp_dir_c,
-            )?;
+                // Concern 4: Execute transactional install with persistent backup of overwritten files & rollback
+                let tx_result = execute_transactional_install(
+                    &candidates,
+                    app_id,
+                    &steam_root_c,
+                    &stplugin_dir_c,
+                    &lua_dir_c,
+                    &config_depotcache_c,
+                    &root_depotcache_c,
+                    include_manifests,
+                    &temp_dir_c,
+                )?;
 
-            Ok(tx_result)
-        })
-        .await
-        .map_err(|e| format!("Installation worker thread failed: {e}"))?;
+                Ok(tx_result)
+            })
+            .await
+            .map_err(|e| format!("Installation worker thread failed: {e}"))?;
 
         match install_result {
             Ok(tx) if tx.lua_count > 0 => {
@@ -845,7 +958,8 @@ pub async fn install_steam_game_impl(
                 });
             }
             Ok(_) => {
-                last_error = format!("Source '{source}' contained no valid files for App ID {app_id}.");
+                last_error =
+                    format!("Source '{source}' contained no valid files for App ID {app_id}.");
             }
             Err(err) => {
                 last_error = format!("Source '{source}' processing failed: {err}");
@@ -857,6 +971,342 @@ pub async fn install_steam_game_impl(
         format!("No suitable files found for App ID {app_id} in configured sources.")
     } else {
         format!("Installation failed for App ID {app_id}: {last_error}")
+    })
+}
+
+pub fn try_close_steam(steam_root: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let steam_exe = steam_root.join("steam.exe");
+        if steam_exe.is_file() {
+            let _ = std::process::Command::new(&steam_exe)
+                .arg("-shutdown")
+                .output();
+        }
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", "steam.exe"])
+            .output();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("pkill").arg("steam").output();
+    }
+}
+
+#[allow(dead_code)]
+pub fn copy_dir_all_overwrite(src: &Path, dst: &Path) -> Result<usize, String> {
+    let mut files_copied = 0;
+    let mut stack = vec![src.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let entries = fs::read_dir(&current)
+            .map_err(|e| format!("Failed to read directory {}: {e}", current.display()))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(rel) = path.strip_prefix(src) else {
+                continue;
+            };
+            let target_path = dst.join(rel);
+            if path.is_dir() {
+                fs::create_dir_all(&target_path).map_err(|e| {
+                    format!("Failed to create directory {}: {e}", target_path.display())
+                })?;
+                stack.push(path);
+            } else if path.is_file() {
+                if let Some(parent) = target_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| {
+                        format!(
+                            "Failed to create parent directory {}: {e}",
+                            parent.display()
+                        )
+                    })?;
+                }
+                fs::copy(&path, &target_path).map_err(|e| {
+                    format!(
+                        "Failed to copy {} to {}: {e}",
+                        path.display(),
+                        target_path.display()
+                    )
+                })?;
+                files_copied += 1;
+            }
+        }
+    }
+    Ok(files_copied)
+}
+
+fn copy_dir_all_with_rollback(
+    src: &Path,
+    dst: &Path,
+    rollback_dir: &Path,
+    guard: &mut RollbackGuard,
+    backup_counter: &mut usize,
+) -> Result<usize, String> {
+    let mut files_copied = 0;
+    let mut stack = vec![src.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let entries = fs::read_dir(&current)
+            .map_err(|e| format!("Failed to read directory {}: {e}", current.display()))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(rel) = path.strip_prefix(src) else {
+                continue;
+            };
+            let target_path = dst.join(rel);
+            if path.is_dir() {
+                fs::create_dir_all(&target_path).map_err(|e| {
+                    format!("Failed to create directory {}: {e}", target_path.display())
+                })?;
+                stack.push(path);
+            } else if path.is_file() {
+                if let Some(parent) = target_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| {
+                        format!(
+                            "Failed to create parent directory {}: {e}",
+                            parent.display()
+                        )
+                    })?;
+                }
+                if target_path.is_file() {
+                    let backup_file =
+                        rollback_dir.join(format!("backup_copy_{}.tmp", *backup_counter));
+                    *backup_counter += 1;
+                    fs::copy(&target_path, &backup_file).map_err(|e| {
+                        format!("Failed to create backup for {}: {e}", target_path.display())
+                    })?;
+                    guard.push(RollbackAction::RestoreBackup {
+                        dest: target_path.clone(),
+                        backup: backup_file,
+                    });
+                } else {
+                    guard.push(RollbackAction::DeleteCreated(target_path.clone()));
+                }
+
+                fs::copy(&path, &target_path).map_err(|e| {
+                    format!(
+                        "Failed to copy {} to {}: {e}",
+                        path.display(),
+                        target_path.display()
+                    )
+                })?;
+                files_copied += 1;
+            }
+        }
+    }
+    Ok(files_copied)
+}
+
+pub async fn install_better_steam_tools_impl(
+    steam_folder: Option<String>,
+    zip_url: Option<String>,
+) -> Result<BetterSteamToolsReceipt, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+
+    let effective_url = zip_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(String::from)
+        .unwrap_or_else(get_better_steam_tools_url);
+
+    if effective_url.is_empty() {
+        return Err(
+            "BetterSteamTools download URL is not configured. Please provide a download URL."
+                .to_owned(),
+        );
+    }
+
+    // 1. The installer tries to close Steam.
+    try_close_steam(&steam_root);
+
+    // Setup temporary installation and rollback backup directories
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_install_dir =
+        std::env::temp_dir().join(format!("bettersteamtools-install-{}-{}", timestamp, count));
+    fs::create_dir_all(&temp_install_dir).map_err(|e| {
+        format!(
+            "Could not create temporary installation folder {}: {e}",
+            temp_install_dir.display()
+        )
+    })?;
+
+    let rollback_dir = temp_install_dir.join("rollback_backup");
+    fs::create_dir_all(&rollback_dir).map_err(|e| {
+        format!(
+            "Could not create rollback backup directory {}: {e}",
+            rollback_dir.display()
+        )
+    })?;
+
+    let mut guard = RollbackGuard::new();
+
+    // 2. Backup & delete <Steam>\steam.cfg and <Steam>\hid.dll if they exist
+    let steam_cfg = steam_root.join("steam.cfg");
+    if steam_cfg.is_file() {
+        let steam_cfg_bak = rollback_dir.join("steam.cfg.bak");
+        fs::copy(&steam_cfg, &steam_cfg_bak)
+            .map_err(|e| format!("Failed to create backup for {}: {e}", steam_cfg.display()))?;
+        guard.push(RollbackAction::RestoreBackup {
+            dest: steam_cfg.clone(),
+            backup: steam_cfg_bak,
+        });
+        let _ = safe_remove_file(&steam_cfg);
+    }
+
+    let hid_dll = steam_root.join("hid.dll");
+    if hid_dll.is_file() {
+        let hid_dll_bak = rollback_dir.join("hid.dll.bak");
+        fs::copy(&hid_dll, &hid_dll_bak)
+            .map_err(|e| format!("Failed to create backup for {}: {e}", hid_dll.display()))?;
+        guard.push(RollbackAction::RestoreBackup {
+            dest: hid_dll.clone(),
+            backup: hid_dll_bak,
+        });
+        let _ = safe_remove_file(&hid_dll);
+    }
+
+    // 3. Download the ZIP into the temporary folder
+    let temp_zip_path = temp_install_dir.join("bettersteamtools.zip");
+    let temp_extract_dir = temp_install_dir.join("extracted");
+
+    let download_result = if effective_url.starts_with("http://")
+        || effective_url.starts_with("https://")
+    {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(90))
+            .user_agent("DeadSteam/0.1")
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+        download_zip_to_file(&client, &effective_url, &temp_zip_path).await
+    } else {
+        let local_path_str = effective_url
+            .strip_prefix("file://")
+            .unwrap_or(&effective_url);
+        let local_path = Path::new(local_path_str);
+        if local_path.is_file() {
+            fs::copy(local_path, &temp_zip_path)
+                .map(|_| ())
+                .map_err(|e| format!("Failed copying local archive {}: {e}", local_path.display()))
+        } else {
+            Err(format!("Archive file not found: {}", local_path.display()))
+        }
+    };
+
+    if let Err(err) = download_result {
+        guard.rollback();
+        let _ = fs::remove_dir_all(&temp_install_dir);
+        return Err(format!(
+            "Failed to retrieve BetterSteamTools archive (changes undone): {err}"
+        ));
+    }
+
+    let steam_root_c = steam_root.clone();
+    let temp_zip_c = temp_zip_path.clone();
+    let temp_extract_c = temp_extract_dir.clone();
+    let rollback_dir_c = rollback_dir.clone();
+
+    let install_worker =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(usize, usize), String> {
+            fs::create_dir_all(&temp_extract_c)
+                .map_err(|e| format!("Failed to create extraction folder: {e}"))?;
+
+            extract_zip_to_dir(&temp_zip_c, &temp_extract_c)?;
+
+            // 4. Copies every extracted file into the selected Steam folder with rollback tracking
+            let mut backup_counter: usize = 0;
+            let files_copied = copy_dir_all_with_rollback(
+                &temp_extract_c,
+                &steam_root_c,
+                &rollback_dir_c,
+                &mut guard,
+                &mut backup_counter,
+            )?;
+
+            // 5. It creates <Steam>\config\stplug-in and <Steam>\config\depotcache if needed,
+            // then copies files from config\stplug-in into <Steam>\config\lua by filename, replacing same-named files.
+            let stplugin_dir = steam_root_c.join("config").join("stplug-in");
+            let depotcache_dir = steam_root_c.join("config").join("depotcache");
+            let lua_dir = steam_root_c.join("config").join("lua");
+
+            fs::create_dir_all(&stplugin_dir)
+                .map_err(|e| format!("Failed to create {}: {e}", stplugin_dir.display()))?;
+            fs::create_dir_all(&depotcache_dir)
+                .map_err(|e| format!("Failed to create {}: {e}", depotcache_dir.display()))?;
+            fs::create_dir_all(&lua_dir)
+                .map_err(|e| format!("Failed to create {}: {e}", lua_dir.display()))?;
+
+            let mut stplugin_synced_to_lua = 0;
+            if let Ok(entries) = fs::read_dir(&stplugin_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        if let Some(file_name) = path.file_name() {
+                            let dest_path = lua_dir.join(file_name);
+                            if dest_path.is_file() {
+                                let backup_file = rollback_dir_c
+                                    .join(format!("backup_sync_{}.tmp", backup_counter));
+                                backup_counter += 1;
+                                fs::copy(&dest_path, &backup_file).map_err(|e| {
+                                    format!(
+                                        "Failed to create backup for {}: {e}",
+                                        dest_path.display()
+                                    )
+                                })?;
+                                guard.push(RollbackAction::RestoreBackup {
+                                    dest: dest_path.clone(),
+                                    backup: backup_file,
+                                });
+                            } else {
+                                guard.push(RollbackAction::DeleteCreated(dest_path.clone()));
+                            }
+
+                            fs::copy(&path, &dest_path).map_err(|e| {
+                                format!(
+                                    "Failed copying {} to {}: {e}",
+                                    path.display(),
+                                    dest_path.display()
+                                )
+                            })?;
+                            stplugin_synced_to_lua += 1;
+                        }
+                    }
+                }
+            }
+
+            // On complete success, disarm rollback guard so changes persist
+            guard.disarm();
+            Ok((files_copied, stplugin_synced_to_lua))
+        })
+        .await
+        .map_err(|e| format!("Installation worker task failed: {e}"))?;
+
+    let (files_copied, stplugin_synced_to_lua) = match install_worker {
+        Ok(counts) => counts,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&temp_install_dir);
+            return Err(format!(
+                "BetterSteamTools installation failed (changes undone): {err}"
+            ));
+        }
+    };
+
+    let _ = fs::remove_dir_all(&temp_install_dir);
+
+    Ok(BetterSteamToolsReceipt {
+        success: true,
+        steam_root: steam_root.to_string_lossy().into_owned(),
+        files_copied,
+        stplugin_synced_to_lua,
+        message: format!(
+            "BetterSteamTools successfully installed: {files_copied} file(s) deployed, {stplugin_synced_to_lua} plugin(s) synchronized."
+        ),
     })
 }
 
@@ -945,7 +1395,8 @@ pub async fn fetch_steam_game_details_impl(
     // Check in-memory cache first to prevent repeated requests
     let cache_lock = GAME_DETAILS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(mut guard) = cache_lock.lock() {
-        guard.retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
+        guard
+            .retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
         if let Some(cached) = guard.get(&app_id) {
             let mut details = cached.details.clone();
             if let Some(ref root) = steam_root {
@@ -1035,7 +1486,8 @@ pub async fn fetch_steam_game_details_impl(
 
     // Store in cache
     if let Ok(mut guard) = cache_lock.lock() {
-        guard.retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
+        guard
+            .retain(|_, cached| now.saturating_sub(cached.cached_at) < GAME_DETAILS_CACHE_TTL_SECS);
         guard.insert(
             app_id,
             CachedGameDetails {
@@ -1178,8 +1630,7 @@ mod tests {
 
     #[test]
     fn test_public_lua_normalization() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("ds_test_pub_lua_{}", std::process::id()));
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_pub_lua_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
 
@@ -1238,7 +1689,9 @@ mod tests {
         // Must reject because 1173370.lua is missing!
         let result = collect_and_validate_candidates(&extract_dir, 1173370, true);
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("does not contain the required '1173370.lua'"));
+        assert!(result
+            .unwrap_err()
+            .contains("does not contain the required '1173370.lua'"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
@@ -1356,5 +1809,196 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_better_steam_tools_install_flow() {
+        tauri::async_runtime::block_on(async {
+            let temp_dir = std::env::temp_dir().join(format!("ds_test_bst_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&temp_dir);
+            fs::create_dir_all(&temp_dir).unwrap();
+
+            let steam_dir = temp_dir.join("Steam");
+            fs::create_dir_all(steam_dir.join("steamapps")).unwrap();
+            fs::write(steam_dir.join("steam.exe"), b"executable").unwrap();
+
+            // Old files that must be deleted
+            let old_cfg = steam_dir.join("steam.cfg");
+            let old_hid = steam_dir.join("hid.dll");
+            fs::write(&old_cfg, b"old cfg").unwrap();
+            fs::write(&old_hid, b"old hid").unwrap();
+
+            // Create a ZIP with files
+            let zip_path = temp_dir.join("bst.zip");
+            {
+                let file = fs::File::create(&zip_path).unwrap();
+                let mut zip = zip::ZipWriter::new(file);
+                let options =
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+                // Top-level file (must go to Steam root)
+                zip.start_file("hid.dll", options).unwrap();
+                zip.write_all(b"new hid dll").unwrap();
+
+                // Subfolder file
+                zip.start_file("config/stplug-in/test_plugin.lua", options)
+                    .unwrap();
+                zip.write_all(b"plugin script").unwrap();
+
+                // Another subfolder file
+                zip.start_file("version.txt", options).unwrap();
+                zip.write_all(b"v1.0.0").unwrap();
+
+                zip.finish().unwrap();
+            }
+
+            let receipt = install_better_steam_tools_impl(
+                Some(steam_dir.to_str().unwrap().to_string()),
+                Some(zip_path.to_str().unwrap().to_string()),
+            )
+            .await
+            .unwrap();
+
+            assert!(receipt.success);
+            // steam.cfg was deleted
+            assert!(!old_cfg.exists());
+            // hid.dll was overwritten with new content
+            assert_eq!(
+                fs::read_to_string(steam_dir.join("hid.dll")).unwrap(),
+                "new hid dll"
+            );
+            // version.txt at root
+            assert_eq!(
+                fs::read_to_string(steam_dir.join("version.txt")).unwrap(),
+                "v1.0.0"
+            );
+            // config/stplug-in was created and contains test_plugin.lua
+            assert_eq!(
+                fs::read_to_string(
+                    steam_dir
+                        .join("config")
+                        .join("stplug-in")
+                        .join("test_plugin.lua")
+                )
+                .unwrap(),
+                "plugin script"
+            );
+            // test_plugin.lua was copied from config/stplug-in into config/lua
+            assert_eq!(
+                fs::read_to_string(steam_dir.join("config").join("lua").join("test_plugin.lua"))
+                    .unwrap(),
+                "plugin script"
+            );
+            // config/depotcache exists
+            assert!(steam_dir.join("config").join("depotcache").is_dir());
+
+            let _ = fs::remove_dir_all(&temp_dir);
+        });
+    }
+
+    #[test]
+    fn test_better_steam_tools_rollback_on_failure() {
+        tauri::async_runtime::block_on(async {
+            let temp_dir =
+                std::env::temp_dir().join(format!("ds_test_bst_rb_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&temp_dir);
+            fs::create_dir_all(&temp_dir).unwrap();
+
+            let steam_dir = temp_dir.join("Steam");
+            fs::create_dir_all(steam_dir.join("steamapps")).unwrap();
+            fs::write(steam_dir.join("steam.exe"), b"executable").unwrap();
+
+            // Pre-existing files that must be restored on failure
+            let orig_cfg = steam_dir.join("steam.cfg");
+            let orig_hid = steam_dir.join("hid.dll");
+            let orig_existing = steam_dir.join("existing_file.txt");
+            fs::write(&orig_cfg, b"original steam cfg").unwrap();
+            fs::write(&orig_hid, b"original hid dll").unwrap();
+            fs::write(&orig_existing, b"original user data").unwrap();
+
+            // 1. Create a corrupt ZIP (not valid zip format)
+            let bad_zip = temp_dir.join("corrupt.zip");
+            fs::write(&bad_zip, b"this is not a valid zip archive file").unwrap();
+
+            let res = install_better_steam_tools_impl(
+                Some(steam_dir.to_str().unwrap().to_string()),
+                Some(bad_zip.to_str().unwrap().to_string()),
+            )
+            .await;
+
+            // Must fail
+            assert!(res.is_err());
+
+            // steam.cfg and hid.dll must be restored to their original content!
+            assert!(orig_cfg.exists());
+            assert_eq!(fs::read_to_string(&orig_cfg).unwrap(), "original steam cfg");
+            assert!(orig_hid.exists());
+            assert_eq!(fs::read_to_string(&orig_hid).unwrap(), "original hid dll");
+            assert_eq!(
+                fs::read_to_string(&orig_existing).unwrap(),
+                "original user data"
+            );
+
+            // 2. Test partial failure during file copy:
+            let _ = fs::remove_dir_all(&steam_dir);
+            fs::create_dir_all(steam_dir.join("steamapps")).unwrap();
+            fs::write(steam_dir.join("steam.exe"), b"executable").unwrap();
+            fs::write(&orig_cfg, b"original cfg round 2").unwrap();
+            fs::write(&orig_hid, b"original hid round 2").unwrap();
+            fs::write(&orig_existing, b"original existing round 2").unwrap();
+
+            let valid_zip = temp_dir.join("partial_fail.zip");
+            {
+                let file = fs::File::create(&valid_zip).unwrap();
+                let mut zip = zip::ZipWriter::new(file);
+                let options =
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+                // Overwrites existing_file.txt
+                zip.start_file("existing_file.txt", options).unwrap();
+                zip.write_all(b"new overwritten data").unwrap();
+
+                // Creates a new file
+                zip.start_file("new_created_file.txt", options).unwrap();
+                zip.write_all(b"brand new file").unwrap();
+
+                zip.finish().unwrap();
+            }
+
+            // Intentionally create config/stplug-in as a file (not directory) so step 5 fails!
+            fs::create_dir_all(steam_dir.join("config")).unwrap();
+            fs::write(
+                steam_dir.join("config").join("stplug-in"),
+                b"not a directory",
+            )
+            .unwrap();
+
+            let res2 = install_better_steam_tools_impl(
+                Some(steam_dir.to_str().unwrap().to_string()),
+                Some(valid_zip.to_str().unwrap().to_string()),
+            )
+            .await;
+
+            assert!(res2.is_err());
+
+            // Check that existing_file.txt was restored to "original existing round 2"
+            assert_eq!(
+                fs::read_to_string(&orig_existing).unwrap(),
+                "original existing round 2"
+            );
+            // Check that new_created_file.txt was undone (deleted)
+            assert!(!steam_dir.join("new_created_file.txt").exists());
+            // Check that steam.cfg and hid.dll were restored!
+            assert_eq!(
+                fs::read_to_string(&orig_cfg).unwrap(),
+                "original cfg round 2"
+            );
+            assert_eq!(
+                fs::read_to_string(&orig_hid).unwrap(),
+                "original hid round 2"
+            );
+
+            let _ = fs::remove_dir_all(&temp_dir);
+        });
     }
 }

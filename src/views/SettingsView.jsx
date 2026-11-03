@@ -45,6 +45,7 @@ export const SettingsView = ({
   onSteamDirectoryChange,
   onBrowseSteamDirectory,
   onAutoDetectSteamDirectory,
+  onReinstallBetterSteamTools,
   steamDirectoryStatus = null,
   steamScanStatus,
   steamGameCount,
@@ -61,6 +62,29 @@ export const SettingsView = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [cacheAction, setCacheAction] = useState('');
   const [cacheMessage, setCacheMessage] = useState('');
+  const [toolsActionState, setToolsActionState] = useState('');
+  const [toolsMessage, setToolsMessage] = useState(null);
+
+  const handleReinstallTools = async () => {
+    if (toolsActionState) return;
+    setToolsActionState('reinstalling');
+    setToolsMessage(null);
+    try {
+      const receipt = await onReinstallBetterSteamTools?.();
+      setToolsMessage({
+        isError: false,
+        text: receipt?.message || 'BetterSteamTools installed successfully.',
+      });
+      onRefreshSteamLibrary?.();
+    } catch (error) {
+      setToolsMessage({
+        isError: true,
+        text: String(error?.message || error || 'Failed to install BetterSteamTools.'),
+      });
+    } finally {
+      setToolsActionState('');
+    }
+  };
 
   const runCacheAction = async (action, callback) => {
     if (cacheAction) return;
@@ -203,6 +227,26 @@ export const SettingsView = ({
               description="Copy depot manifests when installing games to your Steam library."
             >
               <SettingSwitch label="Include manifests" checked={includeManifests} onChange={onIncludeManifestsChange} />
+            </SettingRow>
+            <SettingRow
+              title="BetterSteamTools"
+              description="Installs or reinstalls BetterSteamTools integration into your Steam directory. Closes Steam, cleans old files, and deploys the latest tools and plugin configuration."
+            >
+              <div className="flex flex-col items-end gap-1.5 sm:w-auto">
+                <button
+                  type="button"
+                  disabled={Boolean(toolsActionState)}
+                  onClick={handleReinstallTools}
+                  className="rounded-md border border-white/10 px-3 py-2 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.06] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                >
+                  {toolsActionState === 'reinstalling' ? 'Reinstalling…' : 'Reinstall'}
+                </button>
+                {toolsMessage && (
+                  <p role="status" className={`text-xs ${toolsMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                    {toolsMessage.text}
+                  </p>
+                )}
+              </div>
             </SettingRow>
             <SettingRow
               title="Local Steam sync"

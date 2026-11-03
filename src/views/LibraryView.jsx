@@ -1,10 +1,12 @@
 import { useRef, useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Play, Square, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle } from 'lucide-react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
 import { typeClass } from '../components/ui/Button';
 import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/LibraryMenu';
+import { ConfirmRemoveGameDialog } from '../components/modals/ConfirmRemoveGameDialog';
+import { InstallMethodDialog } from '../components/modals/InstallMethodDialog';
 
 export const LibraryView = ({
   featuredGames,
@@ -21,24 +23,43 @@ export const LibraryView = ({
   backendApiUrl,
   sidebarInset = false,
   installingGameIds = new Set(),
+  gameActionIds = new Set(),
   installError = '',
   onDismissInstallError,
+  launchError = '',
+  onDismissLaunchError,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
   const [removingAppIds, setRemovingAppIds] = useState(() => new Set());
+  const [pendingRemoveGame, setPendingRemoveGame] = useState(null);
+  const [pendingInstallGame, setPendingInstallGame] = useState(null);
   const [removeError, setRemoveError] = useState('');
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
   const allLibraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
   const normalizedLibrarySearch = librarySearchQuery.trim().toLocaleLowerCase();
-  const filteredLibraryGames = allLibraryGames.filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch));
-  const libraryGames = filteredLibraryGames;
+  const libraryGames = allLibraryGames
+    .filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch))
+    .sort((gameA, gameB) => {
+      const gameAInstalled = installedGameIds.has(gameA.appId) || runningGameIds.has(gameA.appId);
+      const gameBInstalled = installedGameIds.has(gameB.appId) || runningGameIds.has(gameB.appId);
+      return Number(gameBInstalled) - Number(gameAInstalled);
+    });
   const gamesPerPage = 12;
   const pageCount = Math.ceil(libraryGames.length / gamesPerPage);
   const pageGames = libraryGames.slice(currentPage * gamesPerPage, (currentPage + 1) * gamesPerPage);
   const steamArtwork = useSteamArtwork(pageGames);
+
+  const dismissRemoveDialog = () => setPendingRemoveGame(null);
+
+  const confirmRemoveGame = () => {
+    if (!pendingRemoveGame) return;
+    const game = pendingRemoveGame;
+    setPendingRemoveGame(null);
+    void removeGame(game);
+  };
 
   useEffect(() => setCurrentPage(0), [normalizedLibrarySearch]);
   useEffect(() => setCurrentPage((page) => Math.min(page, Math.max(0, pageCount - 1))), [pageCount]);
@@ -48,7 +69,7 @@ export const LibraryView = ({
     setRemovingAppIds((current) => new Set(current).add(game.appId));
     setRemoveError('');
     try {
-      if (runningGameIds.has(game.appId)) onToggleRunning(game.appId);
+      if (runningGameIds.has(game.appId) && (await onToggleRunning(game.appId)) === false) return;
       await onToggleLibrary(game.appId);
     } catch (error) {
       setRemoveError(String(error?.message || error || 'Steam could not remove this game.'));
@@ -116,6 +137,12 @@ export const LibraryView = ({
               <button type="button" onClick={() => onDismissInstallError?.()} aria-label="Dismiss installation error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
             </div>
           )}
+          {launchError && (
+            <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+              <span className="min-w-0 break-words">{launchError}</span>
+              <button type="button" onClick={() => onDismissLaunchError?.()} aria-label="Dismiss game launch error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
+            </div>
+          )}
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div>
               <h1 className={`${typeClass('display')} text-white`}>Your Library</h1>
@@ -134,6 +161,7 @@ export const LibraryView = ({
                 const isRunning = runningGameIds.has(game.appId);
                 const isInstalled = isRunning || installedGameIds.has(game.appId);
                 const isInstalling = installingGameIds?.has(game.appId);
+                const isGameActionPending = gameActionIds.has(game.appId);
                 const isMenuOpen = openMenuGameId === game.appId;
                 return (
                   <article key={game.id} className="group relative min-w-0 rounded-sm bg-[#1b1b1b] shadow-xl hover:z-20 focus-within:z-40">
@@ -157,16 +185,19 @@ export const LibraryView = ({
                             <button
                               type="button"
                               onClick={() => onToggleRunning(game.appId)}
-                              aria-label={isRunning ? `Stop ${game.title}` : `Launch ${game.title}`}
-                              title={isRunning ? 'Stop game' : 'Launch game'}
-                              className={`inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-lg backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${isRunning ? 'bg-red-500/90 hover:bg-red-500' : 'bg-white/10 hover:bg-white/10'}`}
+                              disabled={isGameActionPending}
+                              aria-busy={isGameActionPending}
+                              aria-label={isGameActionPending ? `${isRunning ? 'Stopping' : 'Launching'} ${game.title}` : `${isRunning ? 'Stop' : 'Launch'} ${game.title}`}
+                              title={isGameActionPending ? (isRunning ? 'Stopping game…' : 'Launching game…') : (isRunning ? 'Stop game' : 'Launch game')}
+                              className={`inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-wait disabled:opacity-75 ${isRunning ? 'border-red-200/30 bg-red-500/35 hover:border-red-200/45 hover:bg-red-500/50' : 'border-green-300/45 bg-green-600/65 hover:border-green-200/65 hover:bg-green-500/75'}`}
                             >
-                              {isRunning ? <Square size={14} fill="currentColor" strokeWidth={0} /> : <Play size={19} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                              {isGameActionPending ? <LoaderCircle size={14} className="animate-spin" /> : isRunning ? <X size={15} strokeWidth={2.2} /> : <Play size={15} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                              <span>{isGameActionPending ? (isRunning ? 'STOPPING' : 'LAUNCHING') : (isRunning ? 'STOP' : 'LAUNCH')}</span>
                             </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={() => onInstallGame?.(game.appId)}
+                              onClick={() => setPendingInstallGame(game)}
                               aria-label={`Install ${game.title}`}
                               title={`Install ${game.title}`}
                               className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/20 bg-white/[0.12] px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors hover:border-white/30 hover:bg-white/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
@@ -259,10 +290,10 @@ export const LibraryView = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => removeGame(game)}
+                        onClick={() => setPendingRemoveGame(game)}
                         disabled={removingAppIds.has(game.appId)}
                         aria-label={`Remove ${game.title} from your library`}
-                        title="Remove from library and delete Steam game files"
+                        title="Remove from library and delete game files"
                         className={`absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 opacity-100 transition-colors hover:bg-black/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-wait disabled:opacity-70 ${isMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'}`}
                       >
                         {removingAppIds.has(game.appId) ? <LoaderCircle size={15} className="animate-spin" /> : <X size={15} />}
@@ -326,6 +357,8 @@ export const LibraryView = ({
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+      <ConfirmRemoveGameDialog game={pendingRemoveGame} onCancel={dismissRemoveDialog} onConfirm={confirmRemoveGame} />
+      <InstallMethodDialog game={pendingInstallGame} onCancel={() => setPendingInstallGame(null)} />
     </div>
   );
 };

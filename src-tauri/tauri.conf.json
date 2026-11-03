@@ -37,6 +37,7 @@
     "targets": "all",
     "category": "Game",
     "shortDescription": "Discover Steam games and keep a personal collection.",
+    "resources": ["resources/7zip/"],
     "icon": [
       "icons/icon.ico"
     ],

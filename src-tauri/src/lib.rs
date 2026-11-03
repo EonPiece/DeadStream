@@ -8,6 +8,8 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
+mod game_bypasses;
+mod game_runtime;
 mod installer;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -72,7 +74,7 @@ struct SteamSearchGame {
 }
 
 #[derive(Debug)]
-enum VdfValue {
+pub(crate) enum VdfValue {
     Scalar(String),
     Object(Vec<(String, VdfValue)>),
 }
@@ -179,7 +181,7 @@ fn parse_vdf_object(tokens: &[VdfToken], cursor: &mut usize) -> Vec<(String, Vdf
     values
 }
 
-fn parse_vdf(source: &str) -> Vec<(String, VdfValue)> {
+pub(crate) fn parse_vdf(source: &str) -> Vec<(String, VdfValue)> {
     let tokens = tokenize_vdf(source);
     let mut cursor = 0;
     let mut values = Vec::new();
@@ -223,14 +225,14 @@ fn object(value: &VdfValue) -> Option<&[(String, VdfValue)]> {
     }
 }
 
-fn scalar<'a>(values: &'a [(String, VdfValue)], key: &str) -> Option<&'a str> {
+pub(crate) fn scalar<'a>(values: &'a [(String, VdfValue)], key: &str) -> Option<&'a str> {
     match find_value(values, key)? {
         VdfValue::Scalar(value) => Some(value.as_str()),
         VdfValue::Object(_) => None,
     }
 }
 
-fn child_object<'a>(
+pub(crate) fn child_object<'a>(
     values: &'a [(String, VdfValue)],
     key: &str,
 ) -> Option<&'a [(String, VdfValue)]> {
@@ -313,7 +315,7 @@ fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>) {
     (true, app_ids.into_iter().collect())
 }
 
-fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
     let mut roots = vec![steam_root.to_path_buf()];
     let folders_path = steam_root.join("steamapps").join("libraryfolders.vdf");
     if let Some(contents) = read_text(&folders_path) {
@@ -520,6 +522,67 @@ async fn scan_steam_library(steam_folder: Option<String>) -> Result<SteamLibrary
         .map_err(|error| format!("Steam library scan task failed: {error}"))
 }
 
+#[tauri::command]
+async fn launch_game(
+    app_id: u32,
+    steam_folder: Option<String>,
+    game_name: Option<String>,
+    launch_options: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_runtime::launch_game_sync(app_id, steam_folder, game_name, launch_options)
+    })
+    .await
+    .map_err(|error| format!("Game launch task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn stop_game(app_id: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || game_runtime::stop_game_sync(app_id))
+        .await
+        .map_err(|error| format!("Game stop task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn get_running_game_ids() -> Result<Vec<u32>, String> {
+    tauri::async_runtime::spawn_blocking(game_runtime::running_game_ids_sync)
+        .await
+        .map_err(|error| format!("Running game scan task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn check_installed_games(
+    app_ids: Vec<u32>,
+    steam_folder: Option<String>,
+) -> Result<Vec<u32>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_runtime::installed_game_ids_sync(app_ids, steam_folder)
+    })
+    .await
+    .map_err(|error| format!("Installed game check failed: {error}"))
+}
+
+#[tauri::command]
+fn open_steam_install(app_id: u32) -> Result<(), String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &format!("steam://install/{app_id}")])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the Steam install page: {error}"))
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Opening Steam installs is currently supported on Windows only.".to_owned())
+    }
+}
+
 pub(crate) fn steam_library_cover_url(header_url: &str) -> Option<String> {
     let (path, query) = header_url.split_once('?').unwrap_or((header_url, ""));
     let (directory, filename) = path.rsplit_once('/')?;
@@ -556,8 +619,7 @@ async fn fetch_steam_artwork_links(
 
     let (local_cover_path, local_header_path) = match steam_root.as_deref() {
         Some(root) => (
-            installer::find_local_cover_art(root, app_id)
-                .map(|p| p.to_string_lossy().into_owned()),
+            installer::find_local_cover_art(root, app_id).map(|p| p.to_string_lossy().into_owned()),
             installer::find_local_header_art(root, app_id)
                 .map(|p| p.to_string_lossy().into_owned()),
         ),
@@ -925,8 +987,12 @@ fn clean_path_str(path: &Path) -> String {
 }
 
 fn is_path_within(child: &Path, parent: &Path) -> bool {
-    let child_s = clean_path_str(child).to_ascii_lowercase().replace('/', "\\");
-    let parent_s = clean_path_str(parent).to_ascii_lowercase().replace('/', "\\");
+    let child_s = clean_path_str(child)
+        .to_ascii_lowercase()
+        .replace('/', "\\");
+    let parent_s = clean_path_str(parent)
+        .to_ascii_lowercase()
+        .replace('/', "\\");
     let parent_trimmed = parent_s.trim_end_matches('\\');
     if child_s == parent_trimmed {
         return true;
@@ -1060,8 +1126,7 @@ fn remove_steam_game_sync(
                     continue;
                 };
                 let lower = name.to_ascii_lowercase();
-                if lower == exact_lua
-                    || (lower.starts_with(&prefix_lua) && lower.ends_with(".lua"))
+                if lower == exact_lua || (lower.starts_with(&prefix_lua) && lower.ends_with(".lua"))
                 {
                     config_paths.push(path);
                 }
@@ -1209,6 +1274,40 @@ async fn install_steam_game(
 }
 
 #[tauri::command]
+async fn check_game_bypass(app_id: u32) -> Result<game_bypasses::GameBypassInfo, String> {
+    game_bypasses::check_game_bypass_impl(app_id).await
+}
+
+#[tauri::command]
+async fn install_game_bypass(
+    app: AppHandle,
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<game_bypasses::GameBypassInstallReceipt, String> {
+    game_bypasses::install_game_bypass_impl(app, app_id, steam_folder, custom_target_folder).await
+}
+
+#[tauri::command]
+async fn install_game_bypass_files(
+    app: AppHandle,
+    app_id: u32,
+    files: Vec<game_bypasses::GameBypassFile>,
+    target_folder: String,
+) -> Result<game_bypasses::GameBypassInstallReceipt, String> {
+    game_bypasses::install_game_bypass_files_impl(app, app_id, files, target_folder).await
+}
+
+#[tauri::command]
+async fn install_game_fix_files(
+    app: AppHandle,
+    files: Vec<game_bypasses::GameBypassFile>,
+    target_folder: String,
+) -> Result<game_bypasses::GameBypassInstallReceipt, String> {
+    game_bypasses::install_game_bypass_files_impl(app, 0, files, target_folder).await
+}
+
+#[tauri::command]
 async fn get_lua_game_cards(
     steam_folder: Option<String>,
 ) -> Result<Vec<installer::LuaGameCardItem>, String> {
@@ -1238,6 +1337,24 @@ fn set_configured_repositories(repositories: Vec<String>) -> Result<Vec<String>,
 #[tauri::command]
 fn get_backend_api_url() -> String {
     installer::get_backend_api_url()
+}
+
+#[tauri::command]
+async fn install_better_steam_tools(
+    steam_folder: Option<String>,
+    zip_url: Option<String>,
+) -> Result<installer::BetterSteamToolsReceipt, String> {
+    installer::install_better_steam_tools_impl(steam_folder, zip_url).await
+}
+
+#[tauri::command]
+fn get_better_steam_tools_url() -> String {
+    installer::get_better_steam_tools_url()
+}
+
+#[tauri::command]
+fn set_better_steam_tools_url(url: String) -> Result<String, String> {
+    installer::set_better_steam_tools_url(url)
 }
 
 #[tauri::command]
@@ -1284,12 +1401,51 @@ fn pick_steam_folder() -> Option<String> {
         .map(|path| clean_path_str(&path))
 }
 
+pub fn run_headless_better_steam_tools_install() {
+    let args: Vec<String> = std::env::args().collect();
+    let steam_folder = args
+        .iter()
+        .position(|arg| arg == "--steam-folder")
+        .and_then(|idx| args.get(idx + 1))
+        .cloned();
+    let zip_url = args
+        .iter()
+        .position(|arg| arg == "--zip-url")
+        .and_then(|idx| args.get(idx + 1))
+        .cloned();
+
+    tauri::async_runtime::block_on(async {
+        match installer::install_better_steam_tools_impl(steam_folder, zip_url).await {
+            Ok(receipt) => {
+                println!("BetterSteamTools installed: {}", receipt.message);
+                std::process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("BetterSteamTools notice: {err}");
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             remove_steam_game,
             install_steam_game,
+            install_better_steam_tools,
+            get_better_steam_tools_url,
+            set_better_steam_tools_url,
+            check_game_bypass,
+            install_game_bypass,
+            install_game_bypass_files,
+            install_game_fix_files,
+            launch_game,
+            stop_game,
+            get_running_game_ids,
+            check_installed_games,
+            open_steam_install,
             get_lua_game_cards,
             fetch_steam_game_details,
             get_configured_repositories,
@@ -1345,7 +1501,8 @@ mod tests {
         fs::write(&manifest_suffixed, b"manifest").unwrap();
         fs::write(&root_manifest, b"manifest").unwrap();
 
-        let receipt = remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string())).unwrap();
+        let receipt =
+            remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string())).unwrap();
         assert_eq!(receipt.steam_files_removed, 4);
         assert!(!suffixed_lua.exists());
         assert!(!stplugin_suffixed.exists());

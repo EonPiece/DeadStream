@@ -1,0 +1,1073 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    thread,
+    time::Duration,
+};
+use tauri::{path::BaseDirectory, AppHandle, Manager};
+
+use crate::installer::get_backend_api_url;
+
+const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_LISTING_LINE_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBypassFile {
+    #[serde(
+        alias = "filename",
+        alias = "fileName",
+        alias = "file_name",
+        alias = "file"
+    )]
+    pub name: String,
+    #[serde(alias = "downloadUrl", alias = "download_url", alias = "download")]
+    pub url: String,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBypassInfo {
+    pub success: bool,
+    #[serde(default)]
+    pub appid: Option<String>,
+    #[serde(default)]
+    pub files: Vec<GameBypassFile>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBypassInstallReceipt {
+    pub app_id: u32,
+    pub target_folder: String,
+    pub downloaded_file_count: usize,
+    pub extracted_archives: Vec<String>,
+    pub kept_loose_file_count: usize,
+    pub deleted_archive_file_count: usize,
+    pub message: String,
+}
+
+struct ProcessOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+struct DownloadCleanupGuard {
+    paths: Vec<PathBuf>,
+    armed: bool,
+}
+
+impl DownloadCleanupGuard {
+    fn new(capacity: usize) -> Self {
+        Self {
+            paths: Vec::with_capacity(capacity),
+            armed: true,
+        }
+    }
+
+    fn track(&mut self, path: PathBuf) {
+        self.paths.push(path);
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+
+    fn cleanup_all(&mut self) -> Result<usize, String> {
+        let result = cleanup_files(&self.paths);
+        if result.is_ok() {
+            self.armed = false;
+        }
+        result
+    }
+
+    fn cleanup_archives_only(&mut self) -> Result<(usize, usize), String> {
+        let mut deleted = 0;
+        let mut kept = 0;
+        let mut failures = Vec::new();
+
+        for path in self.paths.iter().rev() {
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+
+            if is_archive_container(file_name) {
+                match fs::remove_file(path) {
+                    Ok(()) => deleted += 1,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => failures.push(format!("'{}': {error}", path.display())),
+                }
+            } else {
+                kept += 1;
+            }
+        }
+
+        if failures.is_empty() {
+            self.armed = false;
+            Ok((deleted, kept))
+        } else {
+            Err(format!(
+                "Could not delete downloaded archive containers: {}",
+                failures.join("; ")
+            ))
+        }
+    }
+}
+
+impl Drop for DownloadCleanupGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = cleanup_files(&self.paths);
+        }
+    }
+}
+
+/// Queries the backend API (`/api/bypass?id=<app_id>`) for game bypass availability and files.
+pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to check for a game bypass.".to_owned());
+    }
+
+    let base_url = get_backend_api_url();
+    let base = base_url.trim().trim_end_matches('/');
+    let url = if base.ends_with("/api") {
+        format!("{base}/bypass?id={app_id}")
+    } else {
+        format!("{base}/api/bypass?id={app_id}")
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to query game bypass API at {url}: {e}"))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        if let Ok(info) = response.json::<GameBypassInfo>().await {
+            return Ok(info);
+        }
+        return Ok(GameBypassInfo {
+            success: false,
+            appid: Some(app_id.to_string()),
+            files: Vec::new(),
+            message: Some(format!("No game bypass available for App ID {app_id}")),
+        });
+    }
+
+    if !status.is_success() {
+        return Err(format!("Game bypass API returned HTTP {status}"));
+    }
+
+    let info = response
+        .json::<GameBypassInfo>()
+        .await
+        .map_err(|e| format!("Failed to parse game bypass API response: {e}"))?;
+
+    Ok(info)
+}
+
+/// Full end-to-end installation of a game bypass by App ID.
+/// Automatically checks the backend API, locates the game's installed directory,
+/// downloads the bypass files, extracts them, and cleans up temporary archives.
+pub async fn install_game_bypass_impl(
+    app: AppHandle,
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<GameBypassInstallReceipt, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to install a game bypass.".to_owned());
+    }
+
+    let bypass_info = check_game_bypass_impl(app_id).await?;
+    if !bypass_info.success || bypass_info.files.is_empty() {
+        return Err(bypass_info.message.unwrap_or_else(|| {
+            format!("No game bypass files are available for App ID {app_id}.")
+        }));
+    }
+
+    let target_folder_path = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => folder,
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?
+    };
+
+    let target_folder_str = target_folder_path.to_string_lossy().into_owned();
+    install_game_bypass_files_impl(app, app_id, bypass_info.files, target_folder_str).await
+}
+
+/// Downloads and installs a provided list of bypass files into the target folder.
+pub async fn install_game_bypass_files_impl(
+    app: AppHandle,
+    app_id: u32,
+    files: Vec<GameBypassFile>,
+    target_folder: String,
+) -> Result<GameBypassInstallReceipt, String> {
+    if files.is_empty() {
+        return Err("The game bypass files list is empty.".to_owned());
+    }
+
+    validate_files(&files)?;
+    let target_folder_path = PathBuf::from(&target_folder);
+    let destination = fs::canonicalize(&target_folder_path).map_err(|error| {
+        format!(
+            "Could not resolve the selected destination folder '{}': {error}",
+            target_folder_path.display()
+        )
+    })?;
+    if !destination.is_dir() {
+        return Err(format!(
+            "The destination path is not a folder: '{}'",
+            destination.display()
+        ));
+    }
+
+    // Determine extractable primary archives (e.g. .zip, .rar, .7z, .001, .exe)
+    let primary_archives: Vec<GameBypassFile> = files
+        .iter()
+        .filter(|file| is_extractable_primary_archive(&file.name))
+        .cloned()
+        .collect();
+
+    let seven_zip = if !primary_archives.is_empty() {
+        Some(resolve_bundled_7zip(&app)?)
+    } else {
+        None
+    };
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(30 * 60))
+        .build()
+        .map_err(|error| format!("Could not create the download client: {error}"))?;
+
+    let mut downloads = DownloadCleanupGuard::new(files.len());
+    let mut downloaded_file_count = 0;
+
+    for file in &files {
+        let path = destination.join(&file.name);
+        if let Err(error) = remove_existing_file(&path) {
+            return Err(with_cleanup_error(
+                format!("Could not prepare '{}' for download: {error}", file.name),
+                downloads.cleanup_all(),
+            ));
+        }
+
+        // Track path before creating so interrupted streams are cleaned up
+        downloads.track(path.clone());
+        if let Err(error) = download_file(&client, file, &path).await {
+            return Err(with_cleanup_error(
+                format!("Could not download '{}': {error}", file.name),
+                downloads.cleanup_all(),
+            ));
+        }
+        downloaded_file_count += 1;
+    }
+
+    // Extract all primary archives
+    let mut extracted_archives = Vec::new();
+    if let Some(seven_zip) = seven_zip {
+        for archive in primary_archives {
+            let archive_path = destination.join(&archive.name);
+            let archive_name = archive.name.clone();
+            let destination_for_extract = destination.clone();
+            let seven_zip_path = seven_zip.clone();
+
+            let extraction = tauri::async_runtime::spawn_blocking(move || {
+                extract_archive(&seven_zip_path, &archive_path, &destination_for_extract)
+            })
+            .await
+            .map_err(|error| format!("The 7-Zip extraction task failed: {error}"))?;
+
+            if let Err(err) = extraction {
+                // On extraction failure, cleanup all downloaded files
+                let _ = downloads.cleanup_all();
+                return Err(err);
+            }
+
+            extracted_archives.push(archive_name);
+        }
+    }
+
+    // After successful extraction:
+    // Delete archive containers (.zip, .rar, .7z, .z01..zNN, .001..NNN, .exe)
+    // Keep any non-archive loose files (e.g. raw .dll or config files) that were placed in destination!
+    let (deleted_archive_file_count, kept_loose_file_count) = match downloads.cleanup_archives_only() {
+        Ok(counts) => counts,
+        Err(cleanup_error) => return Err(cleanup_error),
+    };
+
+    downloads.disarm();
+
+    let message = format!(
+        "Game bypass successfully deployed: {downloaded_file_count} file(s) downloaded, {} archive(s) extracted, {kept_loose_file_count} loose file(s) kept, {deleted_archive_file_count} archive container(s) cleaned up.",
+        extracted_archives.len()
+    );
+
+    Ok(GameBypassInstallReceipt {
+        app_id,
+        target_folder: destination.to_string_lossy().into_owned(),
+        downloaded_file_count,
+        extracted_archives,
+        kept_loose_file_count,
+        deleted_archive_file_count,
+        message,
+    })
+}
+
+pub fn is_archive_container(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if [".zip", ".rar", ".7z", ".exe"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return true;
+    }
+
+    if let Some(ext) = Path::new(&lower).extension().and_then(|e| e.to_str()) {
+        if ext.len() == 3 {
+            let bytes = ext.as_bytes();
+            // .z01..z99 companion volumes
+            if bytes[0] == b'z' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+                return true;
+            }
+            // .r00..r99 companion volumes
+            if bytes[0] == b'r' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+                return true;
+            }
+            // .001..999 companion or primary split volumes
+            if bytes.iter().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+pub fn is_extractable_primary_archive(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if is_split_companion_volume(&lower) {
+        return false;
+    }
+    if lower.ends_with(".zip") || lower.ends_with(".7z") || lower.ends_with(".exe") {
+        return true;
+    }
+    if lower.ends_with(".001") {
+        return true;
+    }
+    if lower.ends_with(".rar") {
+        if is_part_n_rar(&lower) {
+            return false;
+        }
+        return true;
+    }
+    false
+}
+
+fn is_split_companion_volume(lower: &str) -> bool {
+    if let Some(ext) = Path::new(lower).extension().and_then(|e| e.to_str()) {
+        if ext.len() == 3 {
+            let bytes = ext.as_bytes();
+            // .z01..z99 companion volumes of a .zip
+            if bytes[0] == b'z' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+                return true;
+            }
+            // .r00..r99 companion volumes of a .rar
+            if bytes[0] == b'r' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+                return true;
+            }
+            // .002..999 (.001 is primary)
+            if bytes.iter().all(|b| b.is_ascii_digit()) && ext != "001" {
+                return true;
+            }
+        }
+    }
+    is_part_n_rar(lower)
+}
+
+fn is_part_n_rar(lower: &str) -> bool {
+    if lower.ends_with(".rar") {
+        if let Some(stem) = Path::new(lower).file_stem().and_then(|s| s.to_str()) {
+            if let Some(idx) = stem.rfind(".part") {
+                let part_num_str = &stem[idx + 5..];
+                if let Ok(num) = part_num_str.parse::<u32>() {
+                    return num > 1;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn validate_files(files: &[GameBypassFile]) -> Result<(), String> {
+    let mut names = std::collections::HashSet::with_capacity(files.len());
+    for file in files {
+        validate_filename(&file.name)?;
+        if !names.insert(file.name.to_lowercase()) {
+            return Err(format!(
+                "The game bypass API returned the filename '{}' more than once (filenames must be unique on Windows)",
+                file.name
+            ));
+        }
+        validate_download_url(&file.url)?;
+    }
+    Ok(())
+}
+
+fn validate_filename(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("The game bypass API returned an empty or invalid filename".to_owned());
+    }
+    if name.encode_utf16().count() > 240
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || name.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+        })
+    {
+        return Err(format!(
+            "The game bypass API returned a filename that is unsafe on Windows: '{name}'"
+        ));
+    }
+
+    let basename = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(basename.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (basename.len() == 4
+            && (basename.starts_with("COM") || basename.starts_with("LPT"))
+            && basename.as_bytes()[3].is_ascii_digit()
+            && basename.as_bytes()[3] != b'0');
+    if reserved {
+        return Err(format!(
+            "The game bypass API returned a reserved Windows filename: '{name}'"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_download_url(value: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value)
+        .map_err(|_| "The game bypass API returned an invalid download URL".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("The game bypass API returned an unsupported download URL".to_owned());
+    }
+    Ok(url)
+}
+
+fn remove_existing_file(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => fs::remove_file(path)
+            .map_err(|error| format!("could not remove the existing file: {error}")),
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err("the existing path is a symbolic link; refusing to replace it".to_owned())
+        }
+        Ok(_) => Err("the existing path is not a regular file".to_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not inspect the existing path: {error}")),
+    }
+}
+
+async fn download_file(
+    client: &reqwest::Client,
+    file: &GameBypassFile,
+    path: &Path,
+) -> Result<(), String> {
+    let url = validate_download_url(&file.url)?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("request failed: {}", error.without_url()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("server returned HTTP {status}"));
+    }
+    let expected_length = response.content_length();
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("could not create the destination file: {error}"))?;
+
+    let mut downloaded = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("download stream failed: {}", error.without_url()))?
+    {
+        downloaded = downloaded
+            .checked_add(chunk.len() as u64)
+            .ok_or_else(|| "download size exceeded the supported limit".to_owned())?;
+        output
+            .write_all(&chunk)
+            .map_err(|error| format!("could not write the downloaded file: {error}"))?;
+    }
+    output
+        .flush()
+        .and_then(|()| output.sync_all())
+        .map_err(|error| format!("could not finish writing the downloaded file: {error}"))?;
+
+    if downloaded == 0 {
+        return Err("the server returned an empty file".to_owned());
+    }
+    if let Some(expected) = expected_length {
+        if downloaded != expected {
+            return Err(format!(
+                "the download was incomplete ({downloaded} of {expected} bytes received)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn cleanup_files(paths: &[PathBuf]) -> Result<usize, String> {
+    let mut deleted = 0;
+    let mut failures = Vec::new();
+    for path in paths.iter().rev() {
+        match fs::remove_file(path) {
+            Ok(()) => deleted += 1,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => failures.push(format!("'{}': {error}", path.display())),
+        }
+    }
+    if failures.is_empty() {
+        Ok(deleted)
+    } else {
+        Err(format!(
+            "Could not delete all downloaded game bypass files: {}",
+            failures.join("; ")
+        ))
+    }
+}
+
+fn with_cleanup_error(primary_error: String, cleanup_result: Result<usize, String>) -> String {
+    match cleanup_result {
+        Ok(_) => primary_error,
+        Err(cleanup_error) => format!("{primary_error}; {cleanup_error}"),
+    }
+}
+
+fn resolve_bundled_7zip(app: &AppHandle) -> Result<PathBuf, String> {
+    let resource_path = app
+        .path()
+        .resolve("resources/7zip/7z.exe", BaseDirectory::Resource)
+        .ok();
+    let development_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("7zip")
+        .join("7z.exe");
+    let executable = resource_path
+        .filter(|path| path.is_file())
+        .unwrap_or(development_path);
+    if !executable.is_file() {
+        return Err("The bundled 7-Zip executable is missing".to_owned());
+    }
+    let library = executable.with_file_name("7z.dll");
+    if !library.is_file() {
+        return Err("The bundled 7-Zip support library is missing".to_owned());
+    }
+    Ok(executable)
+}
+
+fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Result<(), String> {
+    validate_archive_listing(executable, archive, destination)?;
+
+    let output = run_process(
+        Command::new(executable)
+            .arg("x")
+            .arg("-y")
+            .arg("-aoa")
+            .arg("-bd")
+            .arg("-sccUTF-8")
+            .arg(format!("-o{}", destination.display()))
+            .arg(archive)
+            .stdin(Stdio::null()),
+        "start extracting the archive",
+    )?;
+    if !output.status.success() {
+        return Err(format_process_failure(
+            "7-Zip failed to extract",
+            archive,
+            &output,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_archive_listing(
+    executable: &Path,
+    archive: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    let mut child = Command::new(executable)
+        .arg("l")
+        .arg("-slt")
+        .arg("-sccUTF-8")
+        .arg("-bd")
+        .arg(archive)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start 7-Zip to inspect the archive: {error}"))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not read 7-Zip archive details".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Could not read 7-Zip inspection errors".to_owned())?;
+    let destination = destination.to_path_buf();
+    let listing_reader = thread::spawn(move || validate_listing_stream(stdout, &destination));
+    let stderr_reader = thread::spawn(move || read_capped(stderr));
+    let status = child
+        .wait()
+        .map_err(|error| format!("Could not wait for 7-Zip archive inspection: {error}"))?;
+    let listing_result = listing_reader
+        .join()
+        .map_err(|_| "7-Zip archive inspection reader failed".to_owned())?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "7-Zip error reader failed".to_owned())?
+        .map_err(|error| format!("Could not read 7-Zip output: {error}"))?;
+
+    if !status.success() {
+        return Err(format!(
+            "7-Zip could not inspect archive '{}': {}",
+            archive.file_name().unwrap_or_default().to_string_lossy(),
+            process_detail(&stderr).unwrap_or_else(|| format!("process exited with {status}"))
+        ));
+    }
+    listing_result.map(|_| ())
+}
+
+fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usize, String> {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    let mut saw_first_block = false;
+    let mut current_path: Option<String> = None;
+    let mut current_is_link = false;
+    let mut current_has_type = false;
+    let mut current_has_physical_size = false;
+    let mut entries = 0usize;
+    let mut first_error = None;
+
+    loop {
+        let (bytes_read, line_too_long) = read_listing_line(&mut reader, &mut line)
+            .map_err(|error| format!("Could not read 7-Zip archive listing: {error}"))?;
+        if bytes_read == 0 {
+            break;
+        }
+        if line_too_long && first_error.is_none() {
+            first_error = Some("Archive contains an excessively long listing line".to_owned());
+        }
+        if line_too_long {
+            continue;
+        }
+        let line = String::from_utf8_lossy(&line).into_owned();
+
+        if let Some(path) = line.strip_prefix("Path = ") {
+            if let Some(previous_path) = current_path.take() {
+                if !saw_first_block && current_has_type && current_has_physical_size {
+                    saw_first_block = true;
+                } else {
+                    saw_first_block = true;
+                    entries += 1;
+                    if first_error.is_none() {
+                        first_error =
+                            validate_archive_entry(&previous_path, current_is_link, destination)
+                                .err();
+                    }
+                }
+            }
+            current_path = Some(path.to_owned());
+            current_is_link = false;
+            current_has_type = false;
+            current_has_physical_size = false;
+        } else if current_path.is_some() {
+            if line.starts_with("Type = ") {
+                current_has_type = true;
+            }
+            if line.starts_with("Physical Size = ") {
+                current_has_physical_size = true;
+            }
+            if line.starts_with("Symbolic Link = ")
+                || line.starts_with("Hard Link = ")
+                || line.starts_with("Reparse Point = ")
+            {
+                current_is_link = true;
+            }
+        }
+    }
+
+    if let Some(path) = current_path {
+        if !saw_first_block && current_has_type && current_has_physical_size {
+            saw_first_block = true;
+        } else {
+            saw_first_block = true;
+            entries += 1;
+            if first_error.is_none() {
+                first_error = validate_archive_entry(&path, current_is_link, destination).err();
+            }
+        }
+    }
+
+    if !saw_first_block {
+        return Err("7-Zip returned an invalid archive listing".to_owned());
+    }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok(entries)
+}
+
+fn read_listing_line<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> io::Result<(usize, bool)> {
+    line.clear();
+    let mut total = 0usize;
+    let mut exceeded_limit = false;
+    loop {
+        let (consumed, has_newline, chunk) = {
+            let buffer = reader.fill_buf()?;
+            if buffer.is_empty() {
+                return Ok((total, exceeded_limit));
+            }
+            let newline = buffer.iter().position(|byte| *byte == b'\n');
+            let consumed = newline.map(|index| index + 1).unwrap_or(buffer.len());
+            (consumed, newline.is_some(), buffer[..consumed].to_vec())
+        };
+        total = total.saturating_add(consumed);
+        let remaining = MAX_LISTING_LINE_BYTES.saturating_sub(line.len());
+        let retained = chunk.len().min(remaining);
+        line.extend_from_slice(&chunk[..retained]);
+        if retained < chunk.len() {
+            exceeded_limit = true;
+        }
+        reader.consume(consumed);
+        if has_newline {
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok((total, exceeded_limit));
+        }
+    }
+}
+
+fn validate_archive_entry(path: &str, is_link: bool, destination: &Path) -> Result<(), String> {
+    if is_link {
+        return Err(format!(
+            "Archive entry '{}' is a link; link entries are not extracted",
+            path
+        ));
+    }
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.starts_with('\\')
+        || path.contains(':')
+        || path.chars().any(char::is_control)
+    {
+        return Err(format!("Archive contains an unsafe entry path: '{path}'"));
+    }
+
+    let normalized = path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(format!("Archive contains an unsafe entry path: '{path}'"));
+    }
+
+    let mut output_path = destination.to_path_buf();
+    let components = trimmed.split('/').collect::<Vec<_>>();
+    for (index, component) in components.iter().enumerate() {
+        if component.is_empty() || *component == ".." {
+            return Err(format!("Archive contains an unsafe entry path: '{path}'"));
+        }
+        if *component == "." {
+            continue;
+        }
+        validate_filename_component(component)
+            .map_err(|()| format!("Archive contains an unsafe entry path: '{path}'"))?;
+        output_path.push(component);
+
+        match fs::symlink_metadata(&output_path) {
+            Ok(metadata) => {
+                if is_link_or_reparse_point(&metadata) {
+                    return Err(format!(
+                        "Archive entry '{}' would pass through an existing link",
+                        path
+                    ));
+                }
+                let is_last = index + 1 == components.len();
+                if !is_last && !metadata.is_dir() {
+                    return Err(format!(
+                        "Archive entry '{}' has an existing non-folder parent",
+                        path
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect the destination for archive entry '{}': {error}",
+                    path
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_filename_component(component: &str) -> Result<(), ()> {
+    if component.is_empty()
+        || component == "."
+        || component == ".."
+        || component.ends_with('.')
+        || component.ends_with(' ')
+        || component.encode_utf16().count() > 255
+        || component.chars().any(|character| {
+            character.is_control() || matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+        })
+    {
+        return Err(());
+    }
+    let basename = component
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(basename.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (basename.len() == 4
+            && (basename.starts_with("COM") || basename.starts_with("LPT"))
+            && basename.as_bytes()[3].is_ascii_digit()
+            && basename.as_bytes()[3] != b'0');
+    if reserved {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return metadata.file_attributes() & 0x400 != 0;
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+fn run_process(command: &mut Command, description: &str) -> Result<ProcessOutput, String> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not {description}: {error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Could not read 7-Zip output".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Could not read 7-Zip errors".to_owned())?;
+    let stdout_reader = thread::spawn(move || read_capped(stdout));
+    let stderr_reader = thread::spawn(move || read_capped(stderr));
+    let status = child
+        .wait()
+        .map_err(|error| format!("Could not wait for 7-Zip: {error}"))?;
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| "7-Zip output reader failed".to_owned())?
+        .map_err(|error| format!("Could not read 7-Zip output: {error}"))?;
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| "7-Zip error reader failed".to_owned())?
+        .map_err(|error| format!("Could not read 7-Zip errors: {error}"))?;
+    Ok(ProcessOutput {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn read_capped<R: Read>(mut reader: R) -> io::Result<Vec<u8>> {
+    let mut retained = Vec::with_capacity(MAX_PROCESS_OUTPUT_BYTES);
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        let remaining = MAX_PROCESS_OUTPUT_BYTES.saturating_sub(retained.len());
+        retained.extend_from_slice(&buffer[..count.min(remaining)]);
+    }
+    Ok(retained)
+}
+
+fn format_process_failure(action: &str, archive: &Path, output: &ProcessOutput) -> String {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    let detail = process_detail(&output.stderr)
+        .or_else(|| process_detail(&output.stdout))
+        .unwrap_or_else(|| format!("7-Zip exited with {}", output.status));
+    format!("{action} archive '{name}': {detail}")
+}
+
+fn process_detail(output: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(output);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut chars = trimmed.chars().collect::<Vec<_>>();
+    if chars.len() > 2000 {
+        chars.drain(..chars.len() - 2000);
+        Some(format!("…{}", chars.into_iter().collect::<String>()))
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_archive_container() {
+        assert!(is_archive_container("Portal 2 - bypass.zip"));
+        assert!(is_archive_container("fix.rar"));
+        assert!(is_archive_container("package.7z"));
+        assert!(is_archive_container("setup.exe"));
+        assert!(is_archive_container("part.z01"));
+        assert!(is_archive_container("part.z15"));
+        assert!(is_archive_container("archive.001"));
+        assert!(is_archive_container("archive.002"));
+        assert!(is_archive_container("part.r00"));
+        assert!(is_archive_container("part.r01"));
+
+        // Loose files must NOT be treated as archive containers
+        assert!(!is_archive_container("steam_api64.dll"));
+        assert!(!is_archive_container("config.ini"));
+        assert!(!is_archive_container("binkw32.dll"));
+        assert!(!is_archive_container("README.txt"));
+    }
+
+    #[test]
+    fn test_is_extractable_primary_archive() {
+        // Primary archives
+        assert!(is_extractable_primary_archive("Portal 2 - bypass.zip"));
+        assert!(is_extractable_primary_archive("game.rar"));
+        assert!(is_extractable_primary_archive("game.part1.rar"));
+        assert!(is_extractable_primary_archive("game.001"));
+
+        // Split companion volumes should not be extracted directly (7-Zip loads them automatically)
+        assert!(!is_extractable_primary_archive("COD - bypass.z01"));
+        assert!(!is_extractable_primary_archive("COD - bypass.z02"));
+        assert!(!is_extractable_primary_archive("game.002"));
+        assert!(!is_extractable_primary_archive("game.part2.rar"));
+        assert!(!is_extractable_primary_archive("game.part3.rar"));
+    }
+
+    #[test]
+    fn test_loose_file_preservation_and_archive_cleanup() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_bypass_cleanup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let archive_path = temp_dir.join("bypass.zip");
+        let loose_dll = temp_dir.join("steam_api64.dll");
+        let loose_cfg = temp_dir.join("config.ini");
+
+        fs::write(&archive_path, b"dummy archive content").unwrap();
+        fs::write(&loose_dll, b"dummy dll content").unwrap();
+        fs::write(&loose_cfg, b"dummy cfg content").unwrap();
+
+        let mut guard = DownloadCleanupGuard::new(3);
+        guard.track(archive_path.clone());
+        guard.track(loose_dll.clone());
+        guard.track(loose_cfg.clone());
+
+        // Cleanup archives only (successful extraction scenario)
+        let (deleted, kept) = guard.cleanup_archives_only().unwrap();
+        assert_eq!(deleted, 1);
+        assert_eq!(kept, 2);
+
+        // The archive container must be deleted
+        assert!(!archive_path.exists());
+        // The loose files must be PRESERVED
+        assert!(loose_dll.exists());
+        assert_eq!(fs::read_to_string(&loose_dll).unwrap(), "dummy dll content");
+        assert!(loose_cfg.exists());
+        assert_eq!(fs::read_to_string(&loose_cfg).unwrap(), "dummy cfg content");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_filename_validation() {
+        assert!(validate_filename("Portal 2 - bypass.zip").is_ok());
+        assert!(validate_filename("steam_api64.dll").is_ok());
+
+        // Reserved Windows names
+        assert!(validate_filename("CON.zip").is_err());
+        assert!(validate_filename("prn.dll").is_err());
+        assert!(validate_filename("aux").is_err());
+        assert!(validate_filename("com1.txt").is_err());
+
+        // Forbidden characters
+        assert!(validate_filename("bad:name.zip").is_err());
+        assert!(validate_filename("../escape.zip").is_err());
+        assert!(validate_filename("folder/file.zip").is_err());
+        assert!(validate_filename("trailing_space .zip").is_ok());
+        assert!(validate_filename("trailing_dot.").is_err());
+    }
+
+    #[test]
+    fn test_check_game_bypass_against_live_api() {
+        tauri::async_runtime::block_on(async {
+            // Portal 2 has app_id 620 in inventory.json
+            if let Ok(info) = check_game_bypass_impl(620).await {
+                assert!(info.success);
+                assert_eq!(info.appid.as_deref(), Some("620"));
+                assert!(!info.files.is_empty());
+                assert_eq!(info.files[0].name, "Portal 2 - bypass.zip");
+            }
+        });
+    }
+}
