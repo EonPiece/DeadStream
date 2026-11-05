@@ -32,7 +32,8 @@ struct SteamLibrarySnapshot {
     steam_root: Option<String>,
     lua_folder_found: bool,
     account_name: Option<String>,
-    app_ids: Vec<u32>,
+    lua_app_ids: Vec<u32>,
+    library_app_ids: Vec<u32>,
     installed_app_ids: Vec<u32>,
     game_stats: Vec<SteamAppStats>,
     recent_games: Vec<SteamAppStats>,
@@ -182,7 +183,9 @@ fn parse_vdf_object(tokens: &[VdfToken], cursor: &mut usize) -> Vec<(String, Vdf
 }
 
 pub(crate) fn parse_vdf(source: &str) -> Vec<(String, VdfValue)> {
-    let tokens = tokenize_vdf(source);
+    // Steam's VDF files may be saved with a UTF-8 byte order mark. Ignore it
+    // before tokenizing so root keys like "libraryfolders" still match.
+    let tokens = tokenize_vdf(source.trim_start_matches('\u{feff}'));
     let mut cursor = 0;
     let mut values = Vec::new();
     while cursor < tokens.len() {
@@ -239,7 +242,27 @@ pub(crate) fn child_object<'a>(
     object(find_value(values, key)?)
 }
 
-pub(crate) fn discover_steam_root() -> Option<PathBuf> {
+fn path_key(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn push_steam_root(roots: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !candidate.join("steamapps").is_dir() {
+        return;
+    }
+    let key = path_key(&candidate);
+    if roots.iter().all(|root| path_key(root) != key) {
+        roots.push(candidate);
+    }
+}
+
+pub(crate) fn discover_steam_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
     #[cfg(target_os = "windows")]
     {
         use winreg::{HKCU, HKLM};
@@ -257,26 +280,24 @@ pub(crate) fn discover_steam_root() -> Option<PathBuf> {
             let Ok(path) = registry_key.get_value::<String, _>(value_name) else {
                 continue;
             };
-            let candidate = PathBuf::from(path.trim());
-            if candidate.join("steamapps").is_dir() {
-                return Some(candidate);
-            }
+            push_steam_root(&mut roots, PathBuf::from(path.trim()));
         }
     }
 
-    let mut candidates = Vec::new();
     if let Some(program_files) = std::env::var_os("ProgramFiles(x86)") {
-        candidates.push(PathBuf::from(program_files).join("Steam"));
+        push_steam_root(&mut roots, PathBuf::from(program_files).join("Steam"));
     }
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
-        candidates.push(PathBuf::from(program_files).join("Steam"));
+        push_steam_root(&mut roots, PathBuf::from(program_files).join("Steam"));
     }
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local_app_data).join("Steam"));
+        push_steam_root(&mut roots, PathBuf::from(local_app_data).join("Steam"));
     }
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.join("steamapps").exists())
+    roots
+}
+
+pub(crate) fn discover_steam_root() -> Option<PathBuf> {
+    discover_steam_roots().into_iter().next()
 }
 
 fn read_text(path: &Path) -> Option<String> {
@@ -284,35 +305,42 @@ fn read_text(path: &Path) -> Option<String> {
 }
 
 fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>) {
-    let lua_folder = steam_root.join("config").join("lua");
-    let Ok(entries) = fs::read_dir(&lua_folder) else {
-        return (lua_folder.is_dir(), Vec::new());
-    };
-
+    let config = steam_root.join("config");
+    let folders = [config.join("lua"), config.join("stplug-in")];
+    let mut folder_found = false;
     let mut app_ids = BTreeSet::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file()
-            || !path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
-        {
-            continue;
-        }
-
-        let Some(app_id) = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .and_then(|stem| stem.split('_').next())
-            .and_then(|id_str| id_str.parse::<u32>().ok())
-            .filter(|app_id| *app_id > 0)
-        else {
+    for folder in &folders {
+        folder_found |= folder.is_dir();
+        let Ok(entries) = fs::read_dir(folder) else {
             continue;
         };
-        app_ids.insert(app_id);
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if !file_type.is_file()
+                || !path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+            {
+                continue;
+            }
+
+            let Some(app_id) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.split('_').next())
+                .and_then(|id_str| id_str.parse::<u32>().ok())
+                .filter(|app_id| *app_id > 0)
+            else {
+                continue;
+            };
+            app_ids.insert(app_id);
+        }
     }
-    (true, app_ids.into_iter().collect())
+    (folder_found, app_ids.into_iter().collect())
 }
 
 pub(crate) fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
@@ -328,17 +356,26 @@ pub(crate) fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
             };
             if let Some(path) = path {
                 let candidate = PathBuf::from(path);
-                if candidate.join("steamapps").is_dir() && !roots.contains(&candidate) {
-                    roots.push(candidate);
-                }
+                push_steam_root(&mut roots, candidate);
             }
         }
     }
     roots
 }
 
-fn installed_app_ids(roots: &[PathBuf]) -> Vec<u32> {
+fn collect_library_roots(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for steam_root in steam_roots {
+        for library_root in library_roots(steam_root) {
+            push_steam_root(&mut roots, library_root);
+        }
+    }
+    roots
+}
+
+fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>) {
     let mut app_ids = BTreeSet::new();
+    let mut installed_app_ids = BTreeSet::new();
     for root in roots {
         let steamapps = root.join("steamapps");
         let Ok(entries) = fs::read_dir(&steamapps) else {
@@ -354,6 +391,7 @@ fn installed_app_ids(roots: &[PathBuf]) -> Vec<u32> {
             else {
                 continue;
             };
+            app_ids.insert(app_id);
             let Some(contents) = read_text(&entry.path()) else {
                 continue;
             };
@@ -366,8 +404,27 @@ fn installed_app_ids(roots: &[PathBuf]) -> Vec<u32> {
                 continue;
             };
             if steamapps.join("common").join(install_dir).is_dir() {
-                app_ids.insert(app_id);
+                installed_app_ids.insert(app_id);
             }
+        }
+    }
+    (app_ids.into_iter().collect(), installed_app_ids.into_iter().collect())
+}
+
+fn libraryfolder_app_ids(steam_root: &Path) -> Vec<u32> {
+    let folders_path = steam_root.join("steamapps").join("libraryfolders.vdf");
+    let Some(contents) = read_text(&folders_path) else {
+        return Vec::new();
+    };
+    let parsed = parse_vdf(&contents);
+    let folders = child_object(&parsed, "libraryfolders").unwrap_or(&parsed);
+    let mut app_ids = BTreeSet::new();
+    for (_, value) in folders {
+        let Some(folder) = object(value) else {
+            continue;
+        };
+        if let Some(apps) = child_object(folder, "apps") {
+            app_ids.extend(apps.iter().filter_map(|(app_id, _)| app_id.parse::<u32>().ok()).filter(|app_id| *app_id > 0));
         }
     }
     app_ids.into_iter().collect()
@@ -467,20 +524,26 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
-    let detected_root = discover_steam_root();
     let requested_root = custom_folder
         .as_deref()
         .map(str::trim)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from);
-    let steam_root = requested_root.or(detected_root);
-    let Some(steam_root) = steam_root else {
+    let mut steam_roots = Vec::new();
+    if let Some(requested_root) = requested_root {
+        push_steam_root(&mut steam_roots, requested_root);
+    }
+    for detected_root in discover_steam_roots() {
+        push_steam_root(&mut steam_roots, detected_root);
+    }
+    let Some(steam_root) = steam_roots.first().cloned() else {
         return SteamLibrarySnapshot {
             steam_found: false,
             steam_root: None,
             lua_folder_found: false,
             account_name: None,
-            app_ids: Vec::new(),
+            lua_app_ids: Vec::new(),
+            library_app_ids: Vec::new(),
             installed_app_ids: Vec::new(),
             game_stats: Vec::new(),
             recent_games: Vec::new(),
@@ -488,8 +551,18 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         };
     };
 
-    let (lua_folder_found, app_ids) = lua_app_ids(&steam_root);
-    let installed_app_ids = installed_app_ids(&library_roots(&steam_root));
+    let mut lua_folder_found = false;
+    let mut lua_ids = BTreeSet::new();
+    let mut library_ids = BTreeSet::new();
+    for root in &steam_roots {
+        let (folder_found, ids) = lua_app_ids(root);
+        lua_folder_found |= folder_found;
+        lua_ids.extend(ids);
+        library_ids.extend(libraryfolder_app_ids(root));
+    }
+    let roots = collect_library_roots(&steam_roots);
+    let (manifest_app_ids, installed_app_ids) = manifest_app_ids(&roots);
+    library_ids.extend(manifest_app_ids);
     let (account_name, local_config) = account_details(&steam_root);
     let game_stats = game_stats(local_config.as_deref());
     let recent_games = game_stats
@@ -504,7 +577,8 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         steam_root: Some(steam_root.to_string_lossy().into_owned()),
         lua_folder_found,
         account_name,
-        app_ids,
+        lua_app_ids: lua_ids.into_iter().collect(),
+        library_app_ids: library_ids.into_iter().collect(),
         installed_app_ids,
         game_stats,
         recent_games,
@@ -1540,6 +1614,70 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_library_scan_parses_bom_and_secondary_library_manifests() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_scan_bom_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let steam_root = temp_dir.join("Steam");
+        let secondary_root = temp_dir.join("GameLibrary");
+        let other_steam_root = temp_dir.join("OtherSteam");
+        fs::create_dir_all(steam_root.join("steamapps")).unwrap();
+        fs::create_dir_all(secondary_root.join("steamapps").join("common").join("Second Game")).unwrap();
+        fs::create_dir_all(other_steam_root.join("steamapps").join("common").join("Third Game")).unwrap();
+
+        let primary_vdf_path = steam_root.to_string_lossy().replace('\\', "\\\\");
+        let secondary_vdf_path = secondary_root.to_string_lossy().replace('\\', "\\\\");
+        let missing_vdf_path = temp_dir.join("MissingLibrary").to_string_lossy().replace('\\', "\\\\");
+        let library_folders = format!(
+            "\u{feff}\"libraryfolders\" {{ \"0\" {{ \"path\" \"{primary_vdf_path}\" \"apps\" {{}} }} \"1\" {{ \"path\" \"{secondary_vdf_path}\" \"apps\" {{ \"123456\" \"100\" }} }} \"2\" {{ \"path\" \"{missing_vdf_path}\" \"apps\" {{ \"987654\" \"200\" }} }} }}"
+        );
+        fs::write(
+            steam_root.join("steamapps").join("libraryfolders.vdf"),
+            library_folders,
+        )
+        .unwrap();
+        let manifest = "\u{feff}\"AppState\" { \"appid\" \"123456\" \"installdir\" \"Second Game\" }";
+        fs::write(
+            secondary_root.join("steamapps").join("appmanifest_123456.acf"),
+            manifest,
+        )
+        .unwrap();
+        fs::write(
+            other_steam_root.join("steamapps").join("appmanifest_789101.acf"),
+            "\"AppState\" { \"appid\" \"789101\" \"installdir\" \"Third Game\" }",
+        )
+        .unwrap();
+
+        let roots = collect_library_roots(&[steam_root.clone(), other_steam_root.clone()]);
+        assert_eq!(roots, vec![steam_root.clone(), secondary_root.clone(), other_steam_root]);
+        let (manifest_ids, installed_ids) = manifest_app_ids(&roots);
+        assert_eq!(manifest_ids, vec![123456, 789101]);
+        assert_eq!(installed_ids, vec![123456, 789101]);
+        let mut all_library_ids = BTreeSet::from_iter(manifest_ids);
+        all_library_ids.extend(libraryfolder_app_ids(&steam_root));
+        assert_eq!(all_library_ids.into_iter().collect::<Vec<_>>(), vec![123456, 789101, 987654]);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_lua_detection_reads_lua_and_stplugin_folders() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_lua_scan_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let lua_dir = temp_dir.join("config").join("lua");
+        let stplugin_dir = temp_dir.join("config").join("stplug-in");
+        fs::create_dir_all(&lua_dir).unwrap();
+        fs::create_dir_all(&stplugin_dir).unwrap();
+        fs::write(lua_dir.join("12345.lua"), "lua").unwrap();
+        fs::write(lua_dir.join("23456_extra.lua"), "lua").unwrap();
+        fs::write(lua_dir.join("not-an-app-id.lua"), "lua").unwrap();
+        fs::write(stplugin_dir.join("34567_plugin.LUA"), "lua").unwrap();
+
+        assert_eq!(lua_app_ids(&temp_dir), (true, vec![12345, 23456, 34567]));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
 
     #[test]
     fn test_remove_steam_game_sync_with_suffixed_lua() {

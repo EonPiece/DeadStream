@@ -38,7 +38,7 @@ export const loadLibraryGameIds = () => {
   } catch {
     // Keep the default collection available if local storage is unavailable or malformed.
   }
-  return new Set([1144200]);
+  return new Set();
 };
 
 export const loadHiddenLuaAppIds = () => {
@@ -59,7 +59,7 @@ export const loadFavoriteGameIds = () => {
   } catch {
     // Keep the default favorite available if local storage is unavailable or malformed.
   }
-  return new Set([1144200]);
+  return new Set();
 };
 
 export const STEAM_LIBRARY_CACHE_KEY = 'deadsteam:local-steam-library-v3';
@@ -91,12 +91,21 @@ export const loadCachedSteamLibrary = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STEAM_LIBRARY_CACHE_KEY) || 'null');
     if (!saved || typeof saved.steamFound !== 'boolean' || !Array.isArray(saved.recentGames)) return null;
-    const appIds = Array.isArray(saved.appIds)
-      ? saved.appIds
-      : (Array.isArray(saved.games) ? saved.games.map((game) => game?.appId) : []);
+    const luaAppIds = Array.isArray(saved.luaAppIds)
+      ? saved.luaAppIds
+      : Array.isArray(saved.appIds)
+        ? saved.appIds
+        : Array.isArray(saved.games)
+          ? saved.games.map((game) => game?.appId)
+          : [];
     return {
       ...saved,
-      appIds: [...new Set(appIds.map(Number).filter(isValidGameId))],
+      luaAppIds: [...new Set(luaAppIds.map(Number).filter(isValidGameId))],
+      libraryAppIds: Array.isArray(saved.libraryAppIds)
+        ? [...new Set(saved.libraryAppIds.map(Number).filter(isValidGameId))]
+        : Array.isArray(saved.installedAppIds)
+          ? [...new Set(saved.installedAppIds.map(Number).filter(isValidGameId))]
+          : [],
       installedAppIds: Array.isArray(saved.installedAppIds) ? [...new Set(saved.installedAppIds.map(Number).filter(isValidGameId))] : [],
       gameStats: Array.isArray(saved.gameStats) ? saved.gameStats.filter((game) => isValidGameId(game?.appId)) : [],
       recentGames: saved.recentGames.filter((game) => isValidGameId(game?.appId) && Number(game?.lastPlayedAt) > 0),

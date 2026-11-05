@@ -41,24 +41,6 @@ const ProfileMenuItem = ({ profile, index, active, registerItem, onFocus, onSele
   );
 };
 
-const CreateProfileMenuItem = ({ index, registerItem, setHovered, onCreate }) => {
-  const itemRef = useRef(null);
-  useRegisterFluidHoverItem(registerItem, index, itemRef);
-  return (
-    <button
-      ref={itemRef}
-      type="button"
-      onPointerEnter={() => setHovered(index)}
-      onFocus={() => setHovered(index)}
-      onClick={onCreate}
-      className="group relative z-10 flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-gray-300 transition-colors duration-150 hover:text-white active:text-white focus-visible:outline-none"
-    >
-      <Plus size={16} className="mr-2.5" />
-      <span className="text-sm font-medium">Create new profile</span>
-    </button>
-  );
-};
-
 export const ProfileSwitcher = ({ profiles, activeProfileId, onSelectProfile, onCreateProfile, onOpenChange }) => {
   const rootRef = useRef(null);
   const menuRef = useRef(null);
@@ -150,7 +132,7 @@ export const ProfileSwitcher = ({ profiles, activeProfileId, onSelectProfile, on
           <div
             ref={listRef}
             onMouseLeave={hover.handlers.onMouseLeave}
-            className="relative flex flex-col space-y-0.5"
+            className="relative"
           >
             <FluidHoverHighlight hover={hover} insetX={2} insetY={1} className="rounded-md bg-white/10" />
             <div role="listbox" aria-label="Choose a profile">
@@ -169,14 +151,16 @@ export const ProfileSwitcher = ({ profiles, activeProfileId, onSelectProfile, on
                 />
               ))}
             </div>
-            <div className="my-1.5 h-px bg-white/10" />
-            <CreateProfileMenuItem
-              index={profiles.length}
-              registerItem={hover.registerItem}
-              setHovered={hover.setHovered}
-              onCreate={beginCreate}
-            />
           </div>
+          <div aria-hidden="true" className="-mx-1.5 my-1.5 h-px bg-white/10" />
+          <button
+            type="button"
+            onClick={beginCreate}
+            className="group flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm text-gray-300 transition-colors duration-150 hover:bg-white/10 hover:text-white active:bg-white/[0.15] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+          >
+            <Plus size={16} className="mr-2.5" />
+            <span className="text-sm font-medium">Create new profile</span>
+          </button>
         </div>,
         document.body,
       )}

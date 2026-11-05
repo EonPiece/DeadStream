@@ -58,6 +58,7 @@ export default function AppShell({
   mountedTabs,
   navigateToTab,
   newsItems,
+  newsStatus,
   onApplyBypass,
   onCancelBypass,
   askToInstallBypass,
@@ -272,6 +273,7 @@ export default function AppShell({
                 recentGames={steamRecentGames}
                 steamScanStatus={steamScanStatus}
                 newsItems={newsItems}
+                newsStatus={newsStatus}
                 runningGameIds={runningGameIds}
                 installedGameIds={installedGameIds}
                 gameActionIds={gameActionIds}

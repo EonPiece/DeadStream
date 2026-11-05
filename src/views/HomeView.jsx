@@ -7,7 +7,7 @@ import { isValidGameId } from '../lib/gameIds';
 import { typeClass } from '../components/ui/Button';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
-export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems, runningGameIds, installedGameIds, gameActionIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
+export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems = [], newsStatus = 'ready', runningGameIds, installedGameIds, gameActionIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
@@ -278,7 +278,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
         <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isNewsOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
           <div className="overflow-hidden">
             {/* Subheader */}
-            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Library additions and updates</div>
+            <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Announcements and updates</div>
 
             {/* App News Grid */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-6">
@@ -286,14 +286,22 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                 <div key={item.id} className="flex flex-col group bg-[#111] rounded-sm overflow-hidden shadow-lg">
                   {/* News Image Thumbnail */}
                   <div className="relative aspect-[16/9] overflow-hidden bg-black">
-                    <img
-                      src={gameMediaUrl(item, 'header', backendApiUrl)}
-                      onError={(event) => handleGameImageError(event, item, 'header', backendApiUrl)}
-                      loading="lazy"
-                      decoding="async"
-                      alt={item.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-[transform,opacity] duration-200 ease-out opacity-90 group-hover:opacity-100"
-                    />
+                    {!item.imageUrl && !item.appId && (
+                      <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(90,120,100,0.2),_transparent_55%),linear-gradient(135deg,_#242827,_#111)]" />
+                    )}
+                    {(item.imageUrl || item.appId) && (
+                      <img
+                        src={item.imageUrl || gameMediaUrl(item, 'header', backendApiUrl)}
+                        onError={(event) => {
+                          if (item.appId) handleGameImageError(event, item, 'header', backendApiUrl);
+                          else event.currentTarget.hidden = true;
+                        }}
+                        loading="lazy"
+                        decoding="async"
+                        alt={item.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-[transform,opacity] duration-200 ease-out opacity-90 group-hover:opacity-100"
+                      />
+                    )}
 
                     {/* Category Badge */}
                     <div className="absolute top-3 left-3 px-2.5 py-1 bg-black/70 rounded-sm">
@@ -305,16 +313,19 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
 
                   {/* Text Content */}
                   <div className="p-4 flex flex-col gap-1 border-t border-white/5 relative">
-                    <span className={`${typeClass('caption')} text-white font-semibold uppercase tracking-wider`}>
-                      {item.game}
-                    </span>
+                    {item.game && <span className={`${typeClass('caption')} text-white font-semibold uppercase tracking-wider`}>{item.game}</span>}
                     <span className={`${typeClass('body')} text-gray-200 font-medium group-hover:text-white transition-colors leading-snug line-clamp-2`}>
                       {item.title}
                     </span>
+                    {item.summary && <span className="mt-1 text-sm leading-relaxed text-gray-400 line-clamp-3">{item.summary}</span>}
                   </div>
                 </div>
               ))}
-              {newsItems.length === 0 && <p className="text-sm text-gray-500">DeadSteam news will appear here.</p>}
+              {newsItems.length === 0 && (
+                <p className="text-sm text-gray-500">
+                  {newsStatus === 'loading' ? 'Loading DeadSteam News…' : newsStatus === 'offline' ? 'DeadSteam News is unavailable right now.' : 'No DeadSteam News has been published yet.'}
+                </p>
+              )}
             </div>
           </div>
         </div>

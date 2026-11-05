@@ -1,14 +1,16 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import MainApp from './app/MainApp';
-import { loadAdditionalGames, REAL_GAME_FALLBACK } from './data/gameCatalog';
-import { loadBackendApiUrl } from './lib/preferences';
+import { toGame } from './data/gameCatalog';
+import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
 import { ManageGameWindow } from './views/ManageGameWindow';
 
 const ManageGameWindowRoute = () => {
   const params = new URLSearchParams(window.location.search);
   const requestedAppId = Number(params.get('appId'));
-  const allGames = [...REAL_GAME_FALLBACK, ...loadAdditionalGames()];
-  const game = allGames.find((item) => item.appId === requestedAppId);
+  const cachedGame = loadCachedSteamAppDetails()[requestedAppId];
+  const game = requestedAppId > 0
+    ? toGame({ ...cachedGame, appId: requestedAppId, name: cachedGame?.name || `Steam game ${requestedAppId}` })
+    : null;
 
   if (!game) {
     return (

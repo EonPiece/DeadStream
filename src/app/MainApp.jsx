@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isValidGameId } from '../lib/gameIds';
 import { useProfiles } from '../hooks/useProfiles';
 import { clearArtworkCache as clearArtworkCacheEntries, removeCachedArtworkForGame } from '../lib/gameMedia';
-import { DEADSTEAM_NEWS_ITEMS, KNOWN_GAME_IDS, loadAdditionalGames, REAL_GAME_FALLBACK, toGame } from '../data/gameCatalog';
+import { toGame } from '../data/gameCatalog';
 import {
   formatSteamPlaytime,
   initialSteamScanStatus,
@@ -23,12 +23,16 @@ import {
 import AppShell from './AppShell';
 
 const normalizeSteamSnapshot = (payload) => {
-  const appIds = Array.isArray(payload?.appIds)
-    ? [...new Set(payload.appIds.map(Number).filter(isValidGameId))]
+  const rawLuaAppIds = Array.isArray(payload?.luaAppIds) ? payload.luaAppIds : payload?.appIds;
+  const luaAppIds = Array.isArray(rawLuaAppIds)
+    ? [...new Set(rawLuaAppIds.map(Number).filter(isValidGameId))]
     : [];
   const installedAppIds = Array.isArray(payload?.installedAppIds)
     ? [...new Set(payload.installedAppIds.map(Number).filter(isValidGameId))]
     : [];
+  const libraryAppIds = Array.isArray(payload?.libraryAppIds)
+    ? [...new Set(payload.libraryAppIds.map(Number).filter(isValidGameId))]
+    : installedAppIds;
   const gameStats = Array.isArray(payload?.gameStats)
     ? payload.gameStats.filter((game) => isValidGameId(game?.appId))
     : [];
@@ -41,7 +45,8 @@ const normalizeSteamSnapshot = (payload) => {
     steamRoot: typeof payload?.steamRoot === 'string' ? payload.steamRoot : null,
     luaFolderFound: payload?.luaFolderFound === true,
     accountName: typeof payload?.accountName === 'string' ? payload.accountName : null,
-    appIds,
+    luaAppIds,
+    libraryAppIds,
     installedAppIds,
     gameStats,
     recentGames,
@@ -83,9 +88,10 @@ export default function MainApp() {
   const [launchError, setLaunchError] = useState('');
   const [installedGameIds, setInstalledGameIds] = useState(() => new Set());
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
-  const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
   const [isApiOffline, setIsApiOffline] = useState(false);
+  const [newsItems, setNewsItems] = useState([]);
+  const [newsStatus, setNewsStatus] = useState('loading');
   const [steamSnapshot, setSteamSnapshot] = useState(loadCachedSteamLibrary);
   const [steamAppDetails, setSteamAppDetails] = useState(loadCachedSteamAppDetails);
   const [steamScanStatus, setSteamScanStatus] = useState(initialSteamScanStatus);
@@ -103,83 +109,83 @@ export default function MainApp() {
   const [bypassError, setBypassError] = useState('');
   const previousActiveTabRef = useRef(activeTab);
   const steamLibraryIds = useMemo(() => new Set([
-    ...(steamSnapshot?.appIds || []),
+    ...(steamSnapshot?.luaAppIds || []),
+    ...(steamSnapshot?.libraryAppIds || []),
     ...(steamSnapshot?.installedAppIds || []),
     ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
   ].map(Number).filter(isValidGameId)), [steamSnapshot]);
   const steamInstalledIds = useMemo(() => new Set(
     (steamSnapshot?.installedAppIds || []).map(Number).filter(isValidGameId),
   ), [steamSnapshot?.installedAppIds]);
+  const steamLuaIds = useMemo(() => new Set(
+    (steamSnapshot?.luaAppIds || []).map(Number).filter(isValidGameId),
+  ), [steamSnapshot?.luaAppIds]);
+  const steamLibraryAppIds = useMemo(() => new Set(
+    (steamSnapshot?.libraryAppIds || []).map(Number).filter(isValidGameId),
+  ), [steamSnapshot?.libraryAppIds]);
   const steamStatsById = useMemo(() => new Map([
     ...(steamSnapshot?.gameStats || []),
     ...(steamSnapshot?.recentGames || []),
   ].map((game) => [Number(game.appId), game])), [steamSnapshot]);
   const steamLibraryGames = useMemo(() => {
-    const knownGames = new Map([...REAL_GAME_FALLBACK, ...additionalGames].map((game) => [game.appId, game]));
     return [...steamLibraryIds].map((appId) => {
-      const knownGame = knownGames.get(appId) || {};
       const details = steamAppDetails[appId];
       const activity = steamStatsById.get(appId);
       const playtimeMinutes = Number(activity?.playtimeMinutes) || 0;
       return toGame({
-        ...knownGame,
         ...details,
         appId,
-        name: details?.lookupSucceeded === false ? `Juego ${appId}` : (details?.name || `Juego ${appId}`),
+        name: details?.name || `Steam game ${appId}`,
         playtimeMinutes,
         playtimeTwoWeeksMinutes: Number(activity?.playtimeTwoWeeksMinutes) || 0,
         lastPlayedAt: Number(activity?.lastPlayedAt) || 0,
         playtime: formatSteamPlaytime(playtimeMinutes),
       });
     });
-  }, [additionalGames, steamAppDetails, steamLibraryIds, steamStatsById]);
+  }, [steamAppDetails, steamLibraryIds, steamStatsById]);
   const steamRecentGames = useMemo(() => {
-    const knownGames = new Map(
-      [...REAL_GAME_FALLBACK, ...additionalGames, ...steamLibraryGames].map((game) => [game.appId, game]),
-    );
+    const knownGames = new Map(steamLibraryGames.map((game) => [game.appId, game]));
     return (steamSnapshot?.recentGames || []).flatMap((activity) => {
       const appId = Number(activity.appId);
       const knownGame = knownGames.get(appId);
       const details = steamAppDetails[appId];
-      const name = details?.name || knownGame?.name || `Juego ${appId}`;
+      const name = details?.name || knownGame?.name || `Steam game ${appId}`;
       if (!isValidGameId(appId)) return [];
       return [normalizeLocalSteamGame({ ...(knownGame || {}), ...details, ...activity, appId, name })].filter(Boolean);
     }).slice(0, 20);
-  }, [additionalGames, steamAppDetails, steamLibraryGames, steamSnapshot]);
+  }, [steamAppDetails, steamLibraryGames, steamSnapshot]);
   const libraryGameIdsForUi = useMemo(() => {
-    const ids = new Set([...libraryGameIds, ...(showInstalledGames ? steamInstalledIds : [])]);
-    hiddenGameIds.forEach((appId) => ids.delete(appId));
-    return ids;
-  }, [hiddenGameIds, libraryGameIds, showInstalledGames, steamInstalledIds]);
-  const featuredGames = useMemo(() => {
-    const uniqueGames = new Map(REAL_GAME_FALLBACK.map((game) => [game.appId, game]));
-    additionalGames.forEach((game) => {
-      if (!uniqueGames.has(game.appId)) uniqueGames.set(game.appId, game);
+    const detectedIds = showInstalledGames
+      ? [...steamInstalledIds, ...steamLuaIds, ...steamLibraryAppIds]
+      : [];
+    const ids = new Set([...libraryGameIds, ...detectedIds]);
+    hiddenGameIds.forEach((appId) => {
+      // A manually reinstalled Steam game must return to the library even if
+      // its ID was hidden when it was previously removed through DeadSteam.
+      if (!steamInstalledIds.has(appId)) ids.delete(appId);
     });
-    return [...uniqueGames.values()];
-  }, [additionalGames]);
+    return ids;
+  }, [hiddenGameIds, libraryGameIds, showInstalledGames, steamInstalledIds, steamLuaIds, steamLibraryAppIds]);
   const libraryCatalogGames = useMemo(() => {
-    const uniqueGames = new Map(featuredGames.map((game) => [game.appId, game]));
-    steamLibraryGames.forEach((game) => uniqueGames.set(game.appId, game));
-    return [...uniqueGames.values()].map((game) => {
-      const appId = Number(game.appId);
+    const detectedGamesById = new Map(steamLibraryGames.map((game) => [Number(game.appId), game]));
+    return [...libraryGameIdsForUi].map((appId) => {
+      const game = detectedGamesById.get(Number(appId));
       const details = steamAppDetails[appId];
       const stats = steamStatsById.get(appId);
       const playtimeMinutes = Number(stats?.playtimeMinutes) || 0;
-      const fallbackName = steamLibraryIds.has(appId) ? `Juego ${appId}` : (game.name || `Juego ${appId}`);
       return toGame({
-        ...game,
+        ...(game || {}),
         ...details,
         appId,
-        name: details?.lookupSucceeded === false ? fallbackName : (details?.name || game.name || fallbackName),
+        name: details?.name || game?.name || `Steam game ${appId}`,
         playtimeMinutes,
         playtimeTwoWeeksMinutes: Number(stats?.playtimeTwoWeeksMinutes) || 0,
         lastPlayedAt: Number(stats?.lastPlayedAt) || 0,
         playtime: formatSteamPlaytime(playtimeMinutes),
       });
     });
-  }, [featuredGames, steamAppDetails, steamLibraryGames, steamLibraryIds, steamStatsById]);
-  const newsItems = DEADSTEAM_NEWS_ITEMS;
+  }, [libraryGameIdsForUi, steamAppDetails, steamLibraryGames, steamStatsById]);
+  const featuredGames = libraryCatalogGames;
 
   const appRootRef = useRef(null);
   const gameActionIdsRef = useRef(new Set());
@@ -189,6 +195,41 @@ export default function MainApp() {
     setMountedTabs((current) => current.has(tab) ? current : new Set([...current, tab]));
     setActiveTab(tab);
   };
+
+  useEffect(() => {
+    const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+    const controller = new AbortController();
+    setNewsStatus('loading');
+    fetch(`${baseUrl}/api/news`, {
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`DeadSteam News returned ${response.status}`);
+        return response.json();
+      })
+      .then((payload) => {
+        if (payload?.success !== true || !Array.isArray(payload.results)) {
+          throw new Error('DeadSteam News returned an invalid response');
+        }
+        const results = payload.results.filter((item) =>
+          item && typeof item.id === 'string' && typeof item.title === 'string' &&
+          typeof item.category === 'string',
+        );
+        if (!controller.signal.aborted) {
+          setNewsItems(results);
+          setNewsStatus('ready');
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        console.warn('Unable to load DeadSteam News:', error);
+        setNewsItems([]);
+        setNewsStatus('offline');
+      });
+    return () => controller.abort();
+  }, [backendApiUrl]);
 
   useEffect(() => {
     const root = appRootRef.current;
@@ -329,13 +370,6 @@ export default function MainApp() {
   }, [lastPlayedAt]);
 
   useEffect(() => {
-    try {
-      const compactGames = additionalGames.map(({ appId, name }) => ({ appId, name }));
-      window.localStorage.setItem('deadsteam:additional-games', JSON.stringify(compactGames));
-    } catch { /* Keep the in-memory catalog usable for this session. */ }
-  }, [additionalGames]);
-
-  useEffect(() => {
     const trimmed = backendApiUrl.trim().replace(/\/$/, '');
     try { window.localStorage.setItem('deadsteam:backend-api-url', trimmed); }
     catch { /* Keep the configured endpoint usable for this session. */ }
@@ -438,48 +472,14 @@ export default function MainApp() {
     const previousTab = previousActiveTabRef.current;
     previousActiveTabRef.current = activeTab;
     if (activeTab === 'library' && previousTab !== 'library') {
-      if (!window.__TAURI_INTERNALS__) return;
-
-      const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
-      // Refresh Steam's manifests when opening the Library so games installed
-      // directly through Steam since the previous visit are included as well.
-      invoke('scan_steam_library', { steamFolder })
-        .then((payload) => {
-          const snapshot = normalizeSteamSnapshot(payload);
-          setSteamSnapshot(snapshot);
-          setSteamScanStatus(snapshot.steamFound ? 'ready' : 'not-found');
-          setInstalledGameIds(new Set(snapshot.installedAppIds));
-          try { window.localStorage.setItem(STEAM_LIBRARY_CACHE_KEY, JSON.stringify(snapshot)); }
-          catch { /* Keep the refreshed Steam list available in memory. */ }
-
-          const appIds = [...new Set([...libraryGameIds, ...snapshot.installedAppIds])];
-          if (!appIds.length) return;
-          return invoke('check_installed_games', {
-            appIds,
-            steamFolder: customSteamFolder || snapshot.steamRoot || null,
-          }).then((presentIds) => {
-            if (Array.isArray(presentIds)) {
-              setInstalledGameIds(new Set(presentIds.map(Number).filter(isValidGameId)));
-            }
-          });
-        })
-        .catch((error) => {
-          console.warn('Could not refresh installed games:', error);
-          const knownAppIds = [...new Set([...libraryGameIds, ...steamLibraryIds])];
-          if (!knownAppIds.length) return;
-          invoke('check_installed_games', {
-            appIds: knownAppIds,
-            steamFolder,
-          }).then((presentIds) => {
-            if (Array.isArray(presentIds)) {
-              setInstalledGameIds(new Set(presentIds.map(Number).filter(isValidGameId)));
-            }
-          }).catch((checkError) => {
-            console.warn('Could not check installed game files:', checkError);
-          });
-        });
+      // Route library visits through the same full disk scan used at startup
+      // and after installs. That scan reads all Steam libraries and Lua files
+      // once, avoiding one manifest walk per game ID.
+      if (window.__TAURI_INTERNALS__) {
+        setSteamScanRequest((request) => request + 1);
+      }
     }
-  }, [activeTab, libraryGameIds, steamLibraryIds, customSteamFolder, steamSnapshot?.steamRoot]);
+  }, [activeTab]);
 
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;
@@ -505,10 +505,12 @@ export default function MainApp() {
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
     const appIds = [...new Set([
-      ...(steamSnapshot?.appIds || []),
+      ...(steamSnapshot?.luaAppIds || []),
+      ...(steamSnapshot?.libraryAppIds || []),
       ...(steamSnapshot?.installedAppIds || []),
       ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
       ...(steamSnapshot?.recentGames || []).map((game) => game.appId),
+      ...libraryGameIds,
     ].map(Number).filter(isValidGameId))].filter((appId) => !steamAppDetails[appId]?.name);
     if (!baseUrl || !appIds.length) return undefined;
 
@@ -565,7 +567,7 @@ export default function MainApp() {
       active = false;
       controller.abort();
     };
-  }, [backendApiUrl, steamSnapshot]);
+  }, [backendApiUrl, libraryGameIds, steamSnapshot]);
 
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
@@ -819,12 +821,15 @@ export default function MainApp() {
     const appId = Number(game ? game.appId : gameOrAppId);
     if (!isValidGameId(appId)) return;
 
-    if (game && !KNOWN_GAME_IDS.has(appId)) {
-      setAdditionalGames((current) => {
-        if (current.some((existing) => existing.appId === appId)) return current;
-        const savedGame = toGame({ appId, name: game.name || game.title || 'Steam game' });
-        return [savedGame, ...current].slice(0, 250);
-      });
+    if (game && (game.name || game.title)) {
+      setSteamAppDetails((current) => ({
+        ...current,
+        [appId]: {
+          ...current[appId],
+          appId,
+          name: String(game.name || game.title).trim(),
+        },
+      }));
     }
 
     setHiddenGameIds((current) => {
@@ -1047,6 +1052,7 @@ export default function MainApp() {
         mountedTabs,
         navigateToTab,
         newsItems,
+        newsStatus,
         onApplyBypass: handleApplyBypass,
         askToInstallBypass,
         onAskToInstallBypassChange: handleAskToInstallBypassChange,
