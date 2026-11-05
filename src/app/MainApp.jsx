@@ -796,10 +796,10 @@ export default function MainApp() {
     });
   };
 
-  const removeSteamGame = async (appId) => {
+  const removeSteamGame = async (appId, { preserveArtwork = false } = {}) => {
     if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadSteam desktop app.');
     try {
-      await removeCachedArtworkForGame(appId);
+      if (!preserveArtwork) await removeCachedArtworkForGame(appId);
       const receipt = await invoke('remove_steam_game', {
         appId: Number(appId),
         steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
@@ -814,6 +814,23 @@ export default function MainApp() {
       // Refresh the local scan even after a partial failure, so the UI matches Steam's files.
       setSteamScanRequest((request) => request + 1);
     }
+  };
+
+  const openGameFiles = async (appId) => {
+    if (!window.__TAURI_INTERNALS__) throw new Error('Opening game folders is only available in the DeadSteam desktop app.');
+    return await invoke('open_game_folder', {
+      appId: Number(appId),
+      steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
+    });
+  };
+
+  const createDesktopShortcut = async (appId, gameName) => {
+    if (!window.__TAURI_INTERNALS__) throw new Error('Desktop shortcuts are only available in the DeadSteam desktop app.');
+    return await invoke('create_game_desktop_shortcut', {
+      appId: Number(appId),
+      gameName: String(gameName || '').trim(),
+      steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
+    });
   };
 
   const executeInstall = async (gameOrAppId, targetSteamFolder) => {
@@ -1063,6 +1080,8 @@ export default function MainApp() {
         preferAutoBypass,
         reduceMotion,
         removeSteamGame,
+        openGameFiles,
+        createDesktopShortcut,
         resizeHandles,
         runningGameIds,
         setAutoRotate,

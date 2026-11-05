@@ -71,6 +71,8 @@ export default function AppShell({
   pendingSteamFolderInstall,
   reduceMotion,
   removeSteamGame,
+  openGameFiles,
+  createDesktopShortcut,
   resizeHandles,
   runningGameIds,
   setAutoRotate,
@@ -317,6 +319,8 @@ export default function AppShell({
                 onToggleRunning={toggleRunning}
                 onToggleLibrary={toggleLibrary}
                 onRemoveGame={removeSteamGame}
+                onBrowseGameFiles={openGameFiles}
+                onCreateDesktopShortcut={createDesktopShortcut}
                 onToggleFavorite={toggleFavorite}
                 steamScanStatus={steamScanStatus}
                 backendApiUrl={backendApiUrl}

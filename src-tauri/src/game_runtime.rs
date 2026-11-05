@@ -677,7 +677,7 @@ pub(crate) fn installed_game_directory(app_id: u32, steam_folder: Option<String>
     ))
 }
 
-fn find_game_executable(game_directory: &Path, game_name: Option<&str>) -> Result<PathBuf, String> {
+pub(crate) fn find_game_executable(game_directory: &Path, game_name: Option<&str>) -> Result<PathBuf, String> {
     let normalized_game_name = game_name.map(normalize_name).unwrap_or_default();
     let normalized_directory = game_directory
         .file_name()

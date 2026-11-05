@@ -657,6 +657,130 @@ fn open_steam_install(app_id: u32) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+async fn open_game_folder(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if app_id == 0 {
+            return Err("A valid Steam App ID is required.".to_owned());
+        }
+        let game_directory = game_runtime::installed_game_directory(app_id, steam_folder)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("explorer.exe")
+                .arg(&game_directory)
+                .creation_flags(0x08000000)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("Could not open the game folder: {error}"))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&game_directory)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("Could not open the game folder: {error}"))
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&game_directory)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| format!("Could not open the game folder: {error}"))
+        }
+    })
+    .await
+    .map_err(|error| format!("Open game folder task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn create_game_desktop_shortcut(
+    app_id: u32,
+    game_name: String,
+    steam_folder: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if app_id == 0 {
+            return Err("A valid Steam App ID is required.".to_owned());
+        }
+        let game_directory = game_runtime::installed_game_directory(app_id, steam_folder)?;
+        let game_name = game_name.trim();
+        let executable = game_runtime::find_game_executable(
+            &game_directory,
+            (!game_name.is_empty()).then_some(game_name),
+        )?;
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+
+            let shortcut_name = game_name
+                .chars()
+                .map(|character| {
+                    if character.is_control() || "<>:\"/\\|?*".contains(character) {
+                        '_'
+                    } else {
+                        character
+                    }
+                })
+                .collect::<String>()
+                .trim()
+                .trim_end_matches(['.', ' '])
+                .to_owned();
+            let shortcut_name = if shortcut_name.is_empty() {
+                format!("Steam game {app_id}")
+            } else {
+                shortcut_name
+            };
+            let executable_path = executable.to_string_lossy();
+            let working_directory = game_directory.to_string_lossy();
+            let description = if game_name.is_empty() {
+                format!("Launch Steam game {app_id}")
+            } else {
+                format!("Launch {game_name}")
+            };
+            let script = format!(
+                "$shell = New-Object -ComObject WScript.Shell; $desktop = $shell.SpecialFolders('Desktop'); $shortcut = $shell.CreateShortcut([IO.Path]::Combine($desktop, {})); $shortcut.TargetPath = {}; $shortcut.WorkingDirectory = {}; $shortcut.Description = {}; $shortcut.Save()",
+                powershell_literal(&format!("{shortcut_name}.lnk")),
+                powershell_literal(&executable_path),
+                powershell_literal(&working_directory),
+                powershell_literal(&description),
+            );
+            let output = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+                .creation_flags(0x08000000)
+                .output()
+                .map_err(|error| format!("Could not create the desktop shortcut: {error}"))?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(if detail.is_empty() {
+                    "Windows could not create the desktop shortcut.".to_owned()
+                } else {
+                    format!("Windows could not create the desktop shortcut: {detail}")
+                });
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (executable, game_directory, game_name);
+            Err("Desktop shortcuts are currently supported on Windows only.".to_owned())
+        }
+    })
+    .await
+    .map_err(|error| format!("Desktop shortcut task failed: {error}"))?
+}
+
+#[cfg(windows)]
+fn powershell_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
 pub(crate) fn steam_library_cover_url(header_url: &str) -> Option<String> {
     let (path, query) = header_url.split_once('?').unwrap_or((header_url, ""));
     let (directory, filename) = path.rsplit_once('/')?;
@@ -1589,6 +1713,8 @@ pub fn run() {
             get_running_game_ids,
             check_installed_games,
             open_steam_install,
+            open_game_folder,
+            create_game_desktop_shortcut,
             get_lua_game_cards,
             fetch_steam_game_details,
             get_configured_repositories,

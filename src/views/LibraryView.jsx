@@ -6,6 +6,7 @@ import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
 import { typeClass } from '../components/ui/Button';
 import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/LibraryMenu';
 import { ConfirmRemoveGameDialog } from '../components/modals/ConfirmRemoveGameDialog';
+import { ConfirmUninstallGameDialog } from '../components/modals/ConfirmUninstallGameDialog';
 import { InstallMethodDialog } from '../components/modals/InstallMethodDialog';
 
 export const LibraryView = ({
@@ -18,6 +19,8 @@ export const LibraryView = ({
   onToggleRunning,
   onToggleLibrary,
   onRemoveGame,
+  onBrowseGameFiles,
+  onCreateDesktopShortcut,
   onToggleFavorite,
   steamScanStatus = 'loading',
   backendApiUrl,
@@ -34,6 +37,7 @@ export const LibraryView = ({
   const [openMenuGameId, setOpenMenuGameId] = useState(null);
   const [removingAppIds, setRemovingAppIds] = useState(() => new Set());
   const [pendingRemoveGame, setPendingRemoveGame] = useState(null);
+  const [pendingUninstallGame, setPendingUninstallGame] = useState(null);
   const [pendingInstallGame, setPendingInstallGame] = useState(null);
   const [removeError, setRemoveError] = useState('');
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
@@ -61,6 +65,13 @@ export const LibraryView = ({
     void removeGame(game);
   };
 
+  const confirmUninstallGame = () => {
+    if (!pendingUninstallGame) return;
+    const game = pendingUninstallGame;
+    setPendingUninstallGame(null);
+    void uninstallGame(game);
+  };
+
   useEffect(() => setCurrentPage(0), [normalizedLibrarySearch]);
   useEffect(() => setCurrentPage((page) => Math.min(page, Math.max(0, pageCount - 1))), [pageCount]);
 
@@ -79,6 +90,39 @@ export const LibraryView = ({
         next.delete(game.appId);
         return next;
       });
+    }
+  };
+
+  const uninstallGame = async (game) => {
+    if (removingAppIds.has(game.appId)) return;
+    setRemovingAppIds((current) => new Set(current).add(game.appId));
+    setRemoveError('');
+    try {
+      if (runningGameIds.has(game.appId) && (await onToggleRunning(game.appId)) === false) return;
+      await onRemoveGame(game.appId, { preserveArtwork: true });
+    } catch (error) {
+      setRemoveError(String(error?.message || error || 'The game could not be uninstalled.'));
+    } finally {
+      setRemovingAppIds((current) => {
+        const next = new Set(current);
+        next.delete(game.appId);
+        return next;
+      });
+    }
+  };
+
+  const handleLocalGameAction = async (action, game) => {
+    setOpenMenuGameId(null);
+    if (action.id === 'uninstall') {
+      setPendingUninstallGame(game);
+      return;
+    }
+    setRemoveError('');
+    try {
+      if (action.id === 'browse') await onBrowseGameFiles(game.appId);
+      if (action.id === 'shortcut') await onCreateDesktopShortcut(game.appId, game.title);
+    } catch (error) {
+      setRemoveError(String(error?.message || error || 'The action could not be completed.'));
     }
   };
 
@@ -159,7 +203,8 @@ export const LibraryView = ({
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {pageGames.map((game) => {
                 const isRunning = runningGameIds.has(game.appId);
-                const isInstalled = isRunning || installedGameIds.has(game.appId);
+                const isInstalled = installedGameIds.has(game.appId);
+                const isAvailableToLaunch = isInstalled || isRunning;
                 const isInstalling = installingGameIds?.has(game.appId);
                 const isGameActionPending = gameActionIds.has(game.appId);
                 const isMenuOpen = openMenuGameId === game.appId;
@@ -181,7 +226,7 @@ export const LibraryView = ({
                             <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
                             <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
                           </div>
-                          {isInstalled ? (
+                          {isAvailableToLaunch ? (
                             <button
                               type="button"
                               onClick={() => onToggleRunning(game.appId)}
@@ -243,6 +288,8 @@ export const LibraryView = ({
                             } else if (action.id === 'manage') {
                               setOpenMenuGameId(null);
                               openGameManagementWindow(game);
+                            } else {
+                              void handleLocalGameAction(action, game);
                             }
                           }} actions={[
                             ...(isInstalled ? [{
@@ -255,28 +302,24 @@ export const LibraryView = ({
                               id: 'manage',
                               label: 'Manage',
                             },
-                            {
+                            ...(isInstalled ? [{
                               id: 'browse',
                               label: 'Browse Local Files',
-                            },
-                            {
+                            }, {
                               id: 'shortcut',
                               label: 'Create Desktop Shortcut',
-                            },
+                            }] : []),
                           ]} />
-                          <div className="my-1 h-px bg-white/[0.08]" />
-                          <LibraryMenuGroup onSelect={(action) => {
-                            if (action.id === 'properties') {
-                              setOpenMenuGameId(null);
-                              openGameManagementWindow(game, 'general');
-                            }
-                          }} actions={[
-                            {
-                              id: 'uninstall',
-                              label: 'Uninstall Game',
-                              danger: true,
-                            },
-                          ]} />
+                          {isInstalled && <>
+                            <div className="my-1 h-px bg-white/[0.08]" />
+                            <LibraryMenuGroup onSelect={(action) => { void handleLocalGameAction(action, game); }} actions={[
+                              {
+                                id: 'uninstall',
+                                label: 'Uninstall Game',
+                                danger: true,
+                              },
+                            ]} />
+                          </>}
                           <div className="my-1 h-px bg-white/[0.08]" />
                           <LibraryMenuGroup onSelect={(action) => {
                             if (action.id === 'properties') {
@@ -358,6 +401,7 @@ export const LibraryView = ({
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
       <ConfirmRemoveGameDialog game={pendingRemoveGame} onCancel={dismissRemoveDialog} onConfirm={confirmRemoveGame} />
+      <ConfirmUninstallGameDialog game={pendingUninstallGame} onCancel={() => setPendingUninstallGame(null)} onConfirm={confirmUninstallGame} />
       <InstallMethodDialog game={pendingInstallGame} onCancel={() => setPendingInstallGame(null)} />
     </div>
   );
