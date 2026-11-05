@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isValidGameId } from '../lib/gameIds';
+import { useProfiles } from '../hooks/useProfiles';
 import { clearArtworkCache as clearArtworkCacheEntries, removeCachedArtworkForGame } from '../lib/gameMedia';
 import { DEADSTEAM_NEWS_ITEMS, KNOWN_GAME_IDS, loadAdditionalGames, REAL_GAME_FALLBACK, toGame } from '../data/gameCatalog';
 import {
@@ -13,10 +14,7 @@ import {
   loadCachedSteamAppDetails,
   loadCachedSteamLibrary,
   loadCustomSteamFolder,
-  loadFavoriteGameIds,
-  loadHiddenLuaAppIds,
   loadLastPlayedAt,
-  loadLibraryGameIds,
   loadStartupPage,
   normalizeLocalSteamGame,
   STEAM_APP_DETAILS_CACHE_KEY,
@@ -24,10 +22,55 @@ import {
 } from '../lib/preferences';
 import AppShell from './AppShell';
 
+const normalizeSteamSnapshot = (payload) => {
+  const appIds = Array.isArray(payload?.appIds)
+    ? [...new Set(payload.appIds.map(Number).filter(isValidGameId))]
+    : [];
+  const installedAppIds = Array.isArray(payload?.installedAppIds)
+    ? [...new Set(payload.installedAppIds.map(Number).filter(isValidGameId))]
+    : [];
+  const gameStats = Array.isArray(payload?.gameStats)
+    ? payload.gameStats.filter((game) => isValidGameId(game?.appId))
+    : [];
+  const recentGames = Array.isArray(payload?.recentGames)
+    ? payload.recentGames.filter((game) => isValidGameId(game?.appId) && Number(game?.lastPlayedAt) > 0)
+    : [];
+
+  return {
+    steamFound: payload?.steamFound === true,
+    steamRoot: typeof payload?.steamRoot === 'string' ? payload.steamRoot : null,
+    luaFolderFound: payload?.luaFolderFound === true,
+    accountName: typeof payload?.accountName === 'string' ? payload.accountName : null,
+    appIds,
+    installedAppIds,
+    gameStats,
+    recentGames,
+    scannedAt: Number(payload?.scannedAt) || Date.now() / 1000,
+  };
+};
+
 export default function MainApp() {
   const [startupPage, setStartupPage] = useState(loadStartupPage);
   const [activeTab, setActiveTab] = useState(loadStartupPage);
   const [mountedTabs, setMountedTabs] = useState(() => new Set([loadStartupPage()]));
+  const profileManager = useProfiles();
+  const {
+    activeProfile,
+    activeProfileId,
+    createProfile,
+    deleteActiveProfile,
+    favoriteGameIds,
+    hiddenGameIds,
+    libraryGameIds,
+    profiles,
+    selectProfile,
+    setFavoriteGameIds,
+    setHiddenGameIds,
+    setLibraryGameIds,
+    setShowInstalledGames,
+    showInstalledGames,
+    updateActiveProfile,
+  } = profileManager;
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => loadBooleanPreference('deadsteam:compact-sidebar'));
   const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
   const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
@@ -38,10 +81,7 @@ export default function MainApp() {
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [gameActionIds, setGameActionIds] = useState(() => new Set());
   const [launchError, setLaunchError] = useState('');
-  const [libraryGameIds, setLibraryGameIds] = useState(loadLibraryGameIds);
-  const [hiddenLuaAppIds, setHiddenLuaAppIds] = useState(loadHiddenLuaAppIds);
   const [installedGameIds, setInstalledGameIds] = useState(() => new Set());
-  const [favoriteGameIds, setFavoriteGameIds] = useState(loadFavoriteGameIds);
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   const [additionalGames, setAdditionalGames] = useState(loadAdditionalGames);
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
@@ -57,12 +97,19 @@ export default function MainApp() {
   const [includeManifests, setIncludeManifests] = useState(() => loadBooleanPreference('deadsteam:include-manifests', true));
   const [installingGameIds, setInstallingGameIds] = useState(() => new Set());
   const [installError, setInstallError] = useState('');
+  const [preferAutoBypass, setPreferAutoBypass] = useState(() => loadBooleanPreference('deadsteam:prefer-auto-bypass', false));
+  const [pendingBypassGame, setPendingBypassGame] = useState(null);
+  const [applyingBypass, setApplyingBypass] = useState(false);
+  const [bypassError, setBypassError] = useState('');
   const previousActiveTabRef = useRef(activeTab);
   const steamLibraryIds = useMemo(() => new Set([
     ...(steamSnapshot?.appIds || []),
     ...(steamSnapshot?.installedAppIds || []),
     ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
   ].map(Number).filter(isValidGameId)), [steamSnapshot]);
+  const steamInstalledIds = useMemo(() => new Set(
+    (steamSnapshot?.installedAppIds || []).map(Number).filter(isValidGameId),
+  ), [steamSnapshot?.installedAppIds]);
   const steamStatsById = useMemo(() => new Map([
     ...(steamSnapshot?.gameStats || []),
     ...(steamSnapshot?.recentGames || []),
@@ -100,10 +147,10 @@ export default function MainApp() {
     }).slice(0, 20);
   }, [additionalGames, steamAppDetails, steamLibraryGames, steamSnapshot]);
   const libraryGameIdsForUi = useMemo(() => {
-    const ids = new Set([...libraryGameIds, ...steamLibraryIds]);
-    hiddenLuaAppIds.forEach((appId) => ids.delete(appId));
+    const ids = new Set([...libraryGameIds, ...(showInstalledGames ? steamInstalledIds : [])]);
+    hiddenGameIds.forEach((appId) => ids.delete(appId));
     return ids;
-  }, [hiddenLuaAppIds, libraryGameIds, steamLibraryIds]);
+  }, [hiddenGameIds, libraryGameIds, showInstalledGames, steamInstalledIds]);
   const featuredGames = useMemo(() => {
     const uniqueGames = new Map(REAL_GAME_FALLBACK.map((game) => [game.appId, game]));
     additionalGames.forEach((game) => {
@@ -247,14 +294,24 @@ export default function MainApp() {
   }, [startupPage]);
 
   useEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return;
+    invoke('take_pending_show_installed_games')
+      .then((enabled) => {
+        if (typeof enabled === 'boolean') setShowInstalledGames(enabled);
+      })
+      .catch((error) => console.warn('Could not apply the installed-games installer option:', error));
+  }, []);
+
+  useEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return;
+    invoke('set_show_installed_games_preference', { enabled: showInstalledGames })
+      .catch((error) => console.warn('Could not sync the installed-games preference:', error));
+  }, [showInstalledGames]);
+
+  useEffect(() => {
     try { window.localStorage.setItem('deadsteam:library', JSON.stringify([...libraryGameIds])); }
     catch { /* Keep library controls usable for this session if storage is unavailable. */ }
   }, [libraryGameIds]);
-
-  useEffect(() => {
-    try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...hiddenLuaAppIds])); }
-    catch { /* Keep the local list usable for this session if storage is unavailable. */ }
-  }, [hiddenLuaAppIds]);
 
   useEffect(() => {
     try { window.localStorage.setItem('deadsteam:favorites', JSON.stringify([...favoriteGameIds])); }
@@ -279,8 +336,12 @@ export default function MainApp() {
   }, [additionalGames]);
 
   useEffect(() => {
-    try { window.localStorage.setItem('deadsteam:backend-api-url', backendApiUrl.trim().replace(/\/$/, '')); }
+    const trimmed = backendApiUrl.trim().replace(/\/$/, '');
+    try { window.localStorage.setItem('deadsteam:backend-api-url', trimmed); }
     catch { /* Keep the configured endpoint usable for this session. */ }
+    if (window.__TAURI_INTERNALS__) {
+      invoke('set_backend_api_url', { url: trimmed }).catch(() => {});
+    }
   }, [backendApiUrl]);
 
   useEffect(() => {
@@ -356,32 +417,10 @@ export default function MainApp() {
     invoke('scan_steam_library', { steamFolder: customSteamFolder || null })
       .then((payload) => {
         if (!active) return;
-        const appIds = Array.isArray(payload?.appIds)
-          ? [...new Set(payload.appIds.map(Number).filter(isValidGameId))]
-          : [];
-        const installedAppIds = Array.isArray(payload?.installedAppIds)
-          ? [...new Set(payload.installedAppIds.map(Number).filter(isValidGameId))]
-          : [];
-        const gameStats = Array.isArray(payload?.gameStats)
-          ? payload.gameStats.filter((game) => isValidGameId(game?.appId))
-          : [];
-        const recentGames = Array.isArray(payload?.recentGames)
-          ? payload.recentGames.filter((game) => isValidGameId(game?.appId) && Number(game?.lastPlayedAt) > 0)
-          : [];
-        const snapshot = {
-          steamFound: payload?.steamFound === true,
-          steamRoot: typeof payload?.steamRoot === 'string' ? payload.steamRoot : null,
-          luaFolderFound: payload?.luaFolderFound === true,
-          accountName: typeof payload?.accountName === 'string' ? payload.accountName : null,
-          appIds,
-          installedAppIds,
-          gameStats,
-          recentGames,
-          scannedAt: Number(payload?.scannedAt) || Date.now() / 1000,
-        };
+        const snapshot = normalizeSteamSnapshot(payload);
         setSteamSnapshot(snapshot);
-        setInstalledGameIds(new Set(installedAppIds));
-        setLastPlayedAt(Object.fromEntries(recentGames.map((game) => [game.appId, Number(game.lastPlayedAt) * 1000])));
+        setInstalledGameIds(new Set(snapshot.installedAppIds));
+        setLastPlayedAt(Object.fromEntries(snapshot.recentGames.map((game) => [game.appId, Number(game.lastPlayedAt) * 1000])));
         setSteamScanStatus(snapshot.steamFound ? 'ready' : 'not-found');
         try { window.localStorage.setItem(STEAM_LIBRARY_CACHE_KEY, JSON.stringify(snapshot)); }
         catch { /* Keep the Steam list available in memory for this session. */ }
@@ -399,21 +438,48 @@ export default function MainApp() {
     const previousTab = previousActiveTabRef.current;
     previousActiveTabRef.current = activeTab;
     if (activeTab === 'library' && previousTab !== 'library') {
-      const appIds = [...installedGameIds];
-      if (appIds.length && window.__TAURI_INTERNALS__) {
-        invoke('check_installed_games', {
-          appIds,
-          steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
-        }).then((presentIds) => {
-          if (Array.isArray(presentIds)) {
-            setInstalledGameIds(new Set(presentIds.map(Number).filter(isValidGameId)));
-          }
-        }).catch((error) => {
-          console.warn('Could not check installed game files:', error);
+      if (!window.__TAURI_INTERNALS__) return;
+
+      const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
+      // Refresh Steam's manifests when opening the Library so games installed
+      // directly through Steam since the previous visit are included as well.
+      invoke('scan_steam_library', { steamFolder })
+        .then((payload) => {
+          const snapshot = normalizeSteamSnapshot(payload);
+          setSteamSnapshot(snapshot);
+          setSteamScanStatus(snapshot.steamFound ? 'ready' : 'not-found');
+          setInstalledGameIds(new Set(snapshot.installedAppIds));
+          try { window.localStorage.setItem(STEAM_LIBRARY_CACHE_KEY, JSON.stringify(snapshot)); }
+          catch { /* Keep the refreshed Steam list available in memory. */ }
+
+          const appIds = [...new Set([...libraryGameIds, ...snapshot.installedAppIds])];
+          if (!appIds.length) return;
+          return invoke('check_installed_games', {
+            appIds,
+            steamFolder: customSteamFolder || snapshot.steamRoot || null,
+          }).then((presentIds) => {
+            if (Array.isArray(presentIds)) {
+              setInstalledGameIds(new Set(presentIds.map(Number).filter(isValidGameId)));
+            }
+          });
+        })
+        .catch((error) => {
+          console.warn('Could not refresh installed games:', error);
+          const knownAppIds = [...new Set([...libraryGameIds, ...steamLibraryIds])];
+          if (!knownAppIds.length) return;
+          invoke('check_installed_games', {
+            appIds: knownAppIds,
+            steamFolder,
+          }).then((presentIds) => {
+            if (Array.isArray(presentIds)) {
+              setInstalledGameIds(new Set(presentIds.map(Number).filter(isValidGameId)));
+            }
+          }).catch((checkError) => {
+            console.warn('Could not check installed game files:', checkError);
+          });
         });
-      }
     }
-  }, [activeTab, installedGameIds, customSteamFolder, steamSnapshot?.steamRoot]);
+  }, [activeTab, libraryGameIds, steamLibraryIds, customSteamFolder, steamSnapshot?.steamRoot]);
 
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;
@@ -503,6 +569,68 @@ export default function MainApp() {
 
   const minimizeWindow = () => getCurrentWindow().minimize();
   const closeWindow = () => getCurrentWindow().close();
+  const handlePreferAutoBypassChange = (enabled) => {
+    setPreferAutoBypass(enabled);
+    try {
+      window.localStorage.setItem('deadsteam:prefer-auto-bypass', String(enabled));
+    } catch { /* LocalStorage access fallback */ }
+  };
+
+  const askToInstallBypass = !preferAutoBypass;
+
+  const handleAskToInstallBypassChange = (enabled) => {
+    const autoBypass = !enabled;
+    setPreferAutoBypass(autoBypass);
+    try {
+      window.localStorage.setItem('deadsteam:prefer-auto-bypass', String(autoBypass));
+    } catch { /* LocalStorage access fallback */ }
+  };
+
+  const executeLaunch = async (appId) => {
+    const game = libraryCatalogGames.find((item) => Number(item.appId) === appId);
+    let launchOptions = '';
+    try {
+      launchOptions = window.localStorage.getItem(`deadsteam:launch-options:${appId}`) || '';
+    } catch { /* Launch without saved options when local storage is unavailable. */ }
+    await invoke('launch_game', {
+      appId,
+      steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
+      gameName: game?.title || game?.name || null,
+      launchOptions,
+    });
+    setRunningGameIds((current) => new Set(current).add(appId));
+    setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
+  };
+
+  const handleApplyBypass = async (preferByDefault) => {
+    if (!pendingBypassGame) return;
+    const { appId } = pendingBypassGame;
+    setApplyingBypass(true);
+    setBypassError('');
+    try {
+      if (preferByDefault) {
+        handlePreferAutoBypassChange(true);
+      }
+      const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
+      await invoke('install_game_bypass', {
+        appId,
+        steamFolder,
+      });
+      setPendingBypassGame(null);
+      await executeLaunch(appId);
+    } catch (err) {
+      setBypassError(String(err?.message || err || 'Failed to apply game bypass.'));
+    } finally {
+      setApplyingBypass(false);
+    }
+  };
+
+  const handleCancelBypass = () => {
+    if (applyingBypass) return;
+    setPendingBypassGame(null);
+    setBypassError('');
+  };
+
   const toggleRunning = async (appIdValue) => {
     const appId = Number(appIdValue);
     if (!isValidGameId(appId) || gameActionIdsRef.current.has(appId)) return false;
@@ -524,19 +652,63 @@ export default function MainApp() {
           if (!installedGameIds.has(appId)) {
             throw new Error('This game is not installed in the selected Steam libraries.');
           }
-          const game = libraryCatalogGames.find((item) => Number(item.appId) === appId);
-          let launchOptions = '';
+
+          const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
+
+          // Check if game bypass is already applied to this installed game
+          let isBypassApplied = false;
           try {
-            launchOptions = window.localStorage.getItem(`deadsteam:launch-options:${appId}`) || '';
-          } catch { /* Launch without saved options when local storage is unavailable. */ }
-          await invoke('launch_game', {
-            appId,
-            steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
-            gameName: game?.title || game?.name || null,
-            launchOptions,
-          });
-          setRunningGameIds((current) => new Set(current).add(appId));
-          setLastPlayedAt((current) => ({ ...current, [appId]: Date.now() }));
+            isBypassApplied = await invoke('is_game_bypass_applied', {
+              appId,
+              steamFolder,
+            });
+          } catch {
+            isBypassApplied = false;
+          }
+
+          // If not yet applied, check if a bypass is available via backend API
+          let availableBypass = null;
+          if (!isBypassApplied) {
+            try {
+              const bypassInfo = await invoke('check_game_bypass', { appId });
+              if (bypassInfo?.success && Array.isArray(bypassInfo.files) && bypassInfo.files.length > 0) {
+                availableBypass = bypassInfo;
+              }
+            } catch {
+              availableBypass = null;
+            }
+          }
+
+          if (availableBypass) {
+            let preferAuto = false;
+            try {
+              preferAuto = window.localStorage.getItem('deadsteam:prefer-auto-bypass') === 'true';
+            } catch {
+              preferAuto = false;
+            }
+
+            if (preferAuto) {
+              // Automatically apply bypass without prompting
+              await invoke('install_game_bypass', {
+                appId,
+                steamFolder,
+              });
+              await executeLaunch(appId);
+              return true;
+            } else {
+              // Prompt user with Game Bypass Dialog on first launch
+              const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || { appId, title: `Game ${appId}` };
+              setPendingBypassGame({
+                appId,
+                game,
+                bypassInfo: availableBypass,
+              });
+              return false;
+            }
+          }
+
+          // If bypass is already applied or none is available, launch immediately
+          await executeLaunch(appId);
         }
       } else {
         setRunningGameIds((current) => {
@@ -655,9 +827,10 @@ export default function MainApp() {
       });
     }
 
-    setHiddenLuaAppIds((current) => {
+    setHiddenGameIds((current) => {
       const next = new Set(current);
       next.delete(appId);
+      try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...next])); } catch {}
       return next;
     });
     setLibraryGameIds((current) => new Set(current).add(appId));
@@ -683,7 +856,7 @@ export default function MainApp() {
           next.delete(appId);
           return next;
         });
-        setHiddenLuaAppIds((current) => {
+        setHiddenGameIds((current) => {
           const next = new Set(current).add(appId);
           try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...next])); } catch {}
           return next;
@@ -709,7 +882,7 @@ export default function MainApp() {
       if (window.__TAURI_INTERNALS__) {
         await removeSteamGame(appId);
       }
-      setHiddenLuaAppIds((current) => {
+      setHiddenGameIds((current) => {
         const next = new Set(current).add(appId);
         try { window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify([...next])); } catch {}
         return next;
@@ -767,7 +940,7 @@ export default function MainApp() {
   };
   const clearLibrary = () => {
     setLibraryGameIds(new Set());
-    setHiddenLuaAppIds(new Set(steamLibraryIds));
+    setHiddenGameIds(new Set(steamLibraryIds));
   };
   const clearArtworkCache = async () => {
     if (!window.__TAURI_INTERNALS__) throw new Error('Artwork cache clearing is available in the desktop app.');
@@ -838,9 +1011,19 @@ export default function MainApp() {
         clearWebviewCache,
         closeWindow,
         customSteamFolder,
+        applyingBypass,
+        bypassError,
         executeInstall,
         favoriteGameIds,
         favoriteGames,
+        profiles,
+        activeProfileId,
+        activeProfile,
+        onSelectProfile: selectProfile,
+        onCreateProfile: createProfile,
+        onDeleteActiveProfile: deleteActiveProfile,
+        onUpdateActiveProfile: updateActiveProfile,
+        showInstalledGames,
         featuredGames,
         frostedSidebar,
         handleAutoDetectSteamDirectory,
@@ -864,7 +1047,14 @@ export default function MainApp() {
         mountedTabs,
         navigateToTab,
         newsItems,
+        onApplyBypass: handleApplyBypass,
+        askToInstallBypass,
+        onAskToInstallBypassChange: handleAskToInstallBypassChange,
+        onCancelBypass: handleCancelBypass,
+        onPreferAutoBypassChange: handlePreferAutoBypassChange,
+        pendingBypassGame,
         pendingSteamFolderInstall,
+        preferAutoBypass,
         reduceMotion,
         removeSteamGame,
         resizeHandles,
@@ -879,6 +1069,7 @@ export default function MainApp() {
         setIsSidebarCollapsed,
         setPendingSteamFolderInstall,
         setReduceMotion,
+        setShowInstalledGames,
         setStartupPage,
         setSteamScanRequest,
         sidebarCollapsed,

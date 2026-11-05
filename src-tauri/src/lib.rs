@@ -1113,6 +1113,8 @@ fn remove_steam_game_sync(
     let mut config_paths = Vec::new();
     let exact_lua = format!("{app_id}.lua").to_ascii_lowercase();
     let prefix_lua = format!("{app_id}_").to_ascii_lowercase();
+    let mut associated_depot_ids = std::collections::HashSet::new();
+    associated_depot_ids.insert(app_id);
 
     for folder_name in ["stplug-in", "lua"] {
         let dir = steam_root.join("config").join(folder_name);
@@ -1128,6 +1130,22 @@ fn remove_steam_game_sync(
                 let lower = name.to_ascii_lowercase();
                 if lower == exact_lua || (lower.starts_with(&prefix_lua) && lower.ends_with(".lua"))
                 {
+                    // Inspect lua file to collect any referenced depot IDs
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        for line in content.lines() {
+                            let line_trim = line.trim();
+                            if line_trim.starts_with("addappid(") || line_trim.starts_with("setManifestid(") {
+                                if let Some(open) = line_trim.find('(') {
+                                    let after_paren = &line_trim[open + 1..];
+                                    if let Some(depot_str) = after_paren.split(&[',', ')'][..]).next() {
+                                        if let Ok(depot_id) = depot_str.trim().parse::<u32>() {
+                                            associated_depot_ids.insert(depot_id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     config_paths.push(path);
                 }
             }
@@ -1139,8 +1157,6 @@ fn remove_steam_game_sync(
         steam_root.join("depotcache"),
     ] {
         if let Ok(entries) = fs::read_dir(&depot_dir) {
-            let exact_manifest = format!("{app_id}.manifest").to_ascii_lowercase();
-            let prefix_manifest = format!("{app_id}_").to_ascii_lowercase();
             for entry in entries.flatten() {
                 let path = entry.path();
                 if !path.is_file() {
@@ -1150,10 +1166,14 @@ fn remove_steam_game_sync(
                     continue;
                 };
                 let lower = name.to_ascii_lowercase();
-                if lower == exact_manifest
-                    || (lower.starts_with(&prefix_manifest) && lower.ends_with(".manifest"))
-                {
-                    config_paths.push(path);
+                if lower.ends_with(".manifest") {
+                    let stem = lower.trim_end_matches(".manifest");
+                    let prefix = stem.split('_').next().unwrap_or("");
+                    if let Ok(depot_id) = prefix.parse::<u32>() {
+                        if associated_depot_ids.contains(&depot_id) {
+                            config_paths.push(path);
+                        }
+                    }
                 }
             }
         }
@@ -1279,6 +1299,19 @@ async fn check_game_bypass(app_id: u32) -> Result<game_bypasses::GameBypassInfo,
 }
 
 #[tauri::command]
+async fn is_game_bypass_applied(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::is_game_bypass_applied_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Check game bypass status failed: {e}"))?
+}
+
+#[tauri::command]
 async fn install_game_bypass(
     app: AppHandle,
     app_id: u32,
@@ -1394,6 +1427,41 @@ fn set_steam_folder_registry(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn take_pending_show_installed_games() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey(r"Software\DeadSteam") {
+            if let Ok(enabled) = key.get_value::<u32, _>("PendingShowInstalledGames") {
+                let _ = key.delete_value("PendingShowInstalledGames");
+                return Some(enabled != 0);
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn set_show_installed_games_preference(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(r"Software\DeadSteam")
+            .map_err(|error| format!("Failed to save installed-games preference: {error}"))?;
+        key.set_value("ShowInstalledGames", &u32::from(enabled))
+            .map_err(|error| format!("Failed to save installed-games preference: {error}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn pick_steam_folder() -> Option<String> {
     rfd::FileDialog::new()
         .set_title("Select Steam Installation Directory")
@@ -1438,6 +1506,7 @@ pub fn run() {
             get_better_steam_tools_url,
             set_better_steam_tools_url,
             check_game_bypass,
+            is_game_bypass_applied,
             install_game_bypass,
             install_game_bypass_files,
             install_game_fix_files,
@@ -1455,6 +1524,8 @@ pub fn run() {
             validate_steam_folder,
             detect_steam_folder,
             set_steam_folder_registry,
+            take_pending_show_installed_games,
+            set_show_installed_games_preference,
             pick_steam_folder,
             fetch_steam_artwork_links,
             cache_artwork_image,

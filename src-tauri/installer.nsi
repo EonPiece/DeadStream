@@ -20,6 +20,7 @@ ManifestDPIAwareness PerMonitorV2
 {{/if}}
 
 !include MUI2.nsh
+!include nsDialogs.nsh
 !include FileFunc.nsh
 !include x64.nsh
 !include WordFunc.nsh
@@ -419,6 +420,8 @@ Var DialogSteam
 Var TxtSteamDir
 Var BtnSteamBrowse
 Var SteamDir
+Var ShowInstalledGamesCheckbox
+Var ShowInstalledGames
 
 Page custom PageSteamDirectory PageLeaveSteamDirectory
 
@@ -477,6 +480,8 @@ Function AutoDetectSteamPath
 FunctionEnd
 
 Function PageSteamDirectory
+  Call LoadShowInstalledGamesPreference
+
   ; In passive or silent mode, auto-detect and proceed without showing dialog
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
@@ -512,8 +517,23 @@ Function PageSteamDirectory
   Pop $BtnSteamBrowse
   ${NSD_OnClick} $BtnSteamBrowse OnBrowseSteamDir
 
+  ${NSD_CreateCheckbox} 0 80u 100% 14u "Show games already installed through Steam in the DeadSteam library"
+  Pop $ShowInstalledGamesCheckbox
+  ${If} $ShowInstalledGames = 1
+    ${NSD_SetState} $ShowInstalledGamesCheckbox ${BST_CHECKED}
+  ${Else}
+    ${NSD_SetState} $ShowInstalledGamesCheckbox ${BST_UNCHECKED}
+  ${EndIf}
+
   ${NSD_SetFocus} $TxtSteamDir
   nsDialogs::Show
+FunctionEnd
+
+Function LoadShowInstalledGamesPreference
+  ReadRegDWORD $ShowInstalledGames HKCU "Software\DeadSteam" "ShowInstalledGames"
+  ${If} $ShowInstalledGames == ""
+    StrCpy $ShowInstalledGames 1
+  ${EndIf}
 FunctionEnd
 
 Function OnBrowseSteamDir
@@ -529,6 +549,7 @@ FunctionEnd
 
 Function PageLeaveSteamDirectory
   ${NSD_GetText} $TxtSteamDir $SteamDir
+  ${NSD_GetState} $ShowInstalledGamesCheckbox $ShowInstalledGames
 
   ${If} $SteamDir == ""
     MessageBox MB_ICONEXCLAMATION|MB_OK "Please specify your Steam directory before continuing."
@@ -856,6 +877,8 @@ Section Install
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
 
   ; Save Steam directory in registry
+  WriteRegDWORD HKCU "Software\DeadSteam" "ShowInstalledGames" $ShowInstalledGames
+  WriteRegDWORD HKCU "Software\DeadSteam" "PendingShowInstalledGames" $ShowInstalledGames
   ${If} $SteamDir != ""
     WriteRegStr HKCU "Software\DeadSteam" "SteamPath" "$SteamDir"
 

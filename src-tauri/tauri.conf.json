@@ -14,8 +14,8 @@
       {
         "title": "DeadSteam",
         "backgroundColor": "#161616",
-        "width": 1440,
-        "height": 920,
+        "width": 1625,
+        "height": 923,
         "minWidth": 560,
         "minHeight": 420,
         "resizable": true,

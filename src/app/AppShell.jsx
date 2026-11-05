@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
 import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
 import { SearchView } from '../views/SearchView';
@@ -10,6 +11,8 @@ import { SettingsView } from '../views/SettingsView';
 import { SidebarSettingsButton } from '../components/sidebar/SidebarSettingsButton';
 import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
 import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
+import { GameBypassDialog } from '../components/modals/GameBypassDialog';
+import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
 
 export default function AppShell({
   activeTab,
@@ -24,6 +27,14 @@ export default function AppShell({
   executeInstall,
   favoriteGameIds,
   favoriteGames,
+  profiles,
+  activeProfileId,
+  activeProfile,
+  onSelectProfile,
+  onCreateProfile,
+  onDeleteActiveProfile,
+  onUpdateActiveProfile,
+  showInstalledGames,
   featuredGames,
   gameActionIds,
   frostedSidebar,
@@ -47,6 +58,15 @@ export default function AppShell({
   mountedTabs,
   navigateToTab,
   newsItems,
+  onApplyBypass,
+  onCancelBypass,
+  askToInstallBypass,
+  onAskToInstallBypassChange,
+  onPreferAutoBypassChange,
+  pendingBypassGame,
+  preferAutoBypass,
+  applyingBypass,
+  bypassError,
   pendingSteamFolderInstall,
   reduceMotion,
   removeSteamGame,
@@ -64,6 +84,7 @@ export default function AppShell({
   setPendingSteamFolderInstall,
   setReduceMotion,
   setStartupPage,
+  setShowInstalledGames,
   setSteamScanRequest,
   sidebarCollapsed,
   startWindowResize,
@@ -79,6 +100,8 @@ export default function AppShell({
   toggleMaximize,
   toggleRunning,
 }) {
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
     <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans ${frostedSidebar ? 'has-frosted-sidebar' : ''}`}>
@@ -118,7 +141,7 @@ export default function AppShell({
         </div>
 
         {/* DeadSteam Logo & Profile Switcher */}
-        <div className={`flex items-center mb-4 h-12 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
+        <div className={`relative z-[80] flex items-center mb-4 h-12 whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
 
           {/* Left Aligned: Logo & Title */}
           <div className="flex items-center gap-0.5">
@@ -136,26 +159,30 @@ export default function AppShell({
 
           {/* Right Aligned: Profile Switcher */}
           {!sidebarCollapsed && (
-            <button
-              aria-label="Profile switcher"
-              className="flex items-center gap-2 hover:bg-white/5 p-1 -mr-1 rounded-md transition-colors animate-in fade-in duration-150"
-            >
-              <img
-                src="https://cdn.discordapp.com/avatars/607399373638205450/cfe64d8529cd1313f8894724d7493016.png?size=64"
-                alt="Profile"
-                decoding="async"
-                className="w-6 h-6 rounded-full object-cover"
-              />
-              <div className="flex flex-col items-center justify-center gap-[2px]">
-                <ChevronUp size={10} strokeWidth={3} className="text-gray-400" />
-                <ChevronDown size={10} strokeWidth={3} className="text-gray-400" />
-              </div>
-            </button>
+            <ProfileSwitcher
+              profiles={profiles}
+              activeProfileId={activeProfileId}
+              onSelectProfile={onSelectProfile}
+              onCreateProfile={onCreateProfile}
+              onOpenChange={setProfileMenuOpen}
+            />
           )}
         </div>
 
+        {sidebarCollapsed && (
+          <div className="relative z-[80] mb-3 flex justify-center">
+            <ProfileSwitcher
+              profiles={profiles}
+              activeProfileId={activeProfileId}
+              onSelectProfile={onSelectProfile}
+              onCreateProfile={onCreateProfile}
+              onOpenChange={setProfileMenuOpen}
+            />
+          </div>
+        )}
+
         {/* Navigation hover updates stay inside this small component instead of rerendering the whole app. */}
-        <SidebarNavigation activeTab={activeTab} setActiveTab={navigateToTab} sidebarCollapsed={sidebarCollapsed} />
+        <SidebarNavigation activeTab={activeTab} setActiveTab={navigateToTab} sidebarCollapsed={sidebarCollapsed} suppressActiveHighlight={profileMenuOpen} />
 
         {/* Content Below Nav */}
         <div className="flex-1 px-3 overflow-hidden">
@@ -326,6 +353,14 @@ export default function AppShell({
                 steamScanStatus={steamScanStatus}
                 steamGameCount={steamLibraryGames.length}
                 steamScanError={steamScanError}
+                askToInstallBypass={askToInstallBypass}
+                onAskToInstallBypassChange={onAskToInstallBypassChange}
+                showInstalledGames={showInstalledGames}
+                onShowInstalledGamesChange={setShowInstalledGames}
+                activeProfile={activeProfile}
+                profileCount={profiles.length}
+                onDeleteActiveProfile={onDeleteActiveProfile}
+                onUpdateActiveProfile={onUpdateActiveProfile}
                 onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
                 libraryCount={libraryGameIdsForUi.size}
                 onClearLibrary={clearLibrary}
@@ -347,6 +382,17 @@ export default function AppShell({
               setPendingSteamFolderInstall(null);
               await executeInstall(gameToInstall, folderPath);
             }}
+          />
+        )}
+
+        {pendingBypassGame && (
+          <GameBypassDialog
+            open={Boolean(pendingBypassGame)}
+            game={pendingBypassGame.game}
+            onCancel={onCancelBypass}
+            onApply={onApplyBypass}
+            applying={applyingBypass}
+            error={bypassError}
           />
         )}
 

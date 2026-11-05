@@ -318,6 +318,9 @@ pub async fn install_game_bypass_files_impl(
 
     downloads.disarm();
 
+    // Attach marker file to destination folder to signify bypass has been applied
+    write_bypass_marker(&destination, app_id, files.len(), &extracted_archives);
+
     let message = format!(
         "Game bypass successfully deployed: {downloaded_file_count} file(s) downloaded, {} archive(s) extracted, {kept_loose_file_count} loose file(s) kept, {deleted_archive_file_count} archive container(s) cleaned up.",
         extracted_archives.len()
@@ -332,6 +335,54 @@ pub async fn install_game_bypass_files_impl(
         deleted_archive_file_count,
         message,
     })
+}
+
+pub const GAME_BYPASS_MARKER_FILE: &str = ".deadsteam_bypass";
+
+pub fn write_bypass_marker(destination: &Path, app_id: u32, files_count: usize, extracted_archives: &[String]) {
+    let marker_path = destination.join(GAME_BYPASS_MARKER_FILE);
+    let marker_data = serde_json::json!({
+        "appId": app_id,
+        "appliedAt": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        "filesCount": files_count,
+        "extractedArchives": extracted_archives,
+    });
+    if let Err(err) = fs::write(&marker_path, marker_data.to_string()) {
+        eprintln!("Warning: could not write game bypass marker file: {err}");
+    }
+}
+
+pub fn is_game_bypass_applied_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    if app_id == 0 {
+        return Ok(false);
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => folder,
+        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
+            Ok(dir) => dir,
+            Err(_) => return Ok(false),
+        },
+    };
+
+    if !target.is_dir() {
+        return Ok(false);
+    }
+
+    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
+    let alt_marker_file = target.join(".deadsteam_bypass.json");
+    Ok(marker_file.is_file() || alt_marker_file.is_file())
 }
 
 pub fn is_archive_container(name: &str) -> bool {
@@ -1035,6 +1086,39 @@ mod tests {
         assert_eq!(fs::read_to_string(&loose_dll).unwrap(), "dummy dll content");
         assert!(loose_cfg.exists());
         assert_eq!(fs::read_to_string(&loose_cfg).unwrap(), "dummy cfg content");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_bypass_marker_lifecycle() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_bypass_marker_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let folder_str = temp_dir.to_str().unwrap().to_string();
+
+        // 1. Initially no marker file -> returns false
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 2. Write marker
+        let archives = vec!["Portal 2 - bypass.zip".to_string()];
+        write_bypass_marker(&temp_dir, 620, 1, &archives);
+
+        // 3. Now marker exists -> returns true
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), true);
+
+        // 4. Verify marker contents
+        let marker_file = temp_dir.join(GAME_BYPASS_MARKER_FILE);
+        assert!(marker_file.is_file());
+        let content: serde_json::Value = serde_json::from_str(&fs::read_to_string(&marker_file).unwrap()).unwrap();
+        assert_eq!(content["appId"], 620);
+        assert_eq!(content["filesCount"], 1);
+
+        // 5. Simulate game uninstallation (folder removal or recreation)
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str)).unwrap(), false);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

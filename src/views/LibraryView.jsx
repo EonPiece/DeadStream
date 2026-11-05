@@ -245,12 +245,12 @@ export const LibraryView = ({
                               openGameManagementWindow(game);
                             }
                           }} actions={[
-                            {
+                            ...(isInstalled ? [{
                               id: 'favorite',
                               label: favoriteGameIds.has(game.appId) ? 'Remove from Favorites' : 'Add to Favorites',
                               icon: Heart,
                               filled: favoriteGameIds.has(game.appId),
-                            },
+                            }] : []),
                             {
                               id: 'manage',
                               label: 'Manage',

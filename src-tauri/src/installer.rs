@@ -106,7 +106,10 @@ pub fn set_backend_api_url(url: String) -> Result<String, String> {
 }
 
 static BETTER_STEAM_TOOLS_URL: OnceLock<Mutex<String>> = OnceLock::new();
-pub const DEFAULT_BETTER_STEAM_TOOLS_URL: &str = "https://release-assets.githubusercontent.com/github-production-release-asset/1444299834/4ba53e4c-83ad-49b0-a0a3-94c93db67183?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-11-03T14%3A24%3A57Z&rscd=attachment%3B+filename%3Dbettersteamtools.zip&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-11-03T13%3A24%3A53Z&ske=2026-11-03T14%3A24%3A57Z&sks=b&skv=2018-11-09&sig=rX%2FskakjiiplSRtg4HqkSHU7lh%2FzA7v8nShT%2BIyb%2F4Y%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5MzcxMjU5MywibmJmIjoxNzkzNzEyMjkzLCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.P3utYaLU4HuoM-pf_91QZWAU61EM9i1Pow8HmeLh0rA&response-content-disposition=attachment%3B%20filename%3Dbettersteamtools.zip&response-content-type=application%2Foctet-stream";
+pub const DEFAULT_BETTER_STEAM_TOOLS_URL: &str =
+    "https://files.catbox.moe/x0rkhy.zip";
+pub const FALLBACK_BETTER_STEAM_TOOLS_URL: &str =
+    "https://files.catbox.moe/x0rkhy.zip";
 
 pub fn get_better_steam_tools_url() -> String {
     let url_lock = BETTER_STEAM_TOOLS_URL.get_or_init(|| {
@@ -869,9 +872,20 @@ pub async fn install_steam_game_impl(
         }
     }
 
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    default_headers.insert(
+        reqwest::header::REFERER,
+        reqwest::header::HeaderValue::from_static("https://steamtoolsapp.com/"),
+    );
+    default_headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static("application/zip,application/octet-stream,*/*"),
+    );
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
-        .user_agent("DeadSteam/0.1")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .default_headers(default_headers)
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
@@ -1177,14 +1191,44 @@ pub async fn install_better_steam_tools_impl(
     let download_result = if effective_url.starts_with("http://")
         || effective_url.starts_with("https://")
     {
+        let mut default_headers = reqwest::header::HeaderMap::new();
+        default_headers.insert(
+            reqwest::header::REFERER,
+            reqwest::header::HeaderValue::from_static("https://gofile.io/"),
+        );
+        default_headers.insert(
+            reqwest::header::ACCEPT,
+            reqwest::header::HeaderValue::from_static("*/*"),
+        );
+
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(90))
-            .user_agent("DeadSteam/0.1")
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+            .default_headers(default_headers)
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
-        download_zip_to_file(&client, &effective_url, &temp_zip_path).await
+        let primary_result = download_zip_to_file(&client, &effective_url, &temp_zip_path).await;
+        if primary_result.is_err() {
+            // Try backend URL /api/bettersteamtools
+            let backend_candidate = format!("{}/api/bettersteamtools", get_backend_api_url());
+            if backend_candidate != effective_url {
+                if let Ok(()) = download_zip_to_file(&client, &backend_candidate, &temp_zip_path).await {
+                    Ok(())
+                } else if FALLBACK_BETTER_STEAM_TOOLS_URL != effective_url {
+                    download_zip_to_file(&client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
+                } else {
+                    primary_result
+                }
+            } else if FALLBACK_BETTER_STEAM_TOOLS_URL != effective_url {
+                download_zip_to_file(&client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
+            } else {
+                primary_result
+            }
+        } else {
+            primary_result
+        }
     } else {
         let local_path_str = effective_url
             .strip_prefix("file://")
@@ -1314,33 +1358,34 @@ pub fn scan_lua_game_cards_sync(
     steam_folder: Option<String>,
 ) -> Result<Vec<LuaGameCardItem>, String> {
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
-    let lua_folder = steam_root.join("config").join("lua");
-    let Ok(entries) = fs::read_dir(&lua_folder) else {
-        return Ok(Vec::new());
-    };
-
     let mut app_ids = BTreeSet::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file()
-            || !path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
-        {
-            continue;
-        }
 
-        let Some(app_id) = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .and_then(|stem| stem.split('_').next())
-            .and_then(|id_str| id_str.parse::<u32>().ok())
-            .filter(|app_id| *app_id > 0)
-        else {
-            continue;
-        };
-        app_ids.insert(app_id);
+    for folder_name in ["lua", "stplug-in"] {
+        let dir = steam_root.join("config").join(folder_name);
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file()
+                    || !path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+                {
+                    continue;
+                }
+
+                let Some(app_id) = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|stem| stem.split('_').next())
+                    .and_then(|id_str| id_str.parse::<u32>().ok())
+                    .filter(|app_id| *app_id > 0)
+                else {
+                    continue;
+                };
+                app_ids.insert(app_id);
+            }
+        }
     }
 
     let mut cards = Vec::new();

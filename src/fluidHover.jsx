@@ -102,7 +102,7 @@ export function useFluidHover(containerRef, { axis = 'y', skipIndex = null } = {
     };
   }, [containerRef, updatePosition]);
 
-  return { style, activeIndex: activeIndexRef.current, setHovered, registerItem, handlers };
+  return { style, activeIndex: activeIndexRef.current, setHovered, registerItem, handlers, hide };
 }
 
 export function useRegisterFluidHoverItem(registerItem, index, ref) {
