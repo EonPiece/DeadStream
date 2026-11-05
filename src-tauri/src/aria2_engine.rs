@@ -1,0 +1,707 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher, Hash, Hasher},
+    net::{SocketAddr, TcpListener, TcpStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::{path::BaseDirectory, AppHandle, Manager};
+
+static RPC_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+pub(crate) struct Aria2Service {
+    process: Mutex<Option<RunningAria2>>,
+}
+
+struct RunningAria2 {
+    child: Child,
+    connection: Aria2Connection,
+}
+
+#[derive(Clone)]
+struct Aria2Connection {
+    endpoint: String,
+    secret: String,
+    client: reqwest::Client,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Aria2EngineStatus {
+    version: String,
+    active_downloads: u64,
+    waiting_downloads: u64,
+    stopped_downloads: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Aria2DownloadStatus {
+    #[serde(default)]
+    pub gid: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub total_length: String,
+    #[serde(default)]
+    pub completed_length: String,
+    #[serde(default)]
+    pub download_speed: String,
+    #[serde(default)]
+    pub upload_speed: String,
+    #[serde(default)]
+    pub error_code: String,
+    #[serde(default)]
+    pub error_message: String,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub files: Vec<Aria2DownloadFile>,
+    #[serde(default)]
+    pub bittorrent: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Aria2DownloadFile {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub length: Option<String>,
+    #[serde(default)]
+    pub completed_length: Option<String>,
+    #[serde(default)]
+    pub uris: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Aria2DownloadRequest {
+    pub urls: Vec<String>,
+    pub destination: Option<String>,
+    pub file_name: Option<String>,
+    pub allow_overwrite: Option<bool>,
+}
+
+impl Aria2Service {
+    fn connection(&self, app: &AppHandle) -> Result<Aria2Connection, String> {
+        let mut process_guard = self
+            .process
+            .lock()
+            .map_err(|_| "The aria2 engine state is unavailable.".to_owned())?;
+
+        if let Some(running) = process_guard.as_mut() {
+            match running.child.try_wait() {
+                Ok(None) => return Ok(running.connection.clone()),
+                Ok(Some(_)) => *process_guard = None,
+                Err(error) => {
+                    return Err(format!("Could not check the aria2 engine process: {error}"));
+                }
+            }
+        }
+
+        let executable = resolve_aria2_executable(app)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|error| format!("Could not reserve a local aria2 port: {error}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| format!("Could not read the local aria2 port: {error}"))?
+            .port();
+        drop(listener);
+
+        let secret = generate_rpc_secret();
+        let endpoint = format!("http://127.0.0.1:{port}/jsonrpc");
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|error| format!("Could not initialize aria2 RPC: {error}"))?;
+
+        let app_data_dir = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .unwrap_or_else(|| std::env::temp_dir().join("DeadSteam"));
+        let _ = std::fs::create_dir_all(&app_data_dir);
+        let session_file = app_data_dir.join("aria2.session");
+        let dht_file = app_data_dir.join("dht.dat");
+        if !session_file.exists() {
+            let _ = std::fs::File::create(&session_file);
+        }
+
+        let mut command = Command::new(&executable);
+        command
+            .arg("--no-conf=true")
+            .arg("--enable-rpc=true")
+            .arg("--rpc-listen-all=false")
+            .arg("--rpc-secure=false")
+            .arg("--rpc-allow-origin-all=false")
+            .arg(format!("--rpc-listen-port={port}"))
+            .arg(format!("--rpc-secret={secret}"))
+            .arg("--max-concurrent-downloads=5")
+            .arg("--max-connection-per-server=16")
+            .arg("--split=16")
+            .arg("--min-split-size=1M")
+            .arg("--max-tries=0")
+            .arg("--retry-wait=3")
+            .arg("--connect-timeout=30")
+            .arg("--timeout=60")
+            .arg("--check-integrity=true")
+            .arg("--continue=true")
+            .arg("--conditional-get=true")
+            .arg("--auto-save-interval=10")
+            .arg(format!("--save-session={}", session_file.to_string_lossy()))
+            .arg("--save-session-interval=10")
+            .arg("--force-save=true")
+            .arg(format!("--input-file={}", session_file.to_string_lossy()))
+            .arg("--allow-overwrite=true")
+            .arg("--auto-file-renaming=false")
+            .arg("--file-allocation=none")
+            .arg("--console-log-level=warn")
+            .arg("--enable-dht=true")
+            .arg("--enable-dht6=false")
+            .arg(format!("--dht-file-path={}", dht_file.to_string_lossy()))
+            .arg("--bt-enable-lpd=true")
+            .arg("--bt-save-metadata=true")
+            .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.demonii.com:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.bittor.pw:1337/announce,udp://tracker.coppersurfer.tk:6969/announce")
+            .arg("--follow-torrent=mem")
+            .arg("--seed-time=0")
+            .arg("--bt-max-peers=80")
+            .arg("--peer-agent=DeadSteam/0.1")
+            .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+
+        let child = command
+            .spawn()
+            .map_err(|error| format!("Could not start the bundled aria2 engine: {error}"))?;
+
+        let connection = Aria2Connection {
+            endpoint,
+            secret,
+            client,
+        };
+        let mut running = RunningAria2 { child, connection };
+        if let Err(error) = wait_until_ready(&mut running) {
+            let _ = running.child.kill();
+            let _ = running.child.wait();
+            return Err(error);
+        }
+        let connection = running.connection.clone();
+        *process_guard = Some(running);
+        Ok(connection)
+    }
+
+    pub(crate) fn terminate(&self) {
+        if let Ok(mut guard) = self.process.lock() {
+            if let Some(mut running) = guard.take() {
+                let _ = running.child.kill();
+                let _ = running.child.wait();
+            }
+        }
+    }
+
+    fn existing_connection(&self) -> Result<Option<Aria2Connection>, String> {
+        let mut process_guard = self
+            .process
+            .lock()
+            .map_err(|_| "The aria2 engine state is unavailable.".to_owned())?;
+        let Some(running) = process_guard.as_mut() else {
+            return Ok(None);
+        };
+        match running.child.try_wait() {
+            Ok(None) => Ok(Some(running.connection.clone())),
+            Ok(Some(_)) => {
+                *process_guard = None;
+                Ok(None)
+            }
+            Err(error) => Err(format!("Could not check the aria2 engine process: {error}")),
+        }
+    }
+}
+
+impl Drop for Aria2Service {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
+impl Aria2Connection {
+    async fn call(&self, method: &str, mut params: Vec<Value>) -> Result<Value, String> {
+        params.insert(0, Value::String(format!("token:{}", self.secret)));
+        let request_id = RPC_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        let response = self
+            .client
+            .post(&self.endpoint)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": method,
+                "params": params,
+            }))
+            .send()
+            .await
+            .map_err(|error| format!("Could not contact the local aria2 engine: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "The local aria2 engine returned HTTP {}.",
+                response.status()
+            ));
+        }
+        let payload: Value = response.json().await.map_err(|error| {
+            format!("The local aria2 engine returned invalid RPC data: {error}")
+        })?;
+        if let Some(error) = payload.get("error") {
+            let code = error
+                .get("code")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("aria2 reported an unknown error");
+            return Err(format!("aria2 error {code}: {message}"));
+        }
+        payload
+            .get("result")
+            .cloned()
+            .ok_or_else(|| "The local aria2 engine omitted its RPC result.".to_owned())
+    }
+}
+
+fn resolve_aria2_executable(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let executable_name = "aria2c.exe";
+    #[cfg(not(windows))]
+    let executable_name = "aria2c";
+
+    let bundled = app
+        .path()
+        .resolve(
+            format!("resources/aria2/{executable_name}"),
+            BaseDirectory::Resource,
+        )
+        .ok();
+    let development = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("aria2")
+        .join(executable_name);
+    let executable = bundled.filter(|path| path.is_file()).unwrap_or(development);
+    if executable.is_file() {
+        Ok(executable)
+    } else {
+        Err("The bundled aria2 download engine is missing.".to_owned())
+    }
+}
+
+fn generate_rpc_secret() -> String {
+    let mut hasher = RandomState::new().build_hasher();
+    std::process::id().hash(&mut hasher);
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn wait_until_ready(running: &mut RunningAria2) -> Result<(), String> {
+    let endpoint = &running.connection.endpoint;
+    let address = endpoint
+        .strip_prefix("http://")
+        .and_then(|value| value.split('/').next())
+        .ok_or_else(|| "The local aria2 RPC address is invalid.".to_owned())?
+        .parse::<SocketAddr>()
+        .map_err(|error| format!("The local aria2 RPC address is invalid: {error}"))?;
+    for _ in 0..100 {
+        if let Some(status) = running
+            .child
+            .try_wait()
+            .map_err(|error| format!("Could not check the aria2 engine process: {error}"))?
+        {
+            return Err(format!(
+                "The aria2 engine exited during startup ({status})."
+            ));
+        }
+        if TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let _ = running.child.kill();
+    let _ = running.child.wait();
+    Err("The aria2 engine did not start its local RPC service in time.".to_owned())
+}
+
+fn validate_gid(gid: &str) -> Result<(), String> {
+    if (1..=16).contains(&gid.len()) && gid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err("A valid aria2 download ID is required.".to_owned())
+    }
+}
+
+pub(crate) fn resolve_default_download_directory(app: &AppHandle) -> PathBuf {
+    app.path()
+        .download_dir()
+        .ok()
+        .or_else(|| {
+            std::env::var("USERPROFILE")
+                .map(|p| PathBuf::from(p).join("Downloads"))
+                .ok()
+        })
+        .or_else(|| {
+            std::env::var("HOME")
+                .map(|p| PathBuf::from(p).join("Downloads"))
+                .ok()
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("DeadSteamDownloads"))
+}
+
+fn validate_download_request(
+    app: &AppHandle,
+    request: &Aria2DownloadRequest,
+) -> Result<(PathBuf, Vec<String>), String> {
+    if request.urls.is_empty() || request.urls.len() > 16 {
+        return Err("aria2 requires between 1 and 16 download URLs.".to_owned());
+    }
+    let mut urls = Vec::with_capacity(request.urls.len());
+    for value in &request.urls {
+        let trimmed = value.trim();
+        if trimmed.starts_with("magnet:?") {
+            if !trimmed.contains("xt=") {
+                return Err("The magnet link is missing the xt parameter.".to_owned());
+            }
+            urls.push(trimmed.to_string());
+            continue;
+        }
+        let url = reqwest::Url::parse(trimmed)
+            .map_err(|_| "aria2 accepts HTTP, HTTPS, FTP, or Magnet download URLs.".to_owned())?;
+        if !matches!(url.scheme(), "http" | "https" | "ftp") || url.host_str().is_none() {
+            return Err("aria2 accepts HTTP, HTTPS, FTP, or Magnet download URLs.".to_owned());
+        }
+        urls.push(url.into());
+    }
+
+    let destination = match request.destination.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path_str) => PathBuf::from(path_str),
+        None => resolve_default_download_directory(app),
+    };
+    if !destination.is_absolute() {
+        return Err("The aria2 download destination must be an absolute folder path.".to_owned());
+    }
+    std::fs::create_dir_all(&destination)
+        .map_err(|error| format!("Could not prepare the aria2 download folder: {error}"))?;
+    if !destination.is_dir() {
+        return Err("The aria2 download destination is not a folder.".to_owned());
+    }
+
+    if let Some(name) = request.file_name.as_deref() {
+        let name = name.trim();
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.ends_with(['.', ' '])
+            || name
+                .chars()
+                .any(|character| character.is_control() || "<>:\"/\\|?*".contains(character))
+        {
+            return Err("The aria2 output file name must be a simple file name.".to_owned());
+        }
+        let device_name = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+        if matches!(device_name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (device_name.len() == 4
+                && (device_name.starts_with("COM") || device_name.starts_with("LPT"))
+                && device_name.as_bytes()[3].is_ascii_digit())
+        {
+            return Err("The aria2 output file name is reserved by Windows.".to_owned());
+        }
+    }
+    Ok((destination, urls))
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_engine_status(
+    _app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<Aria2EngineStatus, String> {
+    let Some(connection) = service.existing_connection()? else {
+        return Ok(Aria2EngineStatus {
+            version: "Ready".to_owned(),
+            active_downloads: 0,
+            waiting_downloads: 0,
+            stopped_downloads: 0,
+        });
+    };
+    let version = connection.call("aria2.getVersion", vec![]).await?;
+    let global_stat = connection.call("aria2.getGlobalStat", vec![]).await?;
+    Ok(Aria2EngineStatus {
+        version: version
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned(),
+        active_downloads: global_stat
+            .get("numActive")
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_default(),
+        waiting_downloads: global_stat
+            .get("numWaiting")
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_default(),
+        stopped_downloads: global_stat
+            .get("numStopped")
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_add_download(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    request: Aria2DownloadRequest,
+) -> Result<String, String> {
+    let (destination, urls) = validate_download_request(&app, &request)?;
+    let connection = service.connection(&app)?;
+    let mut options = serde_json::Map::new();
+    options.insert("dir".to_owned(), json!(destination.to_string_lossy()));
+    options.insert("continue".to_owned(), json!("true"));
+    options.insert("max-connection-per-server".to_owned(), json!("16"));
+    options.insert("split".to_owned(), json!("16"));
+    options.insert("min-split-size".to_owned(), json!("1M"));
+    options.insert("max-tries".to_owned(), json!("0"));
+    options.insert("retry-wait".to_owned(), json!("3"));
+    options.insert("auto-save-interval".to_owned(), json!("10"));
+    let allow_overwrite = request.allow_overwrite.unwrap_or(false);
+    options.insert(
+        "allow-overwrite".to_owned(),
+        json!(allow_overwrite.to_string()),
+    );
+    options.insert(
+        "auto-file-renaming".to_owned(),
+        json!((!allow_overwrite).to_string()),
+    );
+    options.insert("check-integrity".to_owned(), json!("true"));
+    if let Some(file_name) = request.file_name.as_deref() {
+        options.insert("out".to_owned(), json!(file_name.trim()));
+    }
+    let result = connection
+        .call("aria2.addUri", vec![json!(urls), Value::Object(options)])
+        .await?;
+    result
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "aria2 did not return a download ID.".to_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_download_status(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<Aria2DownloadStatus, String> {
+    validate_gid(&gid)?;
+    let connection = service.connection(&app)?;
+    let result = connection
+        .call(
+            "aria2.tellStatus",
+            vec![
+                json!(gid),
+                json!([
+                    "gid",
+                    "status",
+                    "totalLength",
+                    "completedLength",
+                    "downloadSpeed",
+                    "errorCode",
+                    "errorMessage",
+                    "files"
+                ]),
+            ],
+        )
+        .await?;
+    serde_json::from_value(result)
+        .map_err(|error| format!("aria2 returned an invalid download status: {error}"))
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_pause_download(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<(), String> {
+    validate_gid(&gid)?;
+    let connection = service.connection(&app)?;
+    connection.call("aria2.pause", vec![json!(gid)]).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_resume_download(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<(), String> {
+    validate_gid(&gid)?;
+    let connection = service.connection(&app)?;
+    connection.call("aria2.unpause", vec![json!(gid)]).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_cancel_download(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<(), String> {
+    validate_gid(&gid)?;
+    let connection = service.connection(&app)?;
+    connection
+        .call("aria2.forceRemove", vec![json!(gid)])
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_shutdown(
+    _app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<(), String> {
+    let Some(connection) = service.existing_connection()? else {
+        return Ok(());
+    };
+    let shutdown_result = connection.call("aria2.shutdown", vec![]).await;
+    service.terminate();
+    shutdown_result.map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_list_downloads(
+    _app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<Vec<Aria2DownloadStatus>, String> {
+    let Some(connection) = service.existing_connection()? else {
+        return Ok(Vec::new());
+    };
+    let keys = json!([
+        "gid",
+        "status",
+        "totalLength",
+        "completedLength",
+        "downloadSpeed",
+        "uploadSpeed",
+        "errorCode",
+        "errorMessage",
+        "dir",
+        "files",
+        "bittorrent"
+    ]);
+
+    let mut all = Vec::new();
+
+    if let Ok(active) = connection.call("aria2.tellActive", vec![keys.clone()]).await {
+        if let Some(list) = active.as_array() {
+            for item in list {
+                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
+                    all.push(status);
+                }
+            }
+        }
+    }
+
+    if let Ok(waiting) = connection
+        .call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()])
+        .await
+    {
+        if let Some(list) = waiting.as_array() {
+            for item in list {
+                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
+                    all.push(status);
+                }
+            }
+        }
+    }
+
+    if let Ok(stopped) = connection
+        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
+        .await
+    {
+        if let Some(list) = stopped.as_array() {
+            for item in list {
+                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
+                    all.push(status);
+                }
+            }
+        }
+    }
+
+    Ok(all)
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_remove_download_result(
+    _app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<(), String> {
+    validate_gid(&gid)?;
+    if let Some(connection) = service.existing_connection()? {
+        let _ = connection.call("aria2.removeDownloadResult", vec![json!(gid)]).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn aria2_get_default_download_directory(app: AppHandle) -> String {
+    resolve_default_download_directory(&app)
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[tauri::command]
+pub(crate) fn aria2_pick_download_folder() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title("Select Download Destination Folder")
+        .pick_folder()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_gid() {
+        assert!(validate_gid("2089b05e0a3d4f01").is_ok());
+        assert!(validate_gid("a1b2c3d4e5f60718").is_ok());
+        assert!(validate_gid("").is_err());
+        assert!(validate_gid("not_hex!").is_err());
+        assert!(validate_gid("1234567890abcdef01").is_err());
+    }
+
+    #[test]
+    fn test_generate_rpc_secret() {
+        let secret = generate_rpc_secret();
+        assert_eq!(secret.len(), 16);
+        assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+}

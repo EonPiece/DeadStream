@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check } from 'lucide-react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
@@ -14,6 +14,8 @@ export const LibraryView = ({
   libraryGameIds,
   favoriteGameIds,
   installedGameIds,
+  directGamesMap = new Map(),
+  executableStatus = {},
   runningGameIds,
   onInstallGame,
   onToggleRunning,
@@ -31,6 +33,7 @@ export const LibraryView = ({
   onDismissInstallError,
   launchError = '',
   onDismissLaunchError,
+  onNavigateToDownloads,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
@@ -42,13 +45,17 @@ export const LibraryView = ({
   const [removeError, setRemoveError] = useState('');
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
-  const allLibraryGames = featuredGames.filter((game) => libraryGameIds.has(game.appId));
-  const normalizedLibrarySearch = librarySearchQuery.trim().toLocaleLowerCase();
+  const libraryIds = libraryGameIds instanceof Set ? libraryGameIds : new Set(libraryGameIds || []);
+  const installedIds = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
+  const runningIds = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
+
+  const allLibraryGames = (featuredGames || []).filter((game) => libraryIds.has(game.appId));
+  const normalizedLibrarySearch = (librarySearchQuery || '').trim().toLocaleLowerCase();
   const libraryGames = allLibraryGames
-    .filter((game) => game.title.toLocaleLowerCase().includes(normalizedLibrarySearch))
+    .filter((game) => (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch))
     .sort((gameA, gameB) => {
-      const gameAInstalled = installedGameIds.has(gameA.appId) || runningGameIds.has(gameA.appId);
-      const gameBInstalled = installedGameIds.has(gameB.appId) || runningGameIds.has(gameB.appId);
+      const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId);
+      const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId);
       return Number(gameBInstalled) - Number(gameAInstalled);
     });
   const gamesPerPage = 12;
@@ -202,9 +209,25 @@ export const LibraryView = ({
           {libraryGames.length > 0 ? (
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {pageGames.map((game) => {
-                const isRunning = runningGameIds.has(game.appId);
-                const isInstalled = installedGameIds.has(game.appId);
-                const isAvailableToLaunch = isInstalled || isRunning;
+                const isRunning = runningIds.has(game.appId);
+                const isInstalled = installedIds.has(game.appId);
+                const directGame = directGamesMap?.get(Number(game.appId)) || directGamesMap?.get(String(game.appId));
+                const hasExeStatus = executableStatus[game.appId] ?? executableStatus[Number(game.appId)] ?? executableStatus[String(game.appId)];
+                let hasExecutable = true;
+                if (directGame) {
+                  if (hasExeStatus !== undefined) {
+                    hasExecutable = Boolean(hasExeStatus);
+                  } else if (typeof directGame.hasExecutable === 'boolean') {
+                    hasExecutable = directGame.hasExecutable;
+                  } else {
+                    hasExecutable = false;
+                  }
+                } else if (hasExeStatus !== undefined) {
+                  hasExecutable = Boolean(hasExeStatus);
+                }
+                const isGameInstalled = isInstalled || directGame?.status === 'installed';
+                const showInstalledNoExe = isGameInstalled && !hasExecutable && !isRunning;
+                const isAvailableToLaunch = (isGameInstalled && hasExecutable) || isRunning;
                 const isInstalling = installingGameIds?.has(game.appId);
                 const isGameActionPending = gameActionIds.has(game.appId);
                 const isMenuOpen = openMenuGameId === game.appId;
@@ -226,18 +249,51 @@ export const LibraryView = ({
                             <h2 className={`${typeClass('body')} truncate font-semibold ${isRunning ? 'text-[#98E650]' : 'text-white'}`} title={game.title}>{game.title}</h2>
                             <p className={`${typeClass('micro')} mt-1 truncate text-gray-200`}>Total: {game.playtime || 'Not recorded'}</p>
                           </div>
-                          {isAvailableToLaunch ? (
+                          {isRunning ? (
                             <button
                               type="button"
                               onClick={() => onToggleRunning(game.appId)}
                               disabled={isGameActionPending}
                               aria-busy={isGameActionPending}
-                              aria-label={isGameActionPending ? `${isRunning ? 'Stopping' : 'Launching'} ${game.title}` : `${isRunning ? 'Stop' : 'Launch'} ${game.title}`}
-                              title={isGameActionPending ? (isRunning ? 'Stopping game…' : 'Launching game…') : (isRunning ? 'Stop game' : 'Launch game')}
-                              className={`inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-wait disabled:opacity-75 ${isRunning ? 'border-red-200/30 bg-red-500/35 hover:border-red-200/45 hover:bg-red-500/50' : 'border-green-300/45 bg-green-600/65 hover:border-green-200/65 hover:bg-green-500/75'}`}
+                              aria-label={isGameActionPending ? `Stopping ${game.title}` : `Stop ${game.title}`}
+                              title={isGameActionPending ? 'Stopping game…' : 'Stop game'}
+                              className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-wait disabled:opacity-75 border-red-200/30 bg-red-500/35 hover:border-red-200/45 hover:bg-red-500/50"
                             >
-                              {isGameActionPending ? <LoaderCircle size={14} className="animate-spin" /> : isRunning ? <X size={15} strokeWidth={2.2} /> : <Play size={15} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
-                              <span>{isGameActionPending ? (isRunning ? 'STOPPING' : 'LAUNCHING') : (isRunning ? 'STOP' : 'LAUNCH')}</span>
+                              {isGameActionPending ? <LoaderCircle size={14} className="animate-spin" /> : <X size={15} strokeWidth={2.2} />}
+                              <span>{isGameActionPending ? 'STOPPING' : 'STOP'}</span>
+                            </button>
+                          ) : showInstalledNoExe ? (
+                            <div className="relative group/lib-installed-tip inline-flex">
+                              <button
+                                type="button"
+                                onClick={() => onBrowseGameFiles(game.appId)}
+                                aria-label={`${game.title} is installed using 3rd party. Executable not found. Click to browse local files.`}
+                                title="This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup"
+                                className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-green-300/45 bg-green-600/75 hover:border-green-200/65 hover:bg-green-500/85 px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 cursor-pointer"
+                              >
+                                <Check size={14} strokeWidth={2.5} />
+                                <span>INSTALLED</span>
+                              </button>
+                              <div
+                                role="tooltip"
+                                className="pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/lib-installed-tip:block z-50 w-64 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
+                              >
+                                This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup
+                                <div className="absolute top-full right-5 -mt-1 border-4 border-transparent border-t-[#252627]" />
+                              </div>
+                            </div>
+                          ) : isAvailableToLaunch ? (
+                            <button
+                              type="button"
+                              onClick={() => onToggleRunning(game.appId)}
+                              disabled={isGameActionPending}
+                              aria-busy={isGameActionPending}
+                              aria-label={isGameActionPending ? `Launching ${game.title}` : `Launch ${game.title}`}
+                              title={isGameActionPending ? (isRunning ? 'Stopping game…' : 'Launching game…') : (isRunning ? 'Stop game' : 'Launch game')}
+                              className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-green-300/45 bg-green-600/65 hover:border-green-200/65 hover:bg-green-500/75 px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-wait disabled:opacity-75"
+                            >
+                              {isGameActionPending ? <LoaderCircle size={14} className="animate-spin" /> : <Play size={15} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
+                              <span>{isGameActionPending ? 'LAUNCHING' : 'LAUNCH'}</span>
                             </button>
                           ) : (
                             <button
@@ -292,7 +348,7 @@ export const LibraryView = ({
                               void handleLocalGameAction(action, game);
                             }
                           }} actions={[
-                            ...(isInstalled ? [{
+                            ...(isGameInstalled ? [{
                               id: 'favorite',
                               label: favoriteGameIds.has(game.appId) ? 'Remove from Favorites' : 'Add to Favorites',
                               icon: Heart,
@@ -302,7 +358,7 @@ export const LibraryView = ({
                               id: 'manage',
                               label: 'Manage',
                             },
-                            ...(isInstalled ? [{
+                            ...(isGameInstalled ? [{
                               id: 'browse',
                               label: 'Browse Local Files',
                             }, {
@@ -310,7 +366,7 @@ export const LibraryView = ({
                               label: 'Create Desktop Shortcut',
                             }] : []),
                           ]} />
-                          {isInstalled && <>
+                          {isGameInstalled && <>
                             <div className="my-1 h-px bg-white/[0.08]" />
                             <LibraryMenuGroup onSelect={(action) => { void handleLocalGameAction(action, game); }} actions={[
                               {
@@ -402,7 +458,7 @@ export const LibraryView = ({
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
       <ConfirmRemoveGameDialog game={pendingRemoveGame} onCancel={dismissRemoveDialog} onConfirm={confirmRemoveGame} />
       <ConfirmUninstallGameDialog game={pendingUninstallGame} onCancel={() => setPendingUninstallGame(null)} onConfirm={confirmUninstallGame} />
-      <InstallMethodDialog game={pendingInstallGame} onCancel={() => setPendingInstallGame(null)} />
+      <InstallMethodDialog game={pendingInstallGame} backendApiUrl={backendApiUrl} onNavigateToDownloads={onNavigateToDownloads} onCancel={() => setPendingInstallGame(null)} />
     </div>
   );
 };

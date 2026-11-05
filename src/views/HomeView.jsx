@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Settings, Play, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Settings, Play, X, Check } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage } from '../lib/gameMedia';
 import { toGame } from '../data/gameCatalog';
@@ -7,7 +7,7 @@ import { isValidGameId } from '../lib/gameIds';
 import { typeClass } from '../components/ui/Button';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
-export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems = [], newsStatus = 'ready', runningGameIds, installedGameIds, gameActionIds, onToggleRunning, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
+export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems = [], newsStatus = 'ready', runningGameIds, installedGameIds, directGamesMap = new Map(), executableStatus = {}, gameActionIds, onToggleRunning, onBrowseGameFiles, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
@@ -19,6 +19,9 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   isActiveRef.current = isActive;
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const recentGames = steamRecentGames.slice(0, 6);
+  const runningIds = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
+  const installedIds = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
+  const actionIds = gameActionIds instanceof Set ? gameActionIds : new Set(gameActionIds || []);
   const steamArtwork = useSteamArtwork(recentGames);
   const bannerGames = useMemo(() => heroManifest.map((hero) => {
     const appId = Number(hero.appId);
@@ -194,9 +197,9 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                 </div>
               ) : recentGames.map((game) => {
                 const isActive = game.id === activeRecentGame;
-                const isRunning = runningGameIds.has(game.appId);
-                const isInstalled = installedGameIds.has(game.appId);
-                const isGameActionPending = gameActionIds.has(game.appId);
+                const isRunning = runningIds.has(game.appId);
+                const isInstalled = installedIds.has(game.appId);
+                const isGameActionPending = actionIds.has(game.appId);
 
                 return (
                   <div
@@ -230,18 +233,84 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                             <span className={`${typeClass('micro')} text-gray-300 drop-shadow-md`}>Total: {game.playtime}</span>
                           )}
                         </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleRunning(game.appId);
-                          }}
-                          disabled={isGameActionPending || (!isInstalled && !isRunning)}
-                          title={isInstalled || isRunning ? `${isRunning ? 'Stop' : 'Launch'} ${game.title}` : `${game.title} is not installed`}
-                          aria-label={`${isRunning ? 'Stop' : 'Launch'} ${game.title}`}
-                          className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md disabled:cursor-not-allowed disabled:opacity-40 ${isRunning ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white' : 'bg-white/10 hover:bg-white/10 hover:scale-105 text-white'}`}
-                        >
-                          {isGameActionPending ? <LoaderCircle size={16} className="animate-spin" /> : isRunning ? <X size={16} /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
-                        </button>
+                        {(() => {
+                          const directGame = directGamesMap?.get(Number(game.appId)) || directGamesMap?.get(String(game.appId));
+                          const hasExeStatus = executableStatus[game.appId] ?? executableStatus[Number(game.appId)] ?? executableStatus[String(game.appId)];
+                          let hasExecutable = true;
+                          if (directGame) {
+                            if (hasExeStatus !== undefined) {
+                              hasExecutable = Boolean(hasExeStatus);
+                            } else if (typeof directGame.hasExecutable === 'boolean') {
+                              hasExecutable = directGame.hasExecutable;
+                            } else {
+                              hasExecutable = false;
+                            }
+                          } else if (hasExeStatus !== undefined) {
+                            hasExecutable = Boolean(hasExeStatus);
+                          }
+                          const isGameInstalled = isInstalled || directGame?.status === 'installed';
+                          const showInstalledNoExe = isGameInstalled && !hasExecutable && !isRunning;
+
+                          return (
+                            <div className="relative group/home-installed-tip">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (showInstalledNoExe) {
+                                    if (typeof onBrowseGameFiles === 'function') {
+                                      onBrowseGameFiles(game.appId);
+                                    }
+                                  } else {
+                                    onToggleRunning(game.appId);
+                                  }
+                                }}
+                                disabled={isGameActionPending || (!isGameInstalled && !isRunning)}
+                                title={
+                                  isRunning
+                                    ? `Stop ${game.title}`
+                                    : showInstalledNoExe
+                                    ? 'This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup'
+                                    : isGameInstalled
+                                    ? `Launch ${game.title}`
+                                    : `${game.title} is not installed`
+                                }
+                                aria-label={
+                                  isRunning
+                                    ? `Stop ${game.title}`
+                                    : showInstalledNoExe
+                                    ? `${game.title} is installed`
+                                    : `Launch ${game.title}`
+                                }
+                                className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md disabled:cursor-not-allowed disabled:opacity-40 ${
+                                  isRunning
+                                    ? 'bg-red-500/90 hover:bg-red-500 hover:scale-105 text-white'
+                                    : showInstalledNoExe
+                                    ? 'bg-green-600/80 hover:bg-green-600 text-white cursor-pointer'
+                                    : 'bg-white/10 hover:bg-white/10 hover:scale-105 text-white'
+                                }`}
+                              >
+                                {isGameActionPending ? (
+                                  <LoaderCircle size={16} className="animate-spin" />
+                                ) : isRunning ? (
+                                  <X size={16} />
+                                ) : showInstalledNoExe ? (
+                                  <Check size={16} strokeWidth={2.5} />
+                                ) : (
+                                  <Play size={16} fill="currentColor" className="ml-0.5" />
+                                )}
+                              </button>
+                              {showInstalledNoExe && (
+                                <div
+                                  role="tooltip"
+                                  className="pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/home-installed-tip:block z-50 w-60 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
+                                >
+                                  This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup
+                                  <div className="absolute top-full right-4 -mt-1 border-4 border-transparent border-t-[#252627]" />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 

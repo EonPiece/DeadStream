@@ -1,31 +1,615 @@
-import { useRef } from 'react';
-import { Download } from 'lucide-react';
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Download,
+  Play,
+  Pause,
+  Trash2,
+  CheckCircle2,
+  Clock,
+  ArrowDownCircle,
+  FolderOpen,
+  TrendingUp,
+} from 'lucide-react';
+import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from '@/components/ui/chart';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { typeClass } from '../components/ui/Button';
+import { aria2Engine } from '../lib/aria2';
 
-export const DownloadsView = ({ sidebarInset = false }) => {
+const chartConfig = {
+  network: {
+    label: "Network",
+    color: "#3b82f6",
+  },
+  disk: {
+    label: "Disk",
+    color: "#22c55e",
+  },
+};
+
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!n || isNaN(n) || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
+  return `${(n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function formatSpeed(bytesPerSec) {
+  const n = Number(bytesPerSec);
+  if (!n || isNaN(n) || n <= 0) return '0 B/s';
+  return `${formatBytes(n)}/s`;
+}
+
+function formatETA(seconds) {
+  const s = Math.round(Number(seconds));
+  if (!s || isNaN(s) || s <= 0 || !isFinite(s)) return '';
+  if (s < 60) return `${s}s remaining`;
+  const m = Math.floor(s / 60);
+  const remainingSecs = s % 60;
+  if (m < 60) return `${m}m ${remainingSecs}s remaining`;
+  const h = Math.floor(m / 60);
+  const remainingMins = m % 60;
+  return `${h}h ${remainingMins}m remaining`;
+}
+
+function getDownloadName(item) {
+  if (item.bittorrent?.info?.name) {
+    return item.bittorrent.info.name;
+  }
+  if (Array.isArray(item.files) && item.files.length > 0) {
+    const rawPath = item.files[0]?.path || '';
+    if (rawPath) {
+      const parts = rawPath.replace(/\\/g, '/').split('/');
+      const filename = parts.pop();
+      if (filename) return filename;
+    }
+  }
+  return `Download #${item.gid}`;
+}
+
+export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
 
+  const [downloads, setDownloads] = useState([]);
+  const [actionPending, setActionPending] = useState(new Set());
+  const [speedHistory, setSpeedHistory] = useState(() => Array(30).fill(0));
+  const [diskHistory, setDiskHistory] = useState(() => Array(30).fill(0));
+  const [currentDiskSpeed, setCurrentDiskSpeed] = useState(0);
+  const peakSpeedRef = useRef(0);
+  const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
+
+  const fetchDownloads = useCallback(async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      const list = await aria2Engine.listDownloads();
+      if (Array.isArray(list)) {
+        setDownloads(list);
+
+        // Update real-time aggregate speed
+        const currentSpeed = list.reduce(
+          (acc, d) => acc + (d.status === 'active' ? Number(d.downloadSpeed || 0) : 0),
+          0
+        );
+
+        if (currentSpeed > peakSpeedRef.current) {
+          peakSpeedRef.current = currentSpeed;
+        }
+
+        setSpeedHistory((prev) => {
+          const next = [...prev.slice(1), currentSpeed];
+          return next;
+        });
+
+        // Compute disk write activity
+        const now = Date.now();
+        const timeDelta = Math.max((now - lastSampleRef.current.time) / 1000, 0.5);
+        const totalCompleted = list.reduce(
+          (acc, d) => acc + (d.status === 'active' ? Number(d.completedLength || 0) : 0),
+          0
+        );
+
+        let diskRate = 0;
+        if (lastSampleRef.current.completed > 0 && totalCompleted >= lastSampleRef.current.completed) {
+          diskRate = Math.round((totalCompleted - lastSampleRef.current.completed) / timeDelta);
+        } else if (currentSpeed > 0) {
+          diskRate = currentSpeed;
+        }
+
+        const effectiveDiskRate = diskRate > 0 ? diskRate : (currentSpeed > 0 ? currentSpeed : 0);
+        lastSampleRef.current = { time: now, completed: totalCompleted };
+
+        setCurrentDiskSpeed(effectiveDiskRate);
+        setDiskHistory((prev) => [...prev.slice(1), effectiveDiskRate]);
+      }
+    } catch {
+      // In web fallback or engine idle, silence polling errors
+    }
+  }, []);
+
+  // Poll when active
+  useEffect(() => {
+    if (!isActive) return;
+
+    fetchDownloads();
+    const interval = setInterval(fetchDownloads, 1500);
+    return () => clearInterval(interval);
+  }, [isActive, fetchDownloads]);
+
+  const handlePause = async (gid) => {
+    setActionPending((prev) => new Set(prev).add(gid));
+    try {
+      await aria2Engine.pause(gid);
+      await fetchDownloads();
+    } catch (err) {
+      console.error('Failed to pause download:', err);
+    } finally {
+      setActionPending((prev) => {
+        const next = new Set(prev);
+        next.delete(gid);
+        return next;
+      });
+    }
+  };
+
+  const handleResume = async (gid) => {
+    setActionPending((prev) => new Set(prev).add(gid));
+    try {
+      await aria2Engine.resume(gid);
+      await fetchDownloads();
+    } catch (err) {
+      console.error('Failed to resume download:', err);
+    } finally {
+      setActionPending((prev) => {
+        const next = new Set(prev);
+        next.delete(gid);
+        return next;
+      });
+    }
+  };
+
+  const handleCancelOrRemove = async (item) => {
+    const gid = item.gid;
+    setActionPending((prev) => new Set(prev).add(gid));
+    try {
+      if (item.status === 'active' || item.status === 'waiting' || item.status === 'paused') {
+        await aria2Engine.cancel(gid);
+      } else {
+        await aria2Engine.removeResult(gid);
+      }
+      await fetchDownloads();
+    } catch (err) {
+      console.error('Failed to cancel or remove download:', err);
+    } finally {
+      setActionPending((prev) => {
+        const next = new Set(prev);
+        next.delete(gid);
+        return next;
+      });
+    }
+  };
+
+  // Compute aggregate totals
+  const totalDownloadSpeed = useMemo(() => {
+    return downloads.reduce(
+      (acc, d) => acc + (d.status === 'active' ? Number(d.downloadSpeed || 0) : 0),
+      0
+    );
+  }, [downloads]);
+
+  // Separate downloads into Active (Hero), Queued, and Completed
+  const { activeItem, queuedItems, completedItems } = useMemo(() => {
+    let hero = null;
+    const queued = [];
+    const completed = [];
+
+    // Prioritize currently active item as hero
+    const active = downloads.find((d) => d.status === 'active');
+    if (active) {
+      hero = active;
+    } else {
+      // If none active, pick first waiting or paused
+      hero = downloads.find((d) => d.status === 'waiting' || d.status === 'paused') || null;
+    }
+
+    for (const d of downloads) {
+      if (hero && d.gid === hero.gid) continue;
+      if (d.status === 'complete') {
+        completed.push(d);
+      } else if (d.status === 'waiting' || d.status === 'paused' || d.status === 'error') {
+        queued.push(d);
+      }
+    }
+
+    return { activeItem: hero, queuedItems: queued, completedItems: completed };
+  }, [downloads]);
+
+  const chartData = useMemo(() => {
+    return speedHistory.map((networkSpeed, index) => {
+      const diskSpeed = diskHistory[index] || 0;
+      return {
+        point: index,
+        time: index === speedHistory.length - 1 ? 'Now' : `-${speedHistory.length - 1 - index}s`,
+        network: networkSpeed,
+        disk: diskSpeed,
+      };
+    });
+  }, [speedHistory, diskHistory]);
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div ref={pageScrollRef} style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined} className="h-full overflow-y-auto overscroll-y-none px-4 pb-10 pt-14 sm:px-6 sm:pb-12 sm:pt-16 lg:px-12">
-        <div className="mx-auto max-w-[1400px]">
-          <div className="border-b border-white/10 pb-6">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-gray-400">Library</p>
-            <h1 className={`${typeClass('display')} text-white`}>Downloads</h1>
-            <p className="mt-2 text-sm text-gray-400">View game installation activity.</p>
-          </div>
-          <section className="mt-8 flex min-h-[320px] flex-col items-center justify-center rounded-md border border-white/[0.07] bg-white/[0.02] px-6 text-center">
-            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-gray-300">
-              <Download size={25} strokeWidth={1.7} />
+      <div
+        ref={pageScrollRef}
+        style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined}
+        className="h-full overflow-y-auto overscroll-y-none px-4 pb-12 pt-12 sm:px-8 sm:pt-14 lg:px-12"
+      >
+        <div className="mx-auto max-w-[1200px] flex flex-col gap-6">
+          {/* Top Header - Clean and minimal */}
+          <div className="flex items-center justify-between border-b border-white/10 pb-5">
+            <div>
+              <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
             </div>
-            <h2 className={`${typeClass('title')} text-white`}>No active downloads</h2>
-            <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">Download activity will appear here when game installs are connected.</p>
-          </section>
+          </div>
+
+          {/* Network & Disk Activity Graph using Recharts Gradient Area Chart */}
+          {downloads.length > 0 && (
+            <Card className="border-white/10 bg-[#1e1f20]/60 backdrop-blur-sm">
+              <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pb-2">
+                <div className="grid gap-0.5">
+                  <CardTitle className="text-sm font-semibold text-white">
+                    Network & Disk Activity
+                  </CardTitle>
+                  <CardDescription className="text-xs text-gray-400">
+                    Real-time download and storage write throughput
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  {/* Network legend (Blue) */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-blue-500" />
+                    <span className="text-gray-400">Network:</span>
+                    <span className="font-semibold text-white tabular-nums">
+                      {formatSpeed(totalDownloadSpeed)}
+                    </span>
+                  </div>
+
+                  {/* Disk legend (Green) */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-green-500" />
+                    <span className="text-gray-400">Disk:</span>
+                    <span className="font-semibold text-white tabular-nums">
+                      {formatSpeed(currentDiskSpeed)}
+                    </span>
+                  </div>
+
+                  {peakSpeedRef.current > 0 && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-gray-500 sm:border-l sm:border-white/10 sm:pl-3">
+                      <span>Peak:</span>
+                      <span className="font-semibold text-gray-300 tabular-nums">
+                        {formatSpeed(peakSpeedRef.current)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </CardHeader>
+              <CardContent className="pt-2">
+                <ChartContainer config={chartConfig} className="h-[130px] w-full">
+                  <AreaChart
+                    accessibilityLayer
+                    data={chartData}
+                    margin={{
+                      left: 0,
+                      right: 0,
+                      top: 5,
+                      bottom: 0,
+                    }}
+                  >
+                    <CartesianGrid vertical={false} stroke="rgba(255, 255, 255, 0.05)" />
+                    <XAxis
+                      dataKey="time"
+                      tickLine={false}
+                      axisLine={false}
+                      tickMargin={6}
+                      tick={{ fill: '#888', fontSize: 10 }}
+                      interval={5}
+                    />
+                    <ChartTooltip
+                      cursor={{ stroke: 'rgba(255, 255, 255, 0.15)', strokeDasharray: '3 3' }}
+                      content={<ChartTooltipContent formatter={(val) => formatSpeed(val)} />}
+                    />
+                    <defs>
+                      <linearGradient id="fillNetwork" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.6} />
+                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="fillDisk" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#22c55e" stopOpacity={0.6} />
+                        <stop offset="95%" stopColor="#22c55e" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <Area
+                      dataKey="disk"
+                      type="natural"
+                      fill="url(#fillDisk)"
+                      fillOpacity={0.4}
+                      stroke="#22c55e"
+                      strokeWidth={1.75}
+                      isAnimationActive={false}
+                    />
+                    <Area
+                      dataKey="network"
+                      type="natural"
+                      fill="url(#fillNetwork)"
+                      fillOpacity={0.4}
+                      stroke="#3b82f6"
+                      strokeWidth={2}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ChartContainer>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* MAIN CONTENT */}
+          {downloads.length > 0 ? (
+            <div className="flex flex-col gap-6">
+              {/* 1. ACTIVE / HERO CARD (Currently Downloading on Top - Clean with no install icon box) */}
+              {activeItem && (
+                <div className="border border-white/10 rounded-xl bg-[#242525] p-6 shadow-xl flex flex-col gap-4 relative overflow-hidden">
+                  {(() => {
+                    const name = getDownloadName(activeItem);
+                    const total = Number(activeItem.totalLength || 0);
+                    const completed = Number(activeItem.completedLength || 0);
+                    const speed = Number(activeItem.downloadSpeed || 0);
+                    const percent =
+                      total > 0 ? Math.min(100, (completed / total) * 100).toFixed(1) : '0';
+                    const isPending = actionPending.has(activeItem.gid);
+                    const etaText =
+                      speed > 0 && total > completed ? formatETA((total - completed) / speed) : '';
+
+                    return (
+                      <>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          {/* Left: Meta details (no install icon box) */}
+                          <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                            <div className="flex items-center gap-2.5">
+                              {activeItem.status === 'active' && (
+                                <span className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white tracking-wide uppercase">
+                                  <ArrowDownCircle size={12} />
+                                  Downloading
+                                </span>
+                              )}
+                              {activeItem.status === 'paused' && (
+                                <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-gray-400 tracking-wide uppercase">
+                                  <Pause size={12} />
+                                  Paused
+                                </span>
+                              )}
+                              {activeItem.status === 'waiting' && (
+                                <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-gray-400 tracking-wide uppercase">
+                                  <Clock size={12} />
+                                  Queued
+                                </span>
+                              )}
+                              {speed > 0 && (
+                                <span className="text-xs font-semibold tabular-nums text-white">
+                                  {formatSpeed(speed)}
+                                </span>
+                              )}
+                            </div>
+                            <h2 className="text-base sm:text-lg font-bold text-white leading-snug line-clamp-2">
+                              {name}
+                            </h2>
+                            {activeItem.dir && (
+                              <p className="text-xs text-gray-400 truncate max-w-lg">
+                                {activeItem.dir}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Right: Controls */}
+                          <div className="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
+                            {activeItem.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePause(activeItem.gid)}
+                                disabled={isPending}
+                                className="bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors disabled:opacity-50"
+                              >
+                                <Pause size={13} />
+                                <span>Pause</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleResume(activeItem.gid)}
+                                disabled={isPending}
+                                className="bg-white text-black hover:bg-gray-200 active:scale-95 px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all shadow-sm disabled:opacity-50"
+                              >
+                                <Play size={13} fill="currentColor" />
+                                <span>Resume</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleCancelOrRemove(activeItem)}
+                              disabled={isPending}
+                              className="border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 h-8 w-8 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+                              title="Cancel download"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Large Progress Bar */}
+                        <div className="mt-2 flex flex-col gap-1.5">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-black/40 border border-white/5">
+                            <div
+                              className={`h-full transition-all duration-300 rounded-full ${
+                                activeItem.status === 'paused' ? 'bg-gray-500' : 'bg-white'
+                              }`}
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+
+                          {/* Telemetry Stats row */}
+                          <div className="flex items-center justify-between text-xs text-gray-400 font-medium pt-1">
+                            <span>
+                              {formatBytes(completed)} of {total > 0 ? formatBytes(total) : 'Unknown size'} ({percent}%)
+                            </span>
+                            {etaText && (
+                              <span className="tabular-nums text-gray-300">{etaText}</span>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* 2. QUEUED ITEMS LIST */}
+              {queuedItems.length > 0 && (
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>Queued</span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 text-gray-400 font-medium">
+                      {queuedItems.length}
+                    </span>
+                  </h3>
+
+                  <div className="flex flex-col gap-2.5">
+                    {queuedItems.map((item) => {
+                      const name = getDownloadName(item);
+                      const total = Number(item.totalLength || 0);
+                      const isPending = actionPending.has(item.gid);
+
+                      return (
+                        <div
+                          key={item.gid}
+                          className="border border-white/10 rounded-xl p-4 bg-white/[0.02] hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-4"
+                        >
+                          <div className="flex flex-col gap-1 min-w-0 flex-1">
+                            <h4 className="text-sm font-semibold text-white truncate">
+                              {name}
+                            </h4>
+                            <div className="flex items-center gap-2 text-[11px] text-gray-400">
+                              <span>{total > 0 ? formatBytes(total) : 'Unknown size'}</span>
+                              <span>•</span>
+                              <span className="capitalize">{item.status}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleResume(item.gid)}
+                              disabled={isPending}
+                              className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
+                              title="Start now"
+                            >
+                              <Play size={13} fill="currentColor" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelOrRemove(item)}
+                              disabled={isPending}
+                              className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-50"
+                              title="Remove"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 3. COMPLETED ITEMS LIST */}
+              {completedItems.length > 0 && (
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <span>Completed</span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 text-gray-400 font-medium">
+                      {completedItems.length}
+                    </span>
+                  </h3>
+
+                  <div className="flex flex-col gap-2">
+                    {completedItems.map((item) => {
+                      const name = getDownloadName(item);
+                      const total = Number(item.totalLength || 0);
+
+                      return (
+                        <div
+                          key={item.gid}
+                          className="border border-white/10 rounded-xl p-3.5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-4"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="w-8 h-8 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center shrink-0 text-white">
+                              <CheckCircle2 size={16} strokeWidth={2} />
+                            </div>
+                            <div className="flex flex-col min-w-0 flex-1">
+                              <h4 className="text-sm font-semibold text-white truncate">
+                                {name}
+                              </h4>
+                              <p className="text-[11px] text-gray-400 truncate">
+                                {total > 0 ? formatBytes(total) : 'Complete'}
+                                {item.dir && ` • ${item.dir}`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleCancelOrRemove(item)}
+                            className="text-gray-500 hover:text-white text-xs font-medium px-2 py-1 rounded transition-colors"
+                            title="Dismiss from list"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* EMPTY STATE */
+            <div className="flex min-h-[50vh] flex-col items-center justify-center text-center py-16 px-4 select-none">
+              <Download size={60} strokeWidth={1.25} className="text-gray-500 mb-4" />
+              <h3 className="text-lg font-semibold text-white tracking-tight">No active downloads</h3>
+              <p className="text-sm text-gray-400 mt-1.5 max-w-sm leading-relaxed">
+                Games you download directly or through repacks will appear here.
+              </p>
+            </div>
+          )}
         </div>
       </div>
-      <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />
+      <OverlayScrollbar
+        trackRef={overlayScrollbar.trackRef}
+        thumbRef={overlayScrollbar.thumbRef}
+        onThumbPointerDown={overlayScrollbar.onThumbPointerDown}
+      />
     </div>
   );
 };

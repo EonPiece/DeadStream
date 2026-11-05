@@ -1,4 +1,4 @@
-export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, children }) => {
+export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, className, children }) => {
   if (!open) return null;
 
   const handleKeyDown = (event) => {
@@ -32,7 +32,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, children
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2d2e2e] p-6 shadow-2xl shadow-black/60 sm:p-8"
+        className={className || "w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2d2e2e] p-6 shadow-2xl shadow-black/60 sm:p-8"}
       >
         {children}
       </section>

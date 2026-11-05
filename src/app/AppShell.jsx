@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
 import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
@@ -46,6 +46,9 @@ export default function AppShell({
   installError,
   installGame,
   installedGameIds,
+  directGames = [],
+  directGamesMap = new Map(),
+  executableStatus = {},
   installingGameIds,
   isApiOffline,
   launchError,
@@ -104,6 +107,24 @@ export default function AppShell({
   toggleRunning,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+  const installedFavoriteGames = useMemo(() => {
+    const installed = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
+    const running = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
+    return (favoriteGames || []).filter((game) => {
+      if (!game) return false;
+      const numId = Number(game.appId);
+      const strId = String(game.appId);
+      return (
+        installed.has(game.appId) ||
+        installed.has(numId) ||
+        installed.has(strId) ||
+        running.has(game.appId) ||
+        running.has(numId) ||
+        running.has(strId)
+      );
+    });
+  }, [favoriteGames, installedGameIds, runningGameIds]);
 
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
@@ -201,9 +222,9 @@ export default function AppShell({
                 Favorites
               </span>
             )}
-            {favoriteGames.length ? (
+            {installedFavoriteGames.length ? (
               <div className="flex max-h-[38vh] flex-col gap-1 overflow-y-auto overscroll-contain">
-                {favoriteGames.map((game) => {
+                {installedFavoriteGames.map((game) => {
                   const isRunning = runningGameIds.has(game.appId);
                   const isGameActionPending = gameActionIds.has(game.appId);
                   const isInstalled = installedGameIds.has(game.appId);
@@ -278,8 +299,11 @@ export default function AppShell({
                 newsStatus={newsStatus}
                 runningGameIds={runningGameIds}
                 installedGameIds={installedGameIds}
+                directGamesMap={directGamesMap}
+                executableStatus={executableStatus}
                 gameActionIds={gameActionIds}
                 onToggleRunning={toggleRunning}
+                onBrowseGameFiles={openGameFiles}
                 libraryGameIds={libraryGameIdsForUi}
                 onToggleLibrary={toggleLibrary}
                 backendApiUrl={backendApiUrl}
@@ -308,6 +332,8 @@ export default function AppShell({
                 libraryGameIds={libraryGameIdsForUi}
                 favoriteGameIds={favoriteGameIds}
                 installedGameIds={installedGameIds}
+                directGamesMap={directGamesMap}
+                executableStatus={executableStatus}
                 runningGameIds={runningGameIds}
                 installingGameIds={installingGameIds}
                 gameActionIds={gameActionIds}
@@ -325,12 +351,13 @@ export default function AppShell({
                 steamScanStatus={steamScanStatus}
                 backendApiUrl={backendApiUrl}
                 sidebarInset={frostedSidebar}
+                onNavigateToDownloads={() => navigateToTab('downloads')}
               />
             </div>
           )}
           {mountedTabs.has('downloads') && (
             <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
-              <DownloadsView sidebarInset={frostedSidebar} />
+              <DownloadsView sidebarInset={frostedSidebar} isActive={activeTab === 'downloads'} />
             </div>
           )}
           {mountedTabs.has('settings') && (

@@ -33,12 +33,23 @@ pub fn launch_game_sync(
     steam_folder: Option<String>,
     game_name: Option<String>,
     launch_options: Option<String>,
+    custom_path: Option<String>,
 ) -> Result<(), String> {
-    if app_id == 0 {
-        return Err("A valid Steam App ID is required to launch a game.".to_owned());
-    }
-
-    let game_directory = installed_game_directory(app_id, steam_folder.clone())?;
+    let game_directory = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(path);
+        if p.is_dir() {
+            p
+        } else if p.is_file() {
+            p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+        } else {
+            return Err(format!("Direct game folder does not exist at '{}'.", path));
+        }
+    } else {
+        if app_id == 0 {
+            return Err("A valid Steam App ID is required to launch a game.".to_owned());
+        }
+        installed_game_directory(app_id, steam_folder.clone())?
+    };
     let executable = find_game_executable(&game_directory, game_name.as_deref())?;
     let launch_arguments = launch_options
         .as_deref()
@@ -67,6 +78,9 @@ pub fn launch_game_sync(
                 "Could not launch '{}' directly from the game folder: {error}",
                 executable.display()
             );
+            if custom_path.is_some() {
+                return Err(direct_error);
+            }
             let steam_process =
                 spawn_steam_game(app_id, steam_folder.as_deref(), &launch_arguments).map_err(
                     |steam_error| format!("{direct_error} Steam fallback failed: {steam_error}"),
@@ -129,6 +143,9 @@ pub fn launch_game_sync(
     }
 
     if let Some(reason) = fallback_reason {
+        if custom_path.is_some() {
+            return Err(reason);
+        }
         let steam_process = spawn_steam_game(app_id, steam_folder.as_deref(), &launch_arguments)
             .map_err(|steam_error| format!("{reason} Steam fallback failed: {steam_error}"))?;
         processes.insert(

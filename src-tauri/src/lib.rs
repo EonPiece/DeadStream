@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager};
 mod game_bypasses;
 mod game_runtime;
 mod installer;
+mod aria2_engine;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static ARTWORK_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -602,9 +603,10 @@ async fn launch_game(
     steam_folder: Option<String>,
     game_name: Option<String>,
     launch_options: Option<String>,
+    custom_path: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        game_runtime::launch_game_sync(app_id, steam_folder, game_name, launch_options)
+        game_runtime::launch_game_sync(app_id, steam_folder, game_name, launch_options, custom_path)
     })
     .await
     .map_err(|error| format!("Game launch task failed: {error}"))?
@@ -661,12 +663,24 @@ fn open_steam_install(app_id: u32) -> Result<(), String> {
 async fn open_game_folder(
     app_id: u32,
     steam_folder: Option<String>,
+    custom_path: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if app_id == 0 {
-            return Err("A valid Steam App ID is required.".to_owned());
-        }
-        let game_directory = game_runtime::installed_game_directory(app_id, steam_folder)?;
+        let game_directory = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = std::path::PathBuf::from(path);
+            if p.is_dir() {
+                p
+            } else if p.is_file() {
+                p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+            } else {
+                return Err(format!("Direct game folder not found at '{}'", path));
+            }
+        } else {
+            if app_id == 0 {
+                return Err("A valid Steam App ID is required.".to_owned());
+            }
+            game_runtime::installed_game_directory(app_id, steam_folder)?
+        };
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -703,12 +717,24 @@ async fn create_game_desktop_shortcut(
     app_id: u32,
     game_name: String,
     steam_folder: Option<String>,
+    custom_path: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if app_id == 0 {
-            return Err("A valid Steam App ID is required.".to_owned());
-        }
-        let game_directory = game_runtime::installed_game_directory(app_id, steam_folder)?;
+        let game_directory = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = std::path::PathBuf::from(path);
+            if p.is_dir() {
+                p
+            } else if p.is_file() {
+                p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+            } else {
+                return Err(format!("Direct game folder not found at '{}'", path));
+            }
+        } else {
+            if app_id == 0 {
+                return Err("A valid Steam App ID is required.".to_owned());
+            }
+            game_runtime::installed_game_directory(app_id, steam_folder)?
+        };
         let game_name = game_name.trim();
         let executable = game_runtime::find_game_executable(
             &game_directory,
@@ -1467,11 +1493,97 @@ fn remove_steam_game_sync(
 async fn remove_steam_game(
     app_id: u32,
     steam_folder: Option<String>,
+    custom_path: Option<String>,
 ) -> Result<SteamRemovalReceipt, String> {
-    tauri::async_runtime::spawn_blocking(move || remove_steam_game_sync(app_id, steam_folder))
-        .await
-        .map_err(|error| format!("Game removal task failed: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = std::path::PathBuf::from(path);
+            let mut removed_dirs = 0;
+            if p.exists() {
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(&p);
+                    removed_dirs = 1;
+                } else if p.is_file() {
+                    let _ = std::fs::remove_file(&p);
+                    removed_dirs = 1;
+                }
+            }
+            return Ok(SteamRemovalReceipt {
+                steam_files_removed: 0,
+                game_directories_removed: removed_dirs,
+                app_manifests_removed: 0,
+            });
+        }
+        remove_steam_game_sync(app_id, steam_folder)
+    })
+    .await
+    .map_err(|error| format!("Game removal task failed: {error}"))?
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GameExecutableCheck {
+    found: bool,
+    executable: Option<String>,
+    directory: Option<String>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn check_game_executable(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_path: Option<String>,
+    game_name: Option<String>,
+) -> Result<GameExecutableCheck, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(path);
+            if p.is_dir() {
+                p
+            } else if p.is_file() {
+                p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+            } else {
+                return Ok(GameExecutableCheck {
+                    found: false,
+                    executable: None,
+                    directory: None,
+                    error: Some("Installation folder does not exist.".to_string()),
+                });
+            }
+        } else {
+            match game_runtime::installed_game_directory(app_id, steam_folder) {
+                Ok(d) => d,
+                Err(e) => {
+                    return Ok(GameExecutableCheck {
+                        found: false,
+                        executable: None,
+                        directory: None,
+                        error: Some(e),
+                    });
+                }
+            }
+        };
+
+        match game_runtime::find_game_executable(&dir, game_name.as_deref()) {
+            Ok(exe) => Ok(GameExecutableCheck {
+                found: true,
+                executable: Some(exe.to_string_lossy().into_owned()),
+                directory: Some(dir.to_string_lossy().into_owned()),
+                error: None,
+            }),
+            Err(e) => Ok(GameExecutableCheck {
+                found: false,
+                executable: None,
+                directory: Some(dir.to_string_lossy().into_owned()),
+                error: Some(e),
+            }),
+        }
+    })
+    .await
+    .map_err(|e| format!("Check game executable failed: {e}"))?
+}
+
 
 #[tauri::command]
 async fn install_steam_game(
@@ -1695,7 +1807,8 @@ pub fn run_headless_better_steam_tools_install() {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .manage(aria2_engine::Aria2Service::default())
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             remove_steam_game,
@@ -1715,6 +1828,7 @@ pub fn run() {
             open_steam_install,
             open_game_folder,
             create_game_desktop_shortcut,
+            check_game_executable,
             get_lua_game_cards,
             fetch_steam_game_details,
             get_configured_repositories,
@@ -1731,10 +1845,28 @@ pub fn run() {
             cache_artwork_image,
             remove_artwork_cache_for_game,
             clear_artwork_cache,
-            search_steam_games
+            search_steam_games,
+            aria2_engine::aria2_engine_status,
+            aria2_engine::aria2_add_download,
+            aria2_engine::aria2_download_status,
+            aria2_engine::aria2_list_downloads,
+            aria2_engine::aria2_pause_download,
+            aria2_engine::aria2_resume_download,
+            aria2_engine::aria2_cancel_download,
+            aria2_engine::aria2_remove_download_result,
+            aria2_engine::aria2_get_default_download_directory,
+            aria2_engine::aria2_pick_download_folder,
+            aria2_engine::aria2_shutdown,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running DeadSteam");
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            app_handle
+                .state::<aria2_engine::Aria2Service>()
+                .terminate();
+        }
+    });
 }
 
 #[cfg(test)]
