@@ -1630,8 +1630,8 @@ async fn check_game_executable(
             if exe.is_file() {
                 return Ok(GameExecutableCheck {
                     found: true,
-                    executable: Some(exe.to_string_lossy().into_owned()),
-                    directory: Some(dir.to_string_lossy().into_owned()),
+                    executable: Some(clean_path_str(exe)),
+                    directory: Some(clean_path_str(&dir)),
                     error: None,
                 });
             }
@@ -1640,14 +1640,14 @@ async fn check_game_executable(
         match game_runtime::find_game_executable(&dir, game_name.as_deref()) {
             Ok(exe) => Ok(GameExecutableCheck {
                 found: true,
-                executable: Some(exe.to_string_lossy().into_owned()),
-                directory: Some(dir.to_string_lossy().into_owned()),
+                executable: Some(clean_path_str(&exe)),
+                directory: Some(clean_path_str(&dir)),
                 error: None,
             }),
             Err(e) => Ok(GameExecutableCheck {
                 found: false,
                 executable: None,
-                directory: Some(dir.to_string_lossy().into_owned()),
+                directory: Some(clean_path_str(&dir)),
                 error: Some(e),
             }),
         }
