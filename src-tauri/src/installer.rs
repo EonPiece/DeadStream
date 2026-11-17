@@ -668,6 +668,96 @@ pub fn purge_staging_cache_for_app(steam_root: &Path, app_id: u32) -> usize {
     cleared_count
 }
 
+pub fn purge_colliding_steam_dlls(steam_root: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    let colliding_files = [
+        "dwmapi.dll",
+        "dwmapi.ini",
+        "dwmapi.exp",
+        "dwmapi.lib",
+        "OpenSteamTool.dll",
+        "xinput1_4.dll",
+        "SteamDaddy.dll",
+    ];
+
+    for file in colliding_files {
+        let p = steam_root.join(file);
+        if p.is_file() {
+            if fs::remove_file(&p).is_ok() {
+                removed.push(file.to_string());
+            }
+        }
+    }
+
+    let colliding_dirs = ["OpenSteamTool", "steampatch"];
+    for dir in colliding_dirs {
+        let p = steam_root.join(dir);
+        if p.is_dir() {
+            let _ = fs::remove_dir_all(&p);
+            removed.push(dir.to_string());
+        }
+    }
+
+    removed
+}
+
+pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBuf]) -> usize {
+    let config_depotcache = steam_root.join("config").join("depotcache");
+    let root_depotcache = steam_root.join("depotcache");
+    let mut synced_count = 0;
+
+    let _ = fs::create_dir_all(&root_depotcache);
+
+    // 1. Gather all manifests in config/depotcache and mirror to root depotcache
+    if let Ok(entries) = fs::read_dir(&config_depotcache) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(file_name) = path.file_name() {
+                    let dest = root_depotcache.join(file_name);
+                    if !dest.is_file() {
+                        if fs::copy(&path, &dest).is_ok() {
+                            synced_count += 1;
+                        }
+                    }
+                    // Also mirror to secondary library depotcache folders
+                    for lib in library_roots {
+                        if lib != steam_root {
+                            let lib_depotcache = lib.join("depotcache");
+                            let lib_steamapps_depotcache = lib.join("steamapps").join("depotcache");
+                            if lib_depotcache.is_dir() && !lib_depotcache.join(file_name).is_file() {
+                                let _ = fs::copy(&path, lib_depotcache.join(file_name));
+                            }
+                            if lib_steamapps_depotcache.is_dir() && !lib_steamapps_depotcache.join(file_name).is_file() {
+                                let _ = fs::copy(&path, lib_steamapps_depotcache.join(file_name));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Also reverse sync from root_depotcache to config/depotcache
+    if let Ok(entries) = fs::read_dir(&root_depotcache) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Some(file_name) = path.file_name() {
+                    let dest = config_depotcache.join(file_name);
+                    if !dest.is_file() {
+                        if fs::copy(&path, &dest).is_ok() {
+                            synced_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    synced_count
+}
+
 fn execute_transactional_install(
     candidates: &[FileCandidate],
     app_id: u32,
@@ -1268,6 +1358,9 @@ pub async fn install_better_steam_tools_impl(
         let _ = safe_remove_file(&hid_dll);
     }
 
+    // Purge any colliding hook files from other plugins (e.g. OpenSteamTool, SteamDaddy, xinput)
+    let _ = purge_colliding_steam_dlls(&steam_root);
+
     // 3. Download the ZIP into the temporary folder
     let temp_zip_path = temp_install_dir.join("bettersteamtools.zip");
     let temp_extract_dir = temp_install_dir.join("extracted");
@@ -1778,8 +1871,24 @@ pub fn repair_steam_download_cache_impl(
         }
     }
 
-    let message = if staging_cleared || manifests_synced > 0 || lua_synced {
-        "Download cache flushed and manifests synchronized. In Steam, resume or restart your download.".to_owned()
+    // 5. Purge any colliding hook DLLs that poison Steam memory hooks
+    let removed_collisions = purge_colliding_steam_dlls(&steam_root);
+
+    // 6. Global sync of all manifests between config/depotcache and root depotcache
+    let global_synced = auto_sync_depotcache_manifests(&steam_root, &all_roots);
+
+    // 7. Flush appinfo.vdf if unlocked to resolve "Invalid Configuration" errors
+    let appinfo_path = steam_root.join("appcache").join("appinfo.vdf");
+    if appinfo_path.is_file() {
+        let _ = fs::remove_file(&appinfo_path);
+    }
+
+    let total_synced = manifests_synced + global_synced;
+    let message = if staging_cleared || total_synced > 0 || lua_synced || !removed_collisions.is_empty() {
+        format!(
+            "Download cache flushed, manifests synchronized ({} file(s)), and hook conflicts cleaned. In Steam, resume or restart your download.",
+            total_synced
+        )
     } else {
         "Download cache and manifests verified. No corrupted download chunks detected.".to_owned()
     };
@@ -2342,6 +2451,40 @@ mod tests {
         assert!(steam_dir.join("config").join("stplug-in").join("480.lua").is_file());
         // Manifest was synced to config/depotcache
         assert!(steam_dir.join("config").join("depotcache").join("480_99999.manifest").is_file());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_auto_sync_depotcache_manifests_and_purge_colliding_dlls() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_sync_manifests_{}", std::process::id()));
+        let steam_dir = temp_dir.join("Steam");
+        fs::create_dir_all(&steam_dir).unwrap();
+        fs::write(steam_dir.join("steam.exe"), b"dummy").unwrap();
+
+        // 1. Test colliding DLLs purge
+        fs::write(steam_dir.join("dwmapi.dll"), b"fake dwmapi").unwrap();
+        fs::write(steam_dir.join("SteamDaddy.dll"), b"fake steam daddy").unwrap();
+        fs::write(steam_dir.join("xinput1_4.dll"), b"fake xinput").unwrap();
+        let removed = purge_colliding_steam_dlls(&steam_dir);
+        assert_eq!(removed.len(), 3);
+        assert!(!steam_dir.join("dwmapi.dll").exists());
+        assert!(!steam_dir.join("SteamDaddy.dll").exists());
+        assert!(!steam_dir.join("xinput1_4.dll").exists());
+
+        // 2. Test auto_sync_depotcache_manifests
+        let config_depotcache = steam_dir.join("config").join("depotcache");
+        fs::create_dir_all(&config_depotcache).unwrap();
+        fs::write(config_depotcache.join("12345_67890.manifest"), b"manifest data").unwrap();
+        fs::write(config_depotcache.join("99999_11111.manifest"), b"manifest data 2").unwrap();
+
+        let root_depotcache = steam_dir.join("depotcache");
+        assert!(!root_depotcache.join("12345_67890.manifest").exists());
+
+        let synced = auto_sync_depotcache_manifests(&steam_dir, &[steam_dir.clone()]);
+        assert_eq!(synced, 2);
+        assert!(root_depotcache.join("12345_67890.manifest").is_file());
+        assert!(root_depotcache.join("99999_11111.manifest").is_file());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

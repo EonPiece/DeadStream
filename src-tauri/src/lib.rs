@@ -563,6 +563,9 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         library_ids.extend(libraryfolder_app_ids(root));
     }
     let roots = collect_library_roots(&steam_roots);
+    // Automatically synchronize depotcache manifests: mirror any manifests in config/depotcache
+    // to root depotcache (and secondary library folders) so Steam accurately calculates game sizes!
+    let _ = installer::auto_sync_depotcache_manifests(&steam_root, &roots);
     let (manifest_app_ids, installed_app_ids) = manifest_app_ids(&roots);
     library_ids.extend(manifest_app_ids);
     let (account_name, local_config) = account_details(&steam_root);
