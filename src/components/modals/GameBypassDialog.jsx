@@ -77,7 +77,7 @@ export const GameBypassDialog = ({
           {/* Header */}
           <div className="mb-5">
             <div className="flex items-center gap-2 mb-1.5">
-              <span className="inline-block w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#00F0FF]" />
+              <span className="inline-block w-2 h-2 rounded-full bg-sky-400" />
               <h2 id="bypass-dialog-title" className="text-xl font-semibold text-white tracking-tight">
                 Available Game Bypass
               </h2>
@@ -96,18 +96,18 @@ export const GameBypassDialog = ({
 
           {/* Real-time Progress Bar when Applying */}
           {applying ? (
-            <div className="mb-6 rounded-lg bg-black/40 border border-cyan-500/20 p-4 transition-all">
+            <div className="mb-6 rounded-lg bg-black/40 border border-white/[0.08] p-4 transition-all">
               <div className="flex items-center justify-between text-xs mb-2">
-                <span className="text-cyan-400 font-medium truncate max-w-[80%]">
+                <span className="text-gray-200 font-medium truncate max-w-[80%]">
                   {progress?.message || 'Connecting & preparing bypass files…'}
                 </span>
                 <span className="text-gray-400 font-mono">
                   {progress?.percent != null ? `${progress.percent}%` : ''}
                 </span>
               </div>
-              <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
+              <div className="h-1.5 w-full bg-white/[0.08] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-cyan-400 transition-all duration-200 shadow-[0_0_10px_#00F0FF]"
+                  className="h-full bg-white transition-all duration-150"
                   style={{ width: `${progress?.percent || (progress?.phase === 'extracting' ? 100 : 8)}%` }}
                 />
               </div>
@@ -125,7 +125,7 @@ export const GameBypassDialog = ({
           ) : (
             /* Default Preference Checkbox */
             <label className="flex items-center gap-3 mb-6 cursor-pointer group select-none">
-              <div className="relative flex items-center justify-center w-5 h-5 border border-gray-600 rounded bg-black/30 group-hover:border-cyan-400/60 transition-colors shrink-0">
+              <div className="relative flex items-center justify-center w-5 h-5 border border-gray-600 rounded bg-black/30 group-hover:border-white/60 transition-colors shrink-0">
                 <input
                   type="checkbox"
                   checked={preferByDefault}
@@ -134,7 +134,7 @@ export const GameBypassDialog = ({
                   className="peer appearance-none w-full h-full cursor-pointer rounded disabled:cursor-not-allowed"
                 />
                 <svg
-                  className={`absolute w-3.5 h-3.5 text-cyan-400 pointer-events-none transition-opacity ${preferByDefault ? 'opacity-100' : 'opacity-0 peer-checked:opacity-100'}`}
+                  className={`absolute w-3.5 h-3.5 text-white pointer-events-none transition-opacity ${preferByDefault ? 'opacity-100' : 'opacity-0 peer-checked:opacity-100'}`}
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"

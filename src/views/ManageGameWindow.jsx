@@ -337,122 +337,119 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
             )}
 
             {section === 'bypass' && (
-              <div className="max-w-[680px] space-y-6">
+              <div className="max-w-[680px]">
+                <p className="text-sm leading-relaxed text-gray-400">
+                  Deploy, re-apply, or manage Steam DRM bypass files for this game installation.
+                </p>
+
+                <div className="my-6 h-px w-full bg-white/[0.08]" />
+
                 <div>
-                  <p className="text-sm text-gray-400 leading-relaxed">
-                    Deploy, re-apply, or manage Steam DRM bypass files for this game installation.
-                  </p>
-                </div>
-
-                {/* Status Card */}
-                <div className="rounded-xl border border-white/10 bg-black/35 p-6 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs uppercase tracking-wider text-gray-500 font-semibold block mb-1">
-                        Current Status
-                      </span>
-                      {checkingBypass ? (
-                        <div className="flex items-center gap-2 text-sm text-gray-400">
-                          <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-gray-400 border-r-transparent" />
-                          <span>Checking status…</span>
-                        </div>
-                      ) : isBypassApplied ? (
-                        <div className="flex items-center gap-2">
-                          <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#00F0FF]" />
-                          <span className="text-base font-semibold text-white">Bypass Deployed</span>
-                        </div>
-                      ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
-                        <div className="flex items-center gap-2">
-                          <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-400 shadow-[0_0_8px_#38bdf8]" />
-                          <span className="text-base font-semibold text-white">Bypass Available</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="inline-block w-2.5 h-2.5 rounded-full bg-gray-500" />
-                          <span className="text-base font-medium text-gray-400">No Bypass Required / Available</span>
-                        </div>
-                      )}
-                    </div>
-
+                    <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
+                      Bypass Status
+                    </span>
                     <button
                       type="button"
                       onClick={checkBypassState}
                       disabled={checkingBypass || actionLoading}
                       title="Refresh status"
-                      className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors disabled:opacity-40"
+                      className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-gray-200 disabled:opacity-40"
                     >
-                      <RefreshCw size={15} className={checkingBypass ? 'animate-spin' : ''} />
+                      <RefreshCw size={12} className={checkingBypass ? 'animate-spin' : ''} />
+                      <span>Refresh</span>
                     </button>
                   </div>
 
-                  {/* Informational description */}
-                  <div className="mt-4 pt-4 border-t border-white/5 text-xs text-gray-400 leading-relaxed">
-                    {isBypassApplied ? (
-                      <p>
-                        The bypass is currently applied to the local game directory. If Steam verified or updated the game files and broke launch, you can re-apply the bypass below.
-                      </p>
-                    ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
-                      <p>
-                        A game bypass with {bypassInfo.files.length} file(s) is available to download and install.
-                      </p>
-                    ) : (
-                      <p>
-                        No community bypass package is registered for App ID {game.appId}.
-                      </p>
-                    )}
+                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                    <div className="flex items-center gap-2.5">
+                      {checkingBypass ? (
+                        <>
+                          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                          <span className="text-sm font-medium text-gray-300">Checking local files…</span>
+                        </>
+                      ) : isBypassApplied ? (
+                        <>
+                          <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                          <span className="text-sm font-medium text-white">Bypass Deployed</span>
+                        </>
+                      ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
+                        <>
+                          <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                          <span className="text-sm font-medium text-white">Bypass Available</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                          <span className="text-sm font-medium text-gray-400">No Bypass Required / Available</span>
+                        </>
+                      )}
+                    </div>
+
+                    <p className="mt-2.5 text-xs leading-relaxed text-gray-400">
+                      {isBypassApplied
+                        ? 'The bypass is currently applied to the local game directory. If Steam verified or updated game files and broke launch, you can re-apply the bypass below.'
+                        : bypassInfo?.success && bypassInfo?.files?.length > 0
+                        ? `A community bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available to download and install.`
+                        : `No community bypass package is registered for App ID ${game.appId}.`}
+                    </p>
                   </div>
                 </div>
 
-                {/* Live Progress Bar during Action */}
+                {/* Progress during download / extraction */}
                 {actionLoading && (
-                  <div className="rounded-xl border border-cyan-500/20 bg-black/40 p-5 transition-all animate-fade-in">
-                    <div className="flex items-center justify-between text-xs mb-2">
-                      <span className="text-cyan-400 font-medium truncate max-w-[80%]">
-                        {actionProgress?.message || 'Processing bypass deployment…'}
-                      </span>
-                      <span className="text-gray-400 font-mono">
+                  <div className="mt-4 rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                    <div className="flex items-center justify-between text-xs text-gray-300">
+                      <span className="truncate pr-3">{actionProgress?.message || 'Processing bypass deployment…'}</span>
+                      <span className="font-mono text-gray-400">
                         {actionProgress?.percent != null ? `${actionProgress.percent}%` : ''}
                       </span>
                     </div>
-                    <div className="h-2 w-full bg-white/10 rounded-full overflow-hidden">
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                       <div
-                        className="h-full bg-cyan-400 transition-all duration-200 shadow-[0_0_10px_#00F0FF]"
-                        style={{ width: `${actionProgress?.percent || (actionProgress?.phase === 'extracting' ? 100 : 10)}%` }}
+                        className="h-full bg-white transition-all duration-150"
+                        style={{
+                          width: `${actionProgress?.percent || (actionProgress?.phase === 'extracting' ? 100 : 15)}%`,
+                        }}
                       />
                     </div>
                   </div>
                 )}
 
-                {/* Status Messages */}
+                {/* Status Message */}
                 {actionMessage.text && (
                   <div
-                    className={`rounded-lg p-3 text-xs flex items-center gap-2 ${
+                    className={`mt-4 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
                       actionMessage.type === 'error'
-                        ? 'bg-red-500/15 border border-red-500/30 text-red-300'
-                        : 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
                     }`}
                   >
-                    {actionMessage.type === 'error' ? <ShieldAlert size={16} /> : <CheckCircle2 size={16} />}
+                    {actionMessage.type === 'error' ? (
+                      <ShieldAlert size={15} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={15} className="shrink-0 text-emerald-300" />
+                    )}
                     <span>{actionMessage.text}</span>
                   </div>
                 )}
 
-                {/* Actions */}
-                <div className="pt-2 flex flex-wrap items-center gap-3">
+                {/* Action Buttons */}
+                <div className="mt-6 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={handleApplyBypass}
                     disabled={actionLoading || checkingBypass}
-                    className="flex items-center gap-2 rounded-lg bg-white text-black hover:bg-gray-100 active:scale-95 px-5 py-2 text-sm font-semibold transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="inline-flex h-9 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {actionLoading ? (
                       <>
-                        <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-r-transparent" />
+                        <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
                         <span>Applying…</span>
                       </>
                     ) : (
                       <>
-                        <Download size={15} />
+                        <Download size={14} />
                         <span>{isBypassApplied ? 'Re-apply Game Bypass' : 'Apply Game Bypass'}</span>
                       </>
                     )}
@@ -463,9 +460,9 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
                       type="button"
                       onClick={handleRemoveBypass}
                       disabled={actionLoading || checkingBypass}
-                      className="flex items-center gap-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/20 px-4 py-2 text-sm font-medium transition-colors disabled:opacity-40"
+                      className="inline-flex h-9 items-center gap-2 rounded-md border border-white/[0.1] bg-transparent px-4 text-sm font-medium text-gray-300 transition-colors hover:border-red-400/30 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <Trash2 size={15} />
+                      <Trash2 size={14} />
                       <span>Remove Bypass</span>
                     </button>
                   )}
