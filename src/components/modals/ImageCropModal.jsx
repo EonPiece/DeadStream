@@ -1,15 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import {
-  X,
-  Crop,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  RotateCw,
-  Check,
-  Loader2,
-  Sparkles,
-} from 'lucide-react';
+import { X, ZoomIn, ZoomOut, RotateCcw, RotateCw, Check, Loader2 } from 'lucide-react';
 
 export const ImageCropModal = ({
   isOpen,
@@ -56,7 +46,7 @@ export const ImageCropModal = ({
 
   // Compute container bounds and max allowable pan
   const getContainerDimensions = useCallback(() => {
-    if (!containerRef.current) return { width: 320, height: 320 / targetAspect };
+    if (!containerRef.current) return { width: 300, height: 300 / targetAspect };
     const rect = containerRef.current.getBoundingClientRect();
     return { width: rect.width, height: rect.height };
   }, [targetAspect]);
@@ -159,12 +149,11 @@ export const ImageCropModal = ({
       canvas.width = outWidth;
       canvas.height = outHeight;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D context unavailable');
+      if (!ctx) throw new Error('Canvas context unavailable');
 
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      // Dimensions of the preview box
       const { width: boxW, height: boxH } = getContainerDimensions();
       const isSwapped = rotation % 180 !== 0;
       const naturalW = isSwapped ? img.naturalHeight : img.naturalWidth;
@@ -174,30 +163,26 @@ export const ImageCropModal = ({
       const currentW = naturalW * baseScale * zoom;
       const currentH = naturalH * baseScale * zoom;
 
-      // Coordinate mapping to destination canvas
       const scaleToOutput = outWidth / boxW;
       const destW = currentW * scaleToOutput;
       const destH = currentH * scaleToOutput;
       const destX = (outWidth - destW) / 2 + pan.x * scaleToOutput;
       const destY = (outHeight - destH) / 2 + pan.y * scaleToOutput;
 
-      // Draw transformed image
       ctx.save();
-      // Translate to image center
       const centerX = destX + destW / 2;
       const centerY = destY + destH / 2;
       ctx.translate(centerX, centerY);
       ctx.rotate((rotation * Math.PI) / 180);
 
-      const drawW = (isSwapped ? destH : destW);
-      const drawH = (isSwapped ? destW : destH);
+      const drawW = isSwapped ? destH : destW;
+      const drawH = isSwapped ? destW : destH;
       ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
-      // Convert to WebP blob and bytes
       const blob = await new Promise((resolve, reject) => {
         canvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Canvas export failed'))),
+          (b) => (b ? resolve(b) : reject(new Error('Export failed'))),
           'image/webp',
           0.92
         );
@@ -216,7 +201,7 @@ export const ImageCropModal = ({
 
       onClose();
     } catch (err) {
-      console.error('Failed to crop and save artwork:', err);
+      console.error('Failed to crop artwork:', err);
     } finally {
       setIsApplying(false);
     }
@@ -228,43 +213,38 @@ export const ImageCropModal = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Crop ${targetKind === 'cover' ? 'Portrait Cover' : 'Header Banner'}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200 select-none"
+      aria-label={`Crop ${isPortrait ? 'portrait cover' : 'header banner'}`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm select-none"
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-white/10 bg-[#161616] text-gray-200 shadow-2xl shadow-black/80">
+      <div className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#161616] text-gray-200 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#1c1d1e] px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
-              <Crop size={15} />
+        <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#1a1b1c] px-5 py-3">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-white">
+              {isPortrait ? 'Crop portrait cover' : 'Crop header banner'}
+            </h3>
+            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-gray-400">
+              {isPortrait ? '2:3' : '16:9'}
             </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-white">
-                  {isPortrait ? 'Crop portrait cover' : 'Crop header banner'}
-                </h3>
-                <span className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
-                  {isPortrait ? '2:3 Portrait' : '16:9 Banner'}
-                </span>
-              </div>
-              {gameTitle && (
-                <p className="text-xs text-gray-400 truncate max-w-xs">{gameTitle}</p>
-              )}
-            </div>
+            {gameTitle && (
+              <span className="max-w-[200px] truncate text-xs text-gray-400">
+                • {gameTitle}
+              </span>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={isApplying}
-            aria-label="Close crop editor"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+            aria-label="Close"
+            className="flex h-7 w-7 items-center justify-center rounded text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
 
-        {/* Crop Viewport & Workspace */}
-        <div className="flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0a0a0b] p-6 sm:p-8">
+        {/* Viewport Workspace */}
+        <div className="flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0d0e0f] p-6">
           <div
             ref={containerRef}
             onPointerDown={handlePointerDown}
@@ -273,11 +253,11 @@ export const ImageCropModal = ({
             onPointerCancel={handlePointerUp}
             onWheel={handleWheel}
             style={{
-              width: isPortrait ? '240px' : '440px',
+              width: isPortrait ? '220px' : '400px',
               maxWidth: '100%',
               aspectRatio: `${targetAspect}`,
             }}
-            className={`group relative overflow-hidden rounded-lg border-2 border-cyan-400/70 bg-[#121314] shadow-[0_0_30px_rgba(6,182,212,0.18)] ${
+            className={`group relative overflow-hidden rounded border border-white/20 bg-black ${
               isDragging ? 'cursor-grabbing' : 'cursor-grab'
             }`}
           >
@@ -299,49 +279,47 @@ export const ImageCropModal = ({
               />
             )}
 
-            {/* Rule of thirds grid lines (subtle overlay) */}
-            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-20 group-hover:opacity-40 transition-opacity">
-              <div className="border-b border-r border-white/50" />
-              <div className="border-b border-r border-white/50" />
-              <div className="border-b border-white/50" />
-              <div className="border-b border-r border-white/50" />
-              <div className="border-b border-r border-white/50" />
-              <div className="border-b border-white/50" />
-              <div className="border-r border-white/50" />
-              <div className="border-r border-white/50" />
+            {/* Subtle alignment guide (visible on drag or hover) */}
+            <div
+              className={`pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 transition-opacity duration-150 ${
+                isDragging ? 'opacity-25' : 'opacity-0 group-hover:opacity-15'
+              }`}
+            >
+              <div className="border-b border-r border-white/40" />
+              <div className="border-b border-r border-white/40" />
+              <div className="border-b border-r border-white/40" />
+              <div className="border-b border-r border-white/40" />
+              <div className="border-b border-r border-white/40" />
+              <div className="border-b border-r border-white/40" />
+              <div className="border-r border-white/40" />
+              <div className="border-r border-white/40" />
               <div />
             </div>
 
-            {/* High-tech corner crop brackets */}
-            <div className="pointer-events-none absolute left-1.5 top-1.5 h-3 w-3 border-l-2 border-t-2 border-cyan-400" />
-            <div className="pointer-events-none absolute right-1.5 top-1.5 h-3 w-3 border-r-2 border-t-2 border-cyan-400" />
-            <div className="pointer-events-none absolute bottom-1.5 left-1.5 h-3 w-3 border-b-2 border-l-2 border-cyan-400" />
-            <div className="pointer-events-none absolute bottom-1.5 right-1.5 h-3 w-3 border-b-2 border-r-2 border-cyan-400" />
-
             {!imageLoaded && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-xs text-gray-400">
-                <Loader2 size={18} className="animate-spin text-cyan-400 mr-2" />
-                <span>Loading image…</span>
+                <Loader2 size={16} className="mr-2 animate-spin text-gray-400" />
+                <span>Loading…</span>
               </div>
             )}
           </div>
 
-          <p className="mt-3 text-[11px] text-gray-400">
-            Drag to reposition • Scroll or use the slider to zoom
+          <p className="mt-3 text-[11px] text-gray-500">
+            Drag to pan • Mouse wheel or slider to zoom
           </p>
         </div>
 
-        {/* Controls Toolbar */}
-        <div className="flex flex-col gap-3 border-t border-white/[0.08] bg-[#1a1b1c] px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          {/* Zoom Slider */}
-          <div className="flex items-center gap-2.5">
+        {/* Toolbar */}
+        <div className="flex items-center justify-between border-t border-white/[0.06] bg-[#1a1b1c] px-5 py-2.5">
+          {/* Zoom Controls */}
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => handleSliderZoom(Math.max(1.0, zoom - 0.15))}
               className="text-gray-400 hover:text-white"
               title="Zoom out"
             >
-              <ZoomOut size={14} />
+              <ZoomOut size={13} />
             </button>
             <input
               type="range"
@@ -350,7 +328,7 @@ export const ImageCropModal = ({
               step="0.05"
               value={zoom}
               onChange={(e) => handleSliderZoom(e.target.value)}
-              className="h-1.5 w-32 cursor-pointer appearance-none rounded-lg bg-white/10 accent-cyan-400"
+              className="h-1 w-28 cursor-pointer appearance-none rounded bg-white/20 accent-white"
             />
             <button
               type="button"
@@ -358,44 +336,44 @@ export const ImageCropModal = ({
               className="text-gray-400 hover:text-white"
               title="Zoom in"
             >
-              <ZoomIn size={14} />
+              <ZoomIn size={13} />
             </button>
-            <span className="w-10 font-mono text-[11px] text-gray-300">
+            <span className="w-9 font-mono text-[11px] text-gray-400">
               {Math.round(zoom * 100)}%
             </span>
           </div>
 
-          {/* Tools: Reset & Rotate */}
-          <div className="flex items-center gap-2">
+          {/* Tools */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleRotate}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 text-xs text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+              className="inline-flex h-7 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-2 text-xs text-gray-300 transition-colors hover:bg-white/[0.08] hover:text-white"
               title="Rotate 90 degrees"
             >
-              <RotateCw size={12} />
+              <RotateCw size={11} />
               <span>Rotate</span>
             </button>
 
             <button
               type="button"
               onClick={handleReset}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 text-xs text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-              title="Reset zoom & position"
+              className="inline-flex h-7 items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-2 text-xs text-gray-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+              title="Reset position and zoom"
             >
-              <RotateCcw size={12} />
+              <RotateCcw size={11} />
               <span>Reset</span>
             </button>
           </div>
         </div>
 
-        {/* Footer Actions */}
-        <div className="flex items-center justify-end gap-3 border-t border-white/[0.08] bg-[#161616] px-6 py-3.5">
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] bg-[#161616] px-5 py-3">
           <button
             type="button"
             onClick={onClose}
             disabled={isApplying}
-            className="h-8 rounded-lg border border-white/10 bg-white/[0.05] px-4 text-xs font-medium text-gray-300 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+            className="h-8 rounded-md border border-white/10 bg-transparent px-3.5 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
           >
             Cancel
           </button>
@@ -404,17 +382,17 @@ export const ImageCropModal = ({
             type="button"
             onClick={handleApplyCrop}
             disabled={!imageLoaded || isApplying}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-500 px-4 text-xs font-semibold text-black shadow-lg shadow-cyan-500/20 transition-all hover:bg-cyan-400 hover:shadow-cyan-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isApplying ? (
               <>
-                <Loader2 size={13} className="animate-spin" />
+                <Loader2 size={12} className="animate-spin text-black" />
                 <span>Applying…</span>
               </>
             ) : (
               <>
-                <Check size={14} strokeWidth={2.5} />
-                <span>Apply & Save</span>
+                <Check size={13} strokeWidth={2.5} />
+                <span>Apply</span>
               </>
             )}
           </button>

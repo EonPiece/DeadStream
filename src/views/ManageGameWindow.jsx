@@ -625,7 +625,7 @@ export const ManageGameWindow = ({ game }) => {
                           }}
                         />
                         {customArtwork.cover && (
-                          <span className="absolute inset-x-0 bottom-0 bg-cyan-500 py-0.5 text-center text-[7px] font-bold uppercase tracking-wider text-black">
+                          <span className="absolute inset-x-0 bottom-0 bg-white/20 backdrop-blur-sm border-t border-white/20 py-0.5 text-center text-[7px] font-semibold uppercase tracking-wider text-white">
                             Custom
                           </span>
                         )}
@@ -680,7 +680,7 @@ export const ManageGameWindow = ({ game }) => {
                           }}
                         />
                         {customArtwork.header && (
-                          <span className="absolute inset-x-0 bottom-0 bg-cyan-500 py-0.5 text-center text-[7px] font-bold uppercase tracking-wider text-black">
+                          <span className="absolute inset-x-0 bottom-0 bg-white/20 backdrop-blur-sm border-t border-white/20 py-0.5 text-center text-[7px] font-semibold uppercase tracking-wider text-white">
                             Custom
                           </span>
                         )}
