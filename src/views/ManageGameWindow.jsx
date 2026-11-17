@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { X, Minus, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download, FolderOpen, Wrench } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -7,6 +7,7 @@ import { loadBooleanPreference, loadCustomSteamFolder } from '../lib/preferences
 import { getDirectGamePath } from '../lib/directGames';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 import { RESIZE_HANDLES } from '../hooks/useAppSettings';
+import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
 
 const ManageOptionRow = ({ title, description, children, last = false }) => (
   <div className={`group flex min-w-0 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between ${last ? '' : 'border-b border-white/[0.06]'}`}>
@@ -249,6 +250,22 @@ export const ManageGameWindow = ({ game }) => {
 
   const sectionTitle = navItems.find((item) => item.id === section)?.label || 'General';
 
+  const navRef = useRef(null);
+  const generalRef = useRef(null);
+  const updatesRef = useRef(null);
+  const installedFilesRef = useRef(null);
+  const bypassRef = useRef(null);
+
+  const activeIndex = navItems.findIndex((item) => item.id === section);
+  const hover = useFluidHover(navRef, { skipIndex: activeIndex >= 0 ? activeIndex : null });
+
+  useRegisterFluidHoverItem(hover.registerItem, 0, generalRef);
+  useRegisterFluidHoverItem(hover.registerItem, 1, updatesRef);
+  useRegisterFluidHoverItem(hover.registerItem, 2, installedFilesRef);
+  useRegisterFluidHoverItem(hover.registerItem, 3, bypassRef);
+
+  const itemRefs = [generalRef, updatesRef, installedFilesRef, bypassRef];
+
   return (
     <main className="manage-game-window relative flex h-screen w-screen overflow-hidden bg-[#161616] text-gray-200 select-none">
       {/* Titlebar drag region */}
@@ -278,20 +295,32 @@ export const ManageGameWindow = ({ game }) => {
         {/* Sidebar */}
         <aside className="min-h-0 overflow-y-auto border-r border-white/[0.06] bg-[#2F3030] px-3.5 pb-5 pt-7 sm:px-3.5 sm:pt-8" aria-label="Game properties sidebar">
           <h1 className="mb-5 break-words px-3 text-lg font-bold leading-snug text-white">{game.title}</h1>
-          <nav aria-label="Game properties sections" className="flex flex-col gap-1">
-            {navItems.map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                aria-current={section === id ? 'page' : undefined}
-                onClick={() => setSection(id)}
-                className={`flex h-7 flex-1 items-center rounded-md px-3 text-left text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 sm:flex-none ${
-                  section === id ? 'bg-white/[0.14] text-white' : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <nav ref={navRef} {...hover.handlers} aria-label="Game properties sections" className="relative flex flex-col gap-1">
+            <FluidHoverHighlight hover={hover} className="rounded-md bg-white/[0.08]" />
+            {navItems.map(({ id, label }, index) => {
+              const isActive = section === id;
+              return (
+                <button
+                  key={id}
+                  ref={itemRefs[index]}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => {
+                    setSection(id);
+                    hover.handlers.onMouseLeave();
+                  }}
+                  onFocus={() => (isActive ? hover.handlers.onMouseLeave() : hover.setHovered(index))}
+                  className={`group relative z-10 flex h-7 items-center rounded-md px-3 text-left text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
+                    isActive ? 'text-white' : 'text-gray-300 hover:text-white'
+                  }`}
+                >
+                  {isActive && (
+                    <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.14]" />
+                  )}
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </nav>
         </aside>
 
