@@ -26,8 +26,6 @@ export const ManageGameWindow = ({ game }) => {
 
   const updateKey = `deadsteam:auto-update:${game.appId}`;
   const [autoUpdate, setAutoUpdate] = useState(() => loadBooleanPreference(updateKey, true));
-  const [overlayEnabled, setOverlayEnabled] = useState(() => loadBooleanPreference(`deadsteam:overlay:${game.appId}`, true));
-  const [cloudSavesEnabled, setCloudSavesEnabled] = useState(() => loadBooleanPreference(`deadsteam:cloud-saves:${game.appId}`, true));
   const [isMaximized, setIsMaximized] = useState(false);
   const [launchOptions, setLaunchOptions] = useState(() => {
     try {
@@ -306,34 +304,8 @@ export const ManageGameWindow = ({ game }) => {
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 sm:px-10">
             {section === 'general' && (
               <div className="max-w-[680px]">
-                {/* Overlay & Cloud */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Features</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  <ManageOptionRow
-                    title="DeadSteam overlay"
-                    description="Enable the DeadSteam in-game overlay and shortcuts while playing."
-                  >
-                    <ToggleSwitch
-                      label="DeadSteam overlay"
-                      checked={overlayEnabled}
-                      onChange={(val) => persistBoolean(`deadsteam:overlay:${game.appId}`, setOverlayEnabled, val)}
-                    />
-                  </ManageOptionRow>
-                  <ManageOptionRow
-                    title="Cloud save synchronization"
-                    description="Keep game saves and player progress synchronized with the DeadSteam Cloud."
-                    last
-                  >
-                    <ToggleSwitch
-                      label="Cloud save synchronization"
-                      checked={cloudSavesEnabled}
-                      onChange={(val) => persistBoolean(`deadsteam:cloud-saves:${game.appId}`, setCloudSavesEnabled, val)}
-                    />
-                  </ManageOptionRow>
-                </div>
-
                 {/* Launch options */}
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Launch options</h3>
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Launch options</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
                     title="Custom launch arguments"
