@@ -12,7 +12,7 @@ export const ConfirmRemoveGameDialog = ({ game, onCancel, onConfirm }) => (
       Are you sure you want to remove {game?.title ? `“${game.title}”` : 'this game'} from your library?
     </h2>
     <p id="remove-game-description" className="mt-3 text-sm leading-relaxed text-gray-300">
-      This also deletes the game’s local Steam files.
+      This removes the game from your library and deletes its local Steam files, Lua script, and manifests.
     </p>
     <div className="mt-7 flex justify-end gap-3">
       <button

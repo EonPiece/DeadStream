@@ -63,6 +63,7 @@ export default function AppShell({
   newsItems,
   newsStatus,
   onApplyBypass,
+  onLaunchWithoutBypass,
   onCancelBypass,
   askToInstallBypass,
   onAskToInstallBypassChange,
@@ -225,7 +226,7 @@ export default function AppShell({
             {installedFavoriteGames.length ? (
               <div className="flex max-h-[38vh] flex-col gap-1 overflow-y-auto overscroll-contain">
                 {installedFavoriteGames.map((game) => {
-                  const isRunning = runningGameIds.has(game.appId);
+                  const isRunning = runningGameIds.has(game.appId) || runningGameIds.has(Number(game.appId)) || runningGameIds.has(String(game.appId));
                   const isGameActionPending = gameActionIds.has(game.appId);
                   const isInstalled = installedGameIds.has(game.appId);
                   return (
@@ -424,6 +425,7 @@ export default function AppShell({
             game={pendingBypassGame.game}
             onCancel={onCancelBypass}
             onApply={onApplyBypass}
+            onLaunchWithoutBypass={onLaunchWithoutBypass}
             applying={applyingBypass}
             error={bypassError}
           />

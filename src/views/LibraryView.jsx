@@ -54,8 +54,8 @@ export const LibraryView = ({
   const libraryGames = allLibraryGames
     .filter((game) => (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch))
     .sort((gameA, gameB) => {
-      const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId);
-      const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId);
+      const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId) || runningIds.has(Number(gameA.appId)) || runningIds.has(String(gameA.appId));
+      const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId) || runningIds.has(Number(gameB.appId)) || runningIds.has(String(gameB.appId));
       return Number(gameBInstalled) - Number(gameAInstalled);
     });
   const gamesPerPage = 12;
@@ -106,7 +106,7 @@ export const LibraryView = ({
     setRemoveError('');
     try {
       if (runningGameIds.has(game.appId) && (await onToggleRunning(game.appId)) === false) return;
-      await onRemoveGame(game.appId, { preserveArtwork: true });
+      await onRemoveGame(game.appId, { preserveArtwork: true, keepLua: true });
     } catch (error) {
       setRemoveError(String(error?.message || error || 'The game could not be uninstalled.'));
     } finally {
@@ -209,7 +209,7 @@ export const LibraryView = ({
           {libraryGames.length > 0 ? (
             <div className="grid grid-cols-1 gap-5 min-[760px]:grid-cols-2 min-[1100px]:grid-cols-3 sm:gap-6 xl:gap-8">
               {pageGames.map((game) => {
-                const isRunning = runningIds.has(game.appId);
+                const isRunning = runningIds.has(game.appId) || runningIds.has(Number(game.appId)) || runningIds.has(String(game.appId));
                 const isInstalled = installedIds.has(game.appId);
                 const directGame = directGamesMap?.get(Number(game.appId)) || directGamesMap?.get(String(game.appId));
                 const hasExeStatus = executableStatus[game.appId] ?? executableStatus[Number(game.appId)] ?? executableStatus[String(game.appId)];

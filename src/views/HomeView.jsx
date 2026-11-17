@@ -197,7 +197,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                 </div>
               ) : recentGames.map((game) => {
                 const isActive = game.id === activeRecentGame;
-                const isRunning = runningIds.has(game.appId);
+                const isRunning = runningIds.has(game.appId) || runningIds.has(Number(game.appId)) || runningIds.has(String(game.appId));
                 const isInstalled = installedIds.has(game.appId);
                 const isGameActionPending = actionIds.has(game.appId);
 

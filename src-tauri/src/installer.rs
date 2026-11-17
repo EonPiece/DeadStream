@@ -305,6 +305,31 @@ async fn download_zip_to_file(
     Ok(())
 }
 
+pub fn compute_sha256(file_path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(file_path)
+        .map_err(|e| format!("Could not open file for SHA-256 calculation: {e}"))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher)
+        .map_err(|e| format!("Failed to compute SHA-256: {e}"))?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+pub fn verify_archive_integrity(
+    file_path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<String, String> {
+    let actual_hash = compute_sha256(file_path)?;
+    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        if !actual_hash.eq_ignore_ascii_case(expected) {
+            return Err(format!(
+                "Archive SHA-256 verification failed! Expected: {expected}, Computed: {actual_hash}"
+            ));
+        }
+    }
+    Ok(actual_hash)
+}
+
 fn extract_zip_to_dir(zip_path: &Path, target_dir: &Path) -> Result<(), String> {
     let file = fs::File::open(zip_path)
         .map_err(|e| format!("Failed to open ZIP archive for reading: {e}"))?;
@@ -1114,6 +1139,7 @@ fn copy_dir_all_with_rollback(
 pub async fn install_better_steam_tools_impl(
     steam_folder: Option<String>,
     zip_url: Option<String>,
+    expected_sha256: Option<String>,
 ) -> Result<BetterSteamToolsReceipt, String> {
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
 
@@ -1249,6 +1275,13 @@ pub async fn install_better_steam_tools_impl(
         return Err(format!(
             "Failed to retrieve BetterSteamTools archive (changes undone): {err}"
         ));
+    }
+
+    // Verify file integrity and validate checksum if expected
+    if let Err(checksum_err) = verify_archive_integrity(&temp_zip_path, expected_sha256.as_deref()) {
+        guard.rollback();
+        let _ = fs::remove_dir_all(&temp_install_dir);
+        return Err(format!("Archive verification failed: {checksum_err}"));
     }
 
     let steam_root_c = steam_root.clone();
@@ -1900,6 +1933,7 @@ mod tests {
             let receipt = install_better_steam_tools_impl(
                 Some(steam_dir.to_str().unwrap().to_string()),
                 Some(zip_path.to_str().unwrap().to_string()),
+                None,
             )
             .await
             .unwrap();
@@ -1968,6 +2002,7 @@ mod tests {
             let res = install_better_steam_tools_impl(
                 Some(steam_dir.to_str().unwrap().to_string()),
                 Some(bad_zip.to_str().unwrap().to_string()),
+                None,
             )
             .await;
 
@@ -2010,6 +2045,16 @@ mod tests {
                 zip.finish().unwrap();
             }
 
+            // Check that passing a mismatched sha256 fails verification
+            let bad_sha_res = install_better_steam_tools_impl(
+                Some(steam_dir.to_str().unwrap().to_string()),
+                Some(valid_zip.to_str().unwrap().to_string()),
+                Some("0000000000000000000000000000000000000000000000000000000000000000".to_string()),
+            )
+            .await;
+            assert!(bad_sha_res.is_err());
+            assert!(bad_sha_res.unwrap_err().contains("SHA-256 verification failed"));
+
             // Intentionally create config/stplug-in as a file (not directory) so step 5 fails!
             fs::create_dir_all(steam_dir.join("config")).unwrap();
             fs::write(
@@ -2021,6 +2066,7 @@ mod tests {
             let res2 = install_better_steam_tools_impl(
                 Some(steam_dir.to_str().unwrap().to_string()),
                 Some(valid_zip.to_str().unwrap().to_string()),
+                None,
             )
             .await;
 

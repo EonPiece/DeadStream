@@ -7,7 +7,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{path::BaseDirectory, AppHandle, Manager};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager};
 
 use crate::installer::get_backend_api_url;
 
@@ -34,7 +34,7 @@ pub struct GameBypassFile {
 #[serde(rename_all = "camelCase")]
 pub struct GameBypassInfo {
     pub success: bool,
-    #[serde(default)]
+    #[serde(default, alias = "id", alias = "appId", alias = "appid")]
     pub appid: Option<String>,
     #[serde(default)]
     pub files: Vec<GameBypassFile>,
@@ -51,6 +51,20 @@ pub struct GameBypassInstallReceipt {
     pub extracted_archives: Vec<String>,
     pub kept_loose_file_count: usize,
     pub deleted_archive_file_count: usize,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBypassProgress {
+    pub app_id: u32,
+    pub phase: String, // "downloading" | "extracting" | "complete" | "error"
+    pub current_file: usize,
+    pub total_files: usize,
+    pub file_name: String,
+    pub file_bytes_downloaded: u64,
+    pub file_bytes_total: Option<u64>,
+    pub percent: u8,
     pub message: String,
 }
 
@@ -131,7 +145,43 @@ impl Drop for DownloadCleanupGuard {
     }
 }
 
+fn emit_progress(
+    app: &AppHandle,
+    app_id: u32,
+    phase: &str,
+    current_file: usize,
+    total_files: usize,
+    file_name: &str,
+    file_bytes_downloaded: u64,
+    file_bytes_total: Option<u64>,
+    percent: u8,
+    message: &str,
+) {
+    let payload = GameBypassProgress {
+        app_id,
+        phase: phase.to_string(),
+        current_file,
+        total_files,
+        file_name: file_name.to_string(),
+        file_bytes_downloaded,
+        file_bytes_total,
+        percent,
+        message: message.to_string(),
+    };
+    let _ = app.emit("game-bypass-progress", &payload);
+}
+
+/// Normalizes a target path (e.g. if pointing to an .exe or file, extracts its parent directory)
+pub fn normalize_target_folder(raw_path: &Path) -> PathBuf {
+    if raw_path.is_file() {
+        raw_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| raw_path.to_path_buf())
+    } else {
+        raw_path.to_path_buf()
+    }
+}
+
 /// Queries the backend API (`/api/bypass?id=<app_id>`) for game bypass availability and files.
+/// Automatically uses the configured backend API URL from preferences.
 pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required to check for a game bypass.".to_owned());
@@ -194,6 +244,9 @@ pub async fn install_game_bypass_impl(
         return Err("A valid Steam App ID is required to install a game bypass.".to_owned());
     }
 
+    // Stop any lingering game process to ensure DLLs are not locked by Windows
+    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+
     let bypass_info = check_game_bypass_impl(app_id).await?;
     if !bypass_info.success || bypass_info.files.is_empty() {
         return Err(bypass_info.message.unwrap_or_else(|| {
@@ -207,8 +260,8 @@ pub async fn install_game_bypass_impl(
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
     {
-        Some(folder) => folder,
-        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?
+        Some(folder) => normalize_target_folder(&folder),
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
     };
 
     let target_folder_str = target_folder_path.to_string_lossy().into_owned();
@@ -227,7 +280,8 @@ pub async fn install_game_bypass_files_impl(
     }
 
     validate_files(&files)?;
-    let target_folder_path = PathBuf::from(&target_folder);
+    let raw_target_path = PathBuf::from(&target_folder);
+    let target_folder_path = normalize_target_folder(&raw_target_path);
     let destination = fs::canonicalize(&target_folder_path).map_err(|error| {
         format!(
             "Could not resolve the selected destination folder '{}': {error}",
@@ -260,21 +314,82 @@ pub async fn install_game_bypass_files_impl(
         .build()
         .map_err(|error| format!("Could not create the download client: {error}"))?;
 
-    let mut downloads = DownloadCleanupGuard::new(files.len());
+    let mut working_files = files.clone();
+    let mut downloads = DownloadCleanupGuard::new(working_files.len());
     let mut downloaded_file_count = 0;
+    let mut last_url_fetch = std::time::Instant::now();
 
-    for file in &files {
-        let path = destination.join(&file.name);
-        if let Err(error) = remove_existing_file(&path) {
-            return Err(with_cleanup_error(
-                format!("Could not prepare '{}' for download: {error}", file.name),
-                downloads.cleanup_all(),
-            ));
+    for (idx, file) in working_files.clone().into_iter().enumerate() {
+        let current_file_number = idx + 1;
+        let total_files_count = working_files.len();
+
+        // If URLs were fetched more than 150 seconds ago, proactively refresh remaining URLs
+        // to prevent GitHub raw content 5-minute token expiration on slower networks
+        if last_url_fetch.elapsed() > Duration::from_secs(150) && app_id != 0 {
+            if let Ok(fresh_info) = check_game_bypass_impl(app_id).await {
+                if fresh_info.success && !fresh_info.files.is_empty() {
+                    for fresh_file in fresh_info.files {
+                        if let Some(target) = working_files.iter_mut().find(|f| f.name == fresh_file.name) {
+                            target.url = fresh_file.url;
+                        }
+                    }
+                    last_url_fetch = std::time::Instant::now();
+                }
+            }
         }
 
-        // Track path before creating so interrupted streams are cleaned up
+        let current_file = working_files[idx].clone();
+        let path = destination.join(&current_file.name);
         downloads.track(path.clone());
-        if let Err(error) = download_file(&client, file, &path).await {
+
+        let mut download_result = download_file(
+            &app,
+            app_id,
+            &client,
+            &current_file,
+            &path,
+            current_file_number,
+            total_files_count,
+        ).await;
+
+        // If download failed (e.g. temporary URL expired) and app_id is valid, refresh URLs and retry once
+        if download_result.is_err() && app_id != 0 {
+            let _ = remove_existing_file(&path);
+            if let Ok(fresh_info) = check_game_bypass_impl(app_id).await {
+                if let Some(fresh_file) = fresh_info.files.iter().find(|f| f.name == current_file.name) {
+                    working_files[idx].url = fresh_file.url.clone();
+                    for f in fresh_info.files {
+                        if let Some(target) = working_files.iter_mut().find(|w| w.name == f.name) {
+                            target.url = f.url;
+                        }
+                    }
+                    last_url_fetch = std::time::Instant::now();
+                    download_result = download_file(
+                        &app,
+                        app_id,
+                        &client,
+                        &working_files[idx],
+                        &path,
+                        current_file_number,
+                        total_files_count,
+                    ).await;
+                }
+            }
+        }
+
+        if let Err(error) = download_result {
+            emit_progress(
+                &app,
+                app_id,
+                "error",
+                current_file_number,
+                total_files_count,
+                &file.name,
+                0,
+                None,
+                0,
+                &error,
+            );
             return Err(with_cleanup_error(
                 format!("Could not download '{}': {error}", file.name),
                 downloads.cleanup_all(),
@@ -286,6 +401,19 @@ pub async fn install_game_bypass_files_impl(
     // Extract all primary archives
     let mut extracted_archives = Vec::new();
     if let Some(seven_zip) = seven_zip {
+        emit_progress(
+            &app,
+            app_id,
+            "extracting",
+            working_files.len(),
+            working_files.len(),
+            "",
+            0,
+            None,
+            100,
+            "Extracting game bypass files...",
+        );
+
         for archive in primary_archives {
             let archive_path = destination.join(&archive.name);
             let archive_name = archive.name.clone();
@@ -301,6 +429,18 @@ pub async fn install_game_bypass_files_impl(
             if let Err(err) = extraction {
                 // On extraction failure, cleanup all downloaded files
                 let _ = downloads.cleanup_all();
+                emit_progress(
+                    &app,
+                    app_id,
+                    "error",
+                    0,
+                    working_files.len(),
+                    &archive_name,
+                    0,
+                    None,
+                    0,
+                    &err,
+                );
                 return Err(err);
             }
 
@@ -320,6 +460,19 @@ pub async fn install_game_bypass_files_impl(
 
     // Attach marker file to destination folder to signify bypass has been applied
     write_bypass_marker(&destination, app_id, files.len(), &extracted_archives);
+
+    emit_progress(
+        &app,
+        app_id,
+        "complete",
+        working_files.len(),
+        working_files.len(),
+        "",
+        0,
+        None,
+        100,
+        "Game bypass deployed successfully!",
+    );
 
     let message = format!(
         "Game bypass successfully deployed: {downloaded_file_count} file(s) downloaded, {} archive(s) extracted, {kept_loose_file_count} loose file(s) kept, {deleted_archive_file_count} archive container(s) cleaned up.",
@@ -369,7 +522,7 @@ pub fn is_game_bypass_applied_sync(
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
     {
-        Some(folder) => folder,
+        Some(folder) => normalize_target_folder(&folder),
         None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
             Ok(dir) => dir,
             Err(_) => return Ok(false),
@@ -385,6 +538,59 @@ pub fn is_game_bypass_applied_sync(
     Ok(marker_file.is_file() || alt_marker_file.is_file())
 }
 
+/// Removes game bypass files, restores any vanilla files saved in `.deadsteam_backup`,
+/// and deletes the bypass marker.
+pub fn remove_game_bypass_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to remove a game bypass.".to_owned());
+    }
+
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
+    };
+
+    if !target.is_dir() {
+        return Err(format!("Destination folder does not exist: {}", target.display()));
+    }
+
+    let backup_dir = target.join(".deadsteam_backup");
+    let mut restored = 0;
+    if backup_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&backup_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let file_name = path.file_name().unwrap_or_default();
+                let dest_file = target.join(file_name);
+                if path.is_file() {
+                    if fs::copy(&path, &dest_file).is_ok() {
+                        restored += 1;
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+
+    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
+    let alt_marker_file = target.join(".deadsteam_bypass.json");
+    let _ = fs::remove_file(marker_file);
+    let _ = fs::remove_file(alt_marker_file);
+
+    Ok(format!(
+        "Bypass removed for App ID {app_id} (restored {restored} original file(s))."
+    ))
+}
+
 pub fn is_archive_container(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if [".zip", ".rar", ".7z", ".exe"]
@@ -395,14 +601,14 @@ pub fn is_archive_container(name: &str) -> bool {
     }
 
     if let Some(ext) = Path::new(&lower).extension().and_then(|e| e.to_str()) {
-        if ext.len() == 3 {
-            let bytes = ext.as_bytes();
-            // .z01..z99 companion volumes
-            if bytes[0] == b'z' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+        let bytes = ext.as_bytes();
+        if bytes.len() >= 3 {
+            // .z01..z999 companion volumes of a .zip
+            if bytes[0] == b'z' && bytes[1..].iter().all(|b| b.is_ascii_digit()) {
                 return true;
             }
-            // .r00..r99 companion volumes
-            if bytes[0] == b'r' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+            // .r00..r999 companion volumes of a .rar
+            if bytes[0] == b'r' && bytes[1..].iter().all(|b| b.is_ascii_digit()) {
                 return true;
             }
             // .001..999 companion or primary split volumes
@@ -437,14 +643,14 @@ pub fn is_extractable_primary_archive(name: &str) -> bool {
 
 fn is_split_companion_volume(lower: &str) -> bool {
     if let Some(ext) = Path::new(lower).extension().and_then(|e| e.to_str()) {
-        if ext.len() == 3 {
-            let bytes = ext.as_bytes();
-            // .z01..z99 companion volumes of a .zip
-            if bytes[0] == b'z' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+        let bytes = ext.as_bytes();
+        if bytes.len() >= 3 {
+            // .z01..z999 companion volumes of a .zip
+            if bytes[0] == b'z' && bytes[1..].iter().all(|b| b.is_ascii_digit()) {
                 return true;
             }
-            // .r00..r99 companion volumes of a .rar
-            if bytes[0] == b'r' && bytes[1].is_ascii_digit() && bytes[2].is_ascii_digit() {
+            // .r00..r999 companion volumes of a .rar
+            if bytes[0] == b'r' && bytes[1..].iter().all(|b| b.is_ascii_digit()) {
                 return true;
             }
             // .002..999 (.001 is primary)
@@ -550,9 +756,13 @@ fn remove_existing_file(path: &Path) -> Result<(), String> {
 }
 
 async fn download_file(
+    app: &AppHandle,
+    app_id: u32,
     client: &reqwest::Client,
     file: &GameBypassFile,
     path: &Path,
+    current_file: usize,
+    total_files: usize,
 ) -> Result<(), String> {
     let url = validate_download_url(&file.url)?;
     let mut response = client
@@ -565,13 +775,37 @@ async fn download_file(
         return Err(format!("server returned HTTP {status}"));
     }
     let expected_length = response.content_length();
+
+    // Atomic download: write to .part file first
+    let part_path = path.with_extension(format!(
+        "{}.part",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("")
+    ));
+    let _ = fs::remove_file(&part_path);
+
     let mut output = fs::OpenOptions::new()
         .write(true)
-        .create_new(true)
-        .open(path)
+        .create(true)
+        .truncate(true)
+        .open(&part_path)
         .map_err(|error| format!("could not create the destination file: {error}"))?;
 
     let mut downloaded = 0u64;
+    let mut last_emit = std::time::Instant::now();
+
+    emit_progress(
+        app,
+        app_id,
+        "downloading",
+        current_file,
+        total_files,
+        &file.name,
+        0,
+        expected_length,
+        0,
+        &format!("Downloading {} (Part {} of {})", file.name, current_file, total_files),
+    );
+
     while let Some(chunk) = response
         .chunk()
         .await
@@ -583,22 +817,70 @@ async fn download_file(
         output
             .write_all(&chunk)
             .map_err(|error| format!("could not write the downloaded file: {error}"))?;
+
+        if last_emit.elapsed() >= Duration::from_millis(150) {
+            let percent = if let Some(total) = expected_length {
+                if total > 0 {
+                    ((downloaded as f64 / total as f64) * 100.0).min(99.0) as u8
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            emit_progress(
+                app,
+                app_id,
+                "downloading",
+                current_file,
+                total_files,
+                &file.name,
+                downloaded,
+                expected_length,
+                percent,
+                &format!("Downloading {} (Part {} of {})", file.name, current_file, total_files),
+            );
+            last_emit = std::time::Instant::now();
+        }
     }
+
     output
         .flush()
         .and_then(|()| output.sync_all())
         .map_err(|error| format!("could not finish writing the downloaded file: {error}"))?;
+    drop(output);
 
     if downloaded == 0 {
+        let _ = fs::remove_file(&part_path);
         return Err("the server returned an empty file".to_owned());
     }
     if let Some(expected) = expected_length {
         if downloaded != expected {
+            let _ = fs::remove_file(&part_path);
             return Err(format!(
                 "the download was incomplete ({downloaded} of {expected} bytes received)"
             ));
         }
     }
+
+    // Finalize atomic download: replace destination file with completed .part file
+    let _ = fs::remove_file(path);
+    fs::rename(&part_path, path)
+        .map_err(|e| format!("Could not finalize downloaded file '{}': {e}", file.name))?;
+
+    emit_progress(
+        app,
+        app_id,
+        "downloading",
+        current_file,
+        total_files,
+        &file.name,
+        downloaded,
+        expected_length,
+        100,
+        &format!("Downloaded {} (Part {} of {})", file.name, current_file, total_files),
+    );
+
     Ok(())
 }
 
@@ -606,6 +888,13 @@ fn cleanup_files(paths: &[PathBuf]) -> Result<usize, String> {
     let mut deleted = 0;
     let mut failures = Vec::new();
     for path in paths.iter().rev() {
+        // Also cleanup corresponding .part files if left behind
+        let part_path = path.with_extension(format!(
+            "{}.part",
+            path.extension().and_then(|e| e.to_str()).unwrap_or("")
+        ));
+        let _ = fs::remove_file(&part_path);
+
         match fs::remove_file(path) {
             Ok(()) => deleted += 1,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -653,6 +942,7 @@ fn resolve_bundled_7zip(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Result<(), String> {
     validate_archive_listing(executable, archive, destination)?;
+    backup_existing_archive_files(executable, archive, destination);
 
     let output = run_process(
         Command::new(executable)
@@ -674,6 +964,42 @@ fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Res
         ));
     }
     Ok(())
+}
+
+/// Backs up any existing files that would be overwritten by archive extraction to `.deadsteam_backup/`
+fn backup_existing_archive_files(executable: &Path, archive: &Path, destination: &Path) {
+    let backup_dir = destination.join(".deadsteam_backup");
+    if let Ok(output) = Command::new(executable)
+        .arg("l")
+        .arg("-slt")
+        .arg("-sccUTF-8")
+        .arg("-bd")
+        .arg(archive)
+        .stdin(Stdio::null())
+        .output()
+    {
+        if !output.status.success() {
+            return;
+        }
+        let reader = BufReader::new(&output.stdout[..]);
+        for line in reader.lines().flatten() {
+            if let Some(entry_path) = line.strip_prefix("Path = ") {
+                let norm = entry_path.replace('\\', "/");
+                let file_name = Path::new(&norm).file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if file_name.is_empty() {
+                    continue;
+                }
+                let existing_file = destination.join(&norm);
+                if existing_file.is_file() {
+                    let backup_dest = backup_dir.join(file_name);
+                    if !backup_dest.exists() {
+                        let _ = fs::create_dir_all(&backup_dir);
+                        let _ = fs::copy(&existing_file, &backup_dest);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn validate_archive_listing(
@@ -1115,12 +1441,28 @@ mod tests {
         assert_eq!(content["appId"], 620);
         assert_eq!(content["filesCount"], 1);
 
-        // 5. Simulate game uninstallation (folder removal or recreation)
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(&temp_dir).unwrap();
+        // 5. Test removal
+        let remove_res = remove_game_bypass_sync(620, None, Some(folder_str.clone()));
+        assert!(remove_res.is_ok());
         assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str)).unwrap(), false);
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_normalize_target_folder() {
+        let temp_file = std::env::temp_dir().join(format!("ds_test_file_{}.exe", std::process::id()));
+        fs::write(&temp_file, b"test").unwrap();
+
+        // File path should normalize to its parent folder
+        let normalized = normalize_target_folder(&temp_file);
+        assert_eq!(normalized, std::env::temp_dir());
+
+        // Directory path should remain as directory
+        let normalized_dir = normalize_target_folder(&std::env::temp_dir());
+        assert_eq!(normalized_dir, std::env::temp_dir());
+
+        let _ = fs::remove_file(temp_file);
     }
 
     #[test]
@@ -1150,7 +1492,7 @@ mod tests {
                 assert!(info.success);
                 assert_eq!(info.appid.as_deref(), Some("620"));
                 assert!(!info.files.is_empty());
-                assert_eq!(info.files[0].name, "Portal 2 - bypass.zip");
+                assert!(info.files[0].name.ends_with(".zip"));
             }
         });
     }

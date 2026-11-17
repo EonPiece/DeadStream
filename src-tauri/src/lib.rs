@@ -12,6 +12,7 @@ mod game_bypasses;
 mod game_runtime;
 mod installer;
 mod aria2_engine;
+mod storage;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static ARTWORK_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -613,17 +614,28 @@ async fn launch_game(
 }
 
 #[tauri::command]
-async fn stop_game(app_id: u32) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || game_runtime::stop_game_sync(app_id))
-        .await
-        .map_err(|error| format!("Game stop task failed: {error}"))?
+async fn stop_game(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_path: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_runtime::stop_game_sync(app_id, steam_folder, custom_path)
+    })
+    .await
+    .map_err(|error| format!("Game stop task failed: {error}"))?
 }
 
 #[tauri::command]
-async fn get_running_game_ids() -> Result<Vec<u32>, String> {
-    tauri::async_runtime::spawn_blocking(game_runtime::running_game_ids_sync)
-        .await
-        .map_err(|error| format!("Running game scan task failed: {error}"))?
+async fn get_running_game_ids(
+    candidates: Option<Vec<game_runtime::GameCandidate>>,
+    steam_folder: Option<String>,
+) -> Result<Vec<u32>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_runtime::running_game_ids_sync(candidates, steam_folder)
+    })
+    .await
+    .map_err(|error| format!("Running game scan task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1313,6 +1325,7 @@ fn validated_install_directory(
 fn remove_steam_game_sync(
     app_id: u32,
     steam_folder: Option<String>,
+    keep_lua: bool,
 ) -> Result<SteamRemovalReceipt, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required.".to_owned());
@@ -1335,67 +1348,91 @@ fn remove_steam_game_sync(
     }
 
     let mut config_paths = Vec::new();
-    let exact_lua = format!("{app_id}.lua").to_ascii_lowercase();
-    let prefix_lua = format!("{app_id}_").to_ascii_lowercase();
-    let mut associated_depot_ids = std::collections::HashSet::new();
-    associated_depot_ids.insert(app_id);
+    if !keep_lua {
+        let exact_lua = format!("{app_id}.lua").to_ascii_lowercase();
+        let prefix_lua = format!("{app_id}_").to_ascii_lowercase();
+        let mut associated_depot_ids = std::collections::HashSet::new();
+        associated_depot_ids.insert(app_id);
 
-    for folder_name in ["stplug-in", "lua"] {
-        let dir = steam_root.join("config").join(folder_name);
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let lower = name.to_ascii_lowercase();
-                if lower == exact_lua || (lower.starts_with(&prefix_lua) && lower.ends_with(".lua"))
-                {
-                    // Inspect lua file to collect any referenced depot IDs
-                    if let Ok(content) = fs::read_to_string(&path) {
-                        for line in content.lines() {
-                            let line_trim = line.trim();
-                            if line_trim.starts_with("addappid(") || line_trim.starts_with("setManifestid(") {
-                                if let Some(open) = line_trim.find('(') {
-                                    let after_paren = &line_trim[open + 1..];
-                                    if let Some(depot_str) = after_paren.split(&[',', ')'][..]).next() {
-                                        if let Ok(depot_id) = depot_str.trim().parse::<u32>() {
-                                            associated_depot_ids.insert(depot_id);
+        for folder_name in ["stplug-in", "lua"] {
+            let dir = steam_root.join("config").join(folder_name);
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    let lower = name.to_ascii_lowercase();
+                    let is_app_file = lower == exact_lua
+                        || lower == format!("{app_id}.key")
+                        || lower == format!("{app_id}.vdf")
+                        || (lower.starts_with(&prefix_lua)
+                            && (lower.ends_with(".lua")
+                                || lower.ends_with(".key")
+                                || lower.ends_with(".vdf")));
+
+                    if is_app_file {
+                        // Inspect file to collect any referenced depot IDs
+                        if let Ok(content) = fs::read_to_string(&path) {
+                            for line in content.lines() {
+                                let line_lower = line.trim().to_ascii_lowercase();
+                                if line_lower.starts_with("addappid")
+                                    || line_lower.starts_with("setmanifestid")
+                                {
+                                    if let Some(open) = line_lower.find('(') {
+                                        let after_paren = &line_lower[open + 1..];
+                                        if let Some(depot_str) =
+                                            after_paren.split(&[',', ')'][..]).next()
+                                        {
+                                            let cleaned = depot_str
+                                                .trim()
+                                                .trim_matches(|c| c == '"' || c == '\'');
+                                            if let Ok(depot_id) = cleaned.parse::<u32>() {
+                                                associated_depot_ids.insert(depot_id);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        config_paths.push(path);
                     }
-                    config_paths.push(path);
                 }
             }
         }
-    }
 
-    for depot_dir in [
-        steam_root.join("config").join("depotcache"),
-        steam_root.join("depotcache"),
-    ] {
-        if let Ok(entries) = fs::read_dir(&depot_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let lower = name.to_ascii_lowercase();
-                if lower.ends_with(".manifest") {
-                    let stem = lower.trim_end_matches(".manifest");
-                    let prefix = stem.split('_').next().unwrap_or("");
-                    if let Ok(depot_id) = prefix.parse::<u32>() {
-                        if associated_depot_ids.contains(&depot_id) {
-                            config_paths.push(path);
+        let mut depot_dirs = vec![
+            steam_root.join("config").join("depotcache"),
+            steam_root.join("depotcache"),
+        ];
+        for library_root in library_roots(&steam_root) {
+            if let Ok(canonical_library) = library_root.canonicalize() {
+                depot_dirs.push(canonical_library.join("depotcache"));
+                depot_dirs.push(canonical_library.join("steamapps").join("depotcache"));
+            }
+        }
+
+        for depot_dir in depot_dirs {
+            if let Ok(entries) = fs::read_dir(&depot_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".manifest") {
+                        let stem = lower.trim_end_matches(".manifest");
+                        let prefix = stem.split('_').next().unwrap_or("");
+                        if let Ok(depot_id) = prefix.parse::<u32>() {
+                            if associated_depot_ids.contains(&depot_id) {
+                                config_paths.push(path);
+                            }
                         }
                     }
                 }
@@ -1414,6 +1451,16 @@ fn remove_steam_game_sync(
         if !steamapps.is_dir() {
             continue;
         }
+
+        let downloading_path = steamapps.join("downloading").join(app_id.to_string());
+        if downloading_path.is_dir() {
+            let _ = fs::remove_dir_all(&downloading_path);
+        }
+        let temp_path = steamapps.join("temp").join(app_id.to_string());
+        if temp_path.is_dir() {
+            let _ = fs::remove_dir_all(&temp_path);
+        }
+
         let manifest_path = steamapps.join(format!("appmanifest_{app_id}.acf"));
         let metadata = match fs::symlink_metadata(&manifest_path) {
             Ok(metadata) => metadata,
@@ -1463,6 +1510,9 @@ fn remove_steam_game_sync(
         }
     }
     for path in game_directories {
+        if !path.exists() {
+            continue;
+        }
         match fs::remove_dir_all(&path) {
             Ok(()) => game_directories_removed += 1,
             Err(error) => failures.push(format!(
@@ -1494,8 +1544,10 @@ async fn remove_steam_game(
     app_id: u32,
     steam_folder: Option<String>,
     custom_path: Option<String>,
+    keep_lua: Option<bool>,
 ) -> Result<SteamRemovalReceipt, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let keep_lua_files = keep_lua.unwrap_or(true);
         if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let p = std::path::PathBuf::from(path);
             let mut removed_dirs = 0;
@@ -1508,13 +1560,16 @@ async fn remove_steam_game(
                     removed_dirs = 1;
                 }
             }
+            if !keep_lua_files {
+                let _ = remove_steam_game_sync(app_id, steam_folder, false);
+            }
             return Ok(SteamRemovalReceipt {
                 steam_files_removed: 0,
                 game_directories_removed: removed_dirs,
                 app_manifests_removed: 0,
             });
         }
-        remove_steam_game_sync(app_id, steam_folder)
+        remove_steam_game_sync(app_id, steam_folder, keep_lua_files)
     })
     .await
     .map_err(|error| format!("Game removal task failed: {error}"))?
@@ -1622,6 +1677,19 @@ async fn is_game_bypass_applied(
 }
 
 #[tauri::command]
+async fn remove_game_bypass(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::remove_game_bypass_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Remove game bypass failed: {e}"))?
+}
+
+#[tauri::command]
 async fn install_game_bypass(
     app: AppHandle,
     app_id: u32,
@@ -1686,8 +1754,9 @@ fn get_backend_api_url() -> String {
 async fn install_better_steam_tools(
     steam_folder: Option<String>,
     zip_url: Option<String>,
+    expected_sha256: Option<String>,
 ) -> Result<installer::BetterSteamToolsReceipt, String> {
-    installer::install_better_steam_tools_impl(steam_folder, zip_url).await
+    installer::install_better_steam_tools_impl(steam_folder, zip_url, expected_sha256).await
 }
 
 #[tauri::command]
@@ -1793,7 +1862,7 @@ pub fn run_headless_better_steam_tools_install() {
         .cloned();
 
     tauri::async_runtime::block_on(async {
-        match installer::install_better_steam_tools_impl(steam_folder, zip_url).await {
+        match installer::install_better_steam_tools_impl(steam_folder, zip_url, None).await {
             Ok(receipt) => {
                 println!("BetterSteamTools installed: {}", receipt.message);
                 std::process::exit(0);
@@ -1818,6 +1887,7 @@ pub fn run() {
             set_better_steam_tools_url,
             check_game_bypass,
             is_game_bypass_applied,
+            remove_game_bypass,
             install_game_bypass,
             install_game_bypass_files,
             install_game_fix_files,
@@ -1857,6 +1927,9 @@ pub fn run() {
             aria2_engine::aria2_get_default_download_directory,
             aria2_engine::aria2_pick_download_folder,
             aria2_engine::aria2_shutdown,
+            storage::load_persistent_storage,
+            storage::save_persistent_storage,
+            storage::set_persistent_storage_item,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadSteam");
@@ -1962,19 +2035,33 @@ mod tests {
         let stplugin_suffixed = config_stplugin.join("247430_crackworld.lua");
         let manifest_suffixed = config_depot.join("247430_12345.manifest");
         let root_manifest = root_depot.join("247430.manifest");
+        let depot_manifest = config_depot.join("99901_11111.manifest");
 
-        fs::write(&suffixed_lua, b"lua").unwrap();
+        fs::write(&suffixed_lua, b"addappid( 99901 )\nsetmanifestid(99902, \"22222\")").unwrap();
         fs::write(&stplugin_suffixed, b"lua").unwrap();
         fs::write(&manifest_suffixed, b"manifest").unwrap();
         fs::write(&root_manifest, b"manifest").unwrap();
+        fs::write(&depot_manifest, b"manifest").unwrap();
 
+        // Test keep_lua = true preserves lua and depot manifests
+        let receipt_kept =
+            remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string()), true).unwrap();
+        assert_eq!(receipt_kept.steam_files_removed, 0);
+        assert!(suffixed_lua.exists());
+        assert!(stplugin_suffixed.exists());
+        assert!(manifest_suffixed.exists());
+        assert!(root_manifest.exists());
+        assert!(depot_manifest.exists());
+
+        // Test keep_lua = false purges lua and depot manifests
         let receipt =
-            remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string())).unwrap();
-        assert_eq!(receipt.steam_files_removed, 4);
+            remove_steam_game_sync(247430, Some(steam_dir.to_str().unwrap().to_string()), false).unwrap();
+        assert_eq!(receipt.steam_files_removed, 5);
         assert!(!suffixed_lua.exists());
         assert!(!stplugin_suffixed.exists());
         assert!(!manifest_suffixed.exists());
         assert!(!root_manifest.exists());
+        assert!(!depot_manifest.exists());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

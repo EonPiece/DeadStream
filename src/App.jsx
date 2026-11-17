@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import MainApp from './app/MainApp';
 import { toGame } from './data/gameCatalog';
 import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
+import { getDirectGame } from './lib/directGames';
 import { ManageGameWindow } from './views/ManageGameWindow';
 
 class ErrorBoundary extends Component {
@@ -44,8 +45,16 @@ const ManageGameWindowRoute = () => {
   const params = new URLSearchParams(window.location.search);
   const requestedAppId = Number(params.get('appId'));
   const cachedGame = loadCachedSteamAppDetails()[requestedAppId];
+  const directGame = getDirectGame(requestedAppId);
+  const resolvedTitle = cachedGame?.name || directGame?.title || `Game ${requestedAppId}`;
   const game = requestedAppId > 0
-    ? toGame({ ...cachedGame, appId: requestedAppId, name: cachedGame?.name || `Steam game ${requestedAppId}` })
+    ? toGame({
+        ...cachedGame,
+        ...directGame,
+        appId: requestedAppId,
+        name: resolvedTitle,
+        title: resolvedTitle,
+      })
     : null;
 
   if (!game) {

@@ -743,8 +743,10 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
+ "windows-sys 0.59.0",
  "winreg",
  "zip",
 ]

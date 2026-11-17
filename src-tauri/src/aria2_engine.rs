@@ -22,9 +22,71 @@ pub(crate) struct Aria2Service {
     process: Mutex<Option<RunningAria2>>,
 }
 
+#[cfg(windows)]
+pub(crate) struct Win32ChildJob {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl Win32ChildJob {
+    pub(crate) fn create_and_assign(process_handle: windows_sys::Win32::Foundation::HANDLE) -> Result<Self, String> {
+        unsafe {
+            use windows_sys::Win32::Foundation::HANDLE;
+            use windows_sys::Win32::System::JobObjects::*;
+
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() || job == 0 as HANDLE {
+                return Err("Failed to create Win32 Job Object for child process.".to_string());
+            }
+
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+            let set_res = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+
+            if set_res == 0 {
+                windows_sys::Win32::Foundation::CloseHandle(job);
+                return Err("Failed to configure Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.".to_string());
+            }
+
+            let assign_res = AssignProcessToJobObject(job, process_handle);
+            if assign_res == 0 {
+                windows_sys::Win32::Foundation::CloseHandle(job);
+                return Err("Failed to assign child process to Job Object.".to_string());
+            }
+
+            Ok(Self { handle: job })
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe impl Send for Win32ChildJob {}
+
+#[cfg(windows)]
+unsafe impl Sync for Win32ChildJob {}
+
+#[cfg(windows)]
+impl Drop for Win32ChildJob {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.handle.is_null() && self.handle != 0 as _ {
+                windows_sys::Win32::Foundation::CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
 struct RunningAria2 {
     child: Child,
     connection: Aria2Connection,
+    #[cfg(windows)]
+    _job: Option<Win32ChildJob>,
 }
 
 #[derive(Clone)]
@@ -191,12 +253,23 @@ impl Aria2Service {
             .spawn()
             .map_err(|error| format!("Could not start the bundled aria2 engine: {error}"))?;
 
+        #[cfg(windows)]
+        let _job = {
+            use std::os::windows::io::AsRawHandle;
+            Win32ChildJob::create_and_assign(child.as_raw_handle() as _).ok()
+        };
+
         let connection = Aria2Connection {
             endpoint,
             secret,
             client,
         };
-        let mut running = RunningAria2 { child, connection };
+        let mut running = RunningAria2 {
+            child,
+            connection,
+            #[cfg(windows)]
+            _job,
+        };
         if let Err(error) = wait_until_ready(&mut running) {
             let _ = running.child.kill();
             let _ = running.child.wait();
