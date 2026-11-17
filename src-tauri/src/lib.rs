@@ -1161,6 +1161,153 @@ async fn clear_artwork_cache(app: AppHandle) -> Result<usize, String> {
 }
 
 #[tauri::command]
+async fn save_custom_artwork(
+    app: AppHandle,
+    app_id: u32,
+    kind: String,
+    image_bytes: Vec<u8>,
+    extension: String,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+    if kind != "cover" && kind != "header" {
+        return Err("Invalid artwork kind. Expected 'cover' or 'header'.".to_owned());
+    }
+    if image_bytes.is_empty() || image_bytes.len() > 25 * 1024 * 1024 {
+        return Err("Invalid artwork image size.".to_owned());
+    }
+
+    let ext = match extension.to_lowercase().as_str() {
+        "jpg" | "jpeg" => "jpg",
+        "webp" => "webp",
+        "png" => "png",
+        _ => "webp",
+    };
+
+    let custom_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not get app data dir: {error}"))?
+        .join("custom_artwork");
+    fs::create_dir_all(&custom_dir)
+        .map_err(|error| format!("Could not create custom artwork directory: {error}"))?;
+
+    let file_path = custom_dir.join(format!("{app_id}_{kind}.{ext}"));
+    fs::write(&file_path, &image_bytes)
+        .map_err(|error| format!("Could not save custom artwork file: {error}"))?;
+
+    // Clean up any stale files with alternate extensions
+    for alt_ext in ["webp", "png", "jpg", "jpeg"] {
+        if alt_ext != ext {
+            let alt_path = custom_dir.join(format!("{app_id}_{kind}.{alt_ext}"));
+            if alt_path.is_file() {
+                let _ = fs::remove_file(alt_path);
+            }
+        }
+    }
+
+    // Sync to Steam userdata grid folders if available
+    if let Some(steam_root) = discover_steam_root() {
+        let userdata_dir = steam_root.join("userdata");
+        if userdata_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&userdata_dir) {
+                for entry in entries.flatten() {
+                    let user_path = entry.path();
+                    if user_path.is_dir() {
+                        let grid_dir = user_path.join("config").join("grid");
+                        if let Ok(()) = fs::create_dir_all(&grid_dir) {
+                            if kind == "cover" {
+                                let _ = fs::write(grid_dir.join(format!("{app_id}p.{ext}")), &image_bytes);
+                                let _ = fs::write(grid_dir.join(format!("{app_id}.{ext}")), &image_bytes);
+                            } else if kind == "header" {
+                                let _ = fs::write(grid_dir.join(format!("{app_id}_hero.{ext}")), &image_bytes);
+                                let _ = fs::write(grid_dir.join(format!("{app_id}_header.{ext}")), &image_bytes);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(file_path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn remove_custom_artwork(app: AppHandle, app_id: u32, kind: String) -> Result<(), String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let custom_dir = data_dir.join("custom_artwork");
+        if custom_dir.is_dir() {
+            for ext in ["webp", "png", "jpg", "jpeg"] {
+                let file_path = custom_dir.join(format!("{app_id}_{kind}.{ext}"));
+                if file_path.is_file() {
+                    let _ = fs::remove_file(file_path);
+                }
+            }
+        }
+    }
+
+    // Remove from Steam userdata grid folders
+    if let Some(steam_root) = discover_steam_root() {
+        let userdata_dir = steam_root.join("userdata");
+        if userdata_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&userdata_dir) {
+                for entry in entries.flatten() {
+                    let user_path = entry.path();
+                    if user_path.is_dir() {
+                        let grid_dir = user_path.join("config").join("grid");
+                        if grid_dir.is_dir() {
+                            for ext in ["webp", "png", "jpg", "jpeg"] {
+                                if kind == "cover" {
+                                    let _ = fs::remove_file(grid_dir.join(format!("{app_id}p.{ext}")));
+                                    let _ = fs::remove_file(grid_dir.join(format!("{app_id}.{ext}")));
+                                } else if kind == "header" {
+                                    let _ = fs::remove_file(grid_dir.join(format!("{app_id}_hero.{ext}")));
+                                    let _ = fs::remove_file(grid_dir.join(format!("{app_id}_header.{ext}")));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_custom_artwork_paths(app: AppHandle, app_id: u32) -> Result<serde_json::Value, String> {
+    if app_id == 0 {
+        return Ok(serde_json::json!({ "cover": null, "header": null }));
+    }
+    let data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(_) => return Ok(serde_json::json!({ "cover": null, "header": null })),
+    };
+    let custom_dir = data_dir.join("custom_artwork");
+    let mut cover = None;
+    let mut header = None;
+    if custom_dir.is_dir() {
+        for ext in ["webp", "png", "jpg", "jpeg"] {
+            let cp = custom_dir.join(format!("{app_id}_cover.{ext}"));
+            if cp.is_file() && cover.is_none() {
+                cover = Some(cp.to_string_lossy().into_owned());
+            }
+            let hp = custom_dir.join(format!("{app_id}_header.{ext}"));
+            if hp.is_file() && header.is_none() {
+                header = Some(hp.to_string_lossy().into_owned());
+            }
+        }
+    }
+    Ok(serde_json::json!({ "cover": cover, "header": header }))
+}
+
+#[tauri::command]
 async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, String> {
     let query = query.trim();
     if query.chars().count() < 2 {
@@ -1977,6 +2124,9 @@ pub fn run() {
             cache_artwork_image,
             remove_artwork_cache_for_game,
             clear_artwork_cache,
+            save_custom_artwork,
+            remove_custom_artwork,
+            get_custom_artwork_paths,
             search_steam_games,
             aria2_engine::aria2_engine_status,
             aria2_engine::aria2_add_download,

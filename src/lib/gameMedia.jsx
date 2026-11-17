@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { isValidGameId } from './gameIds';
+import { getCustomArtwork } from './customArtwork';
 
 export const uniqueArtworkSources = (...sources) => [...new Set(sources.flat().filter((source) => typeof source === 'string' && source))];
 
@@ -28,9 +29,14 @@ export const mediaRouteFor = (type, appId) => `/api/media/${type}/${appId}?v=6`;
 };
 
 export const gameMediaUrl = (game, type, apiBaseUrl) => {
+  const customMode = type === 'poster' || type === 'steam-poster' || type === 'cover' ? 'cover' : type === 'header' ? 'header' : null;
+  if (customMode && game?.appId) {
+    const custom = getCustomArtwork(game.appId, customMode);
+    if (custom) return custom;
+  }
   const key = type === 'poster' || type === 'steam-poster' ? 'steamCapsuleUrl' : `${type}Url`;
   const routeType = type === 'poster' || type === 'steam-poster' ? 'steam-capsule' : type;
-  return resolveMediaUrl(game.media?.[key] || mediaRouteFor(routeType, game.appId), apiBaseUrl);
+  return resolveMediaUrl(game?.media?.[key] || mediaRouteFor(routeType, game?.appId), apiBaseUrl);
 };
 
  const STEAM_ARTWORK_CACHE_KEY = 'deadsteam:steam-artwork-links:v2';
@@ -141,9 +147,10 @@ export const useSteamArtwork = (games) => {
  const steamArtworkCandidates = (game, mode, artworkById = {}) => {
   const appId = Number(game?.appId);
   const entry = artworkById[appId];
+  const custom = getCustomArtwork(appId, mode);
   return uniqueArtworkSources(mode === 'header'
-    ? [entry?.headerUrl, steamStaticAssetUrl(appId, 'header.jpg'), steamStaticAssetUrl(appId, 'library_header.jpg')]
-    : [entry?.coverUrl, steamStaticAssetUrl(appId, 'library_600x900.jpg'), steamStaticAssetUrl(appId, 'library_600x900_2x.jpg')]);
+    ? [custom, entry?.headerUrl, steamStaticAssetUrl(appId, 'header.jpg'), steamStaticAssetUrl(appId, 'library_header.jpg')]
+    : [custom, entry?.coverUrl, steamStaticAssetUrl(appId, 'library_600x900.jpg'), steamStaticAssetUrl(appId, 'library_600x900_2x.jpg')]);
 };
 
  const steamArtworkUrl = (game, mode, artworkById = {}) => steamArtworkCandidates(game, mode, artworkById)[0] || '';
@@ -368,13 +375,24 @@ export const clearArtworkCache = async () => {
 };
 
 export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, className, fallbackClassName, alt, loading = 'lazy', decoding = 'async' }) => {
+  const [customKey, setCustomKey] = useState(0);
+  useEffect(() => {
+    const handler = (e) => {
+      if (!e?.detail || Number(e.detail.appId) === Number(game?.appId)) {
+        setCustomKey((k) => k + 1);
+      }
+    };
+    window.addEventListener('deadsteam:custom-artwork-changed', handler);
+    return () => window.removeEventListener('deadsteam:custom-artwork-changed', handler);
+  }, [game?.appId]);
+
   const [imageState, setImageState] = useState({ key: '', stage: 'steam' });
   const imageUrl = steamArtworkUrl(game, mode, artworkById);
   const headerUrl = steamArtworkUrl(game, 'header', artworkById);
   const apiAssetType = mode === 'cover' ? 'capsule' : 'header';
   const apiUrl = resolveMediaUrl(mediaRouteFor(apiAssetType, game.appId), apiBaseUrl);
   const apiHeaderUrl = resolveMediaUrl(mediaRouteFor('header', game.appId), apiBaseUrl);
-  const imageKey = `${game.appId}:${mode}:${imageUrl}:${apiUrl}`;
+  const imageKey = `${game.appId}:${mode}:${imageUrl}:${apiUrl}:${customKey}`;
   const stage = imageState.key === imageKey ? imageState.stage : 'steam';
   const setStage = (nextStage) => setImageState({ key: imageKey, stage: nextStage });
 
