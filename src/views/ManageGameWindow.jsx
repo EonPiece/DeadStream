@@ -11,8 +11,6 @@ import {
   Wrench,
   Globe,
   ExternalLink,
-  Upload,
-  RotateCcw,
 } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -21,8 +19,6 @@ import { loadCustomSteamFolder } from '../lib/preferences';
 import { getDirectGamePath } from '../lib/directGames';
 import { RESIZE_HANDLES } from '../hooks/useAppSettings';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
-import { ImageCropModal } from '../components/modals/ImageCropModal';
-import { useCustomArtwork, saveCustomArtwork, removeCustomArtwork } from '../lib/customArtwork';
 
 const ManageOptionRow = ({ title, description, children, last = false }) => (
   <div className={`group flex min-w-0 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between ${last ? '' : 'border-b border-white/[0.06]'}`}>
@@ -71,74 +67,6 @@ export const ManageGameWindow = ({ game }) => {
   // Download Health & Repair state
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairMessage, setRepairMessage] = useState({ type: '', text: '' });
-
-  // Custom Artwork state & handlers
-  const customArtwork = useCustomArtwork(game?.appId);
-  const [cropModal, setCropModal] = useState({
-    isOpen: false,
-    imageSrc: '',
-    targetKind: 'cover',
-  });
-  const [artworkFeedback, setArtworkFeedback] = useState({ text: '', isError: false });
-  const coverInputRef = useRef(null);
-  const headerInputRef = useRef(null);
-
-  const handleFileChange = (event, kind) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setArtworkFeedback({
-        text: 'Please select a valid image file (PNG, JPG, WebP, etc.).',
-        isError: true,
-      });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target?.result;
-      if (dataUrl) {
-        setCropModal({
-          isOpen: true,
-          imageSrc: dataUrl,
-          targetKind: kind,
-        });
-      }
-    };
-    reader.readAsDataURL(file);
-    event.target.value = '';
-  };
-
-  const handleApplyCroppedArtwork = async ({ bytes, extension, dataUrl }) => {
-    try {
-      await saveCustomArtwork(game.appId, cropModal.targetKind, bytes, extension, dataUrl);
-      setArtworkFeedback({
-        text: `Custom ${cropModal.targetKind === 'cover' ? 'portrait cover' : 'header banner'} applied successfully!`,
-        isError: false,
-      });
-      setTimeout(() => setArtworkFeedback({ text: '', isError: false }), 4000);
-    } catch (err) {
-      setArtworkFeedback({
-        text: `Failed to save custom artwork: ${err?.message || err}`,
-        isError: true,
-      });
-    }
-  };
-
-  const handleResetArtwork = async (kind) => {
-    try {
-      await removeCustomArtwork(game.appId, kind);
-      setArtworkFeedback({
-        text: `Reverted ${kind === 'cover' ? 'portrait cover' : 'header banner'} to official Steam artwork.`,
-        isError: false,
-      });
-      setTimeout(() => setArtworkFeedback({ text: '', isError: false }), 4000);
-    } catch (err) {
-      setArtworkFeedback({
-        text: `Failed to reset artwork: ${err?.message || err}`,
-        isError: true,
-      });
-    }
-  };
 
   const handleCreateShortcut = async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -605,136 +533,6 @@ export const ManageGameWindow = ({ game }) => {
                     <span>{shortcutFeedback.text}</span>
                   </div>
                 )}
-
-                {/* Custom game artwork */}
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Custom artwork</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  {/* Portrait cover row */}
-                  <ManageOptionRow
-                    title="Portrait cover image (2:3)"
-                    description="Vertical box art displayed across recent games, home view, and search cards."
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="relative h-12 w-9 flex-shrink-0 overflow-hidden rounded border border-white/10 bg-[#121314] shadow-inner">
-                        <img
-                          src={customArtwork.cover || `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${Number(game.appId)}/library_600x900.jpg`}
-                          alt="Cover preview"
-                          className="h-full w-full object-cover"
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                        />
-                        {customArtwork.cover && (
-                          <span className="absolute inset-x-0 bottom-0 bg-white/20 backdrop-blur-sm border-t border-white/20 py-0.5 text-center text-[7px] font-semibold uppercase tracking-wider text-white">
-                            Custom
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={coverInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/avif"
-                          onChange={(e) => handleFileChange(e, 'cover')}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => coverInputRef.current?.click()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                        >
-                          <Upload size={13} />
-                          <span>{customArtwork.cover ? 'Change cover' : 'Set cover'}</span>
-                        </button>
-
-                        {customArtwork.cover && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetArtwork('cover')}
-                            title="Revert to official Steam artwork"
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 text-xs font-medium text-red-300 transition-colors hover:border-red-400/30 hover:bg-red-500/20"
-                          >
-                            <RotateCcw size={12} />
-                            <span>Reset</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </ManageOptionRow>
-
-                  {/* Header banner row */}
-                  <ManageOptionRow
-                    title="Header banner image (16:9)"
-                    description="Landscape banner displayed across wide library hero banners and detail cards."
-                    last
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="relative h-10 w-16 flex-shrink-0 overflow-hidden rounded border border-white/10 bg-[#121314] shadow-inner">
-                        <img
-                          src={customArtwork.header || `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${Number(game.appId)}/header.jpg`}
-                          alt="Header preview"
-                          className="h-full w-full object-cover"
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                        />
-                        {customArtwork.header && (
-                          <span className="absolute inset-x-0 bottom-0 bg-white/20 backdrop-blur-sm border-t border-white/20 py-0.5 text-center text-[7px] font-semibold uppercase tracking-wider text-white">
-                            Custom
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={headerInputRef}
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/avif"
-                          onChange={(e) => handleFileChange(e, 'header')}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => headerInputRef.current?.click()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                        >
-                          <Upload size={13} />
-                          <span>{customArtwork.header ? 'Change banner' : 'Set banner'}</span>
-                        </button>
-
-                        {customArtwork.header && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetArtwork('header')}
-                            title="Revert to official Steam artwork"
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 text-xs font-medium text-red-300 transition-colors hover:border-red-400/30 hover:bg-red-500/20"
-                          >
-                            <RotateCcw size={12} />
-                            <span>Reset</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </ManageOptionRow>
-                </div>
-
-                {artworkFeedback.text && (
-                  <div
-                    className={`mt-2.5 flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
-                      artworkFeedback.isError
-                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
-                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
-                    }`}
-                  >
-                    {artworkFeedback.isError ? (
-                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
-                    ) : (
-                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
-                    )}
-                    <span>{artworkFeedback.text}</span>
-                  </div>
-                )}
               </div>
             )}
 
@@ -1051,16 +849,6 @@ export const ManageGameWindow = ({ game }) => {
           </div>
         </section>
       </section>
-
-      {/* Image Crop Modal */}
-      <ImageCropModal
-        isOpen={cropModal.isOpen}
-        onClose={() => setCropModal((prev) => ({ ...prev, isOpen: false }))}
-        imageSrc={cropModal.imageSrc}
-        targetKind={cropModal.targetKind}
-        gameTitle={game?.title || game?.name || ''}
-        onApply={handleApplyCroppedArtwork}
-      />
 
       {/* Window resize handles */}
       {!isMaximized && RESIZE_HANDLES.map(({ direction, edge }) => (
