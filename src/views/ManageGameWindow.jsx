@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Square, X, Minus, Copy, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download } from 'lucide-react';
+import { Square, X, Minus, Copy, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download, FolderOpen, Wrench } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -10,7 +10,7 @@ import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
 export const ManageGameWindow = ({ game, backendApiUrl }) => {
   const [section, setSection] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('section');
-    return requested === 'updates' || requested === 'bypass' ? requested : 'general';
+    return requested === 'updates' || requested === 'bypass' || requested === 'installed_files' ? requested : 'general';
   });
 
   const updateKey = `deadsteam:auto-update:${game.appId}`;
@@ -33,6 +33,43 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionProgress, setActionProgress] = useState(null);
   const [actionMessage, setActionMessage] = useState({ type: '', text: '' });
+
+  // Download Health & Repair state
+  const [repairLoading, setRepairLoading] = useState(false);
+  const [repairMessage, setRepairMessage] = useState({ type: '', text: '' });
+
+  const handleRepairDownload = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setRepairLoading(true);
+    setRepairMessage({ type: '', text: '' });
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      const receipt = await invoke('repair_steam_download_cache', {
+        appId: Number(game.appId),
+        steamFolder,
+      });
+      setRepairMessage({
+        type: 'success',
+        text: receipt?.message || 'Download cache flushed and manifests synchronized.',
+      });
+    } catch (err) {
+      setRepairMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to repair download cache.'),
+      });
+    } finally {
+      setRepairLoading(false);
+    }
+  };
+
+  const handleOpenGameFolder = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    try {
+      await invoke('open_game_folder', { appId: Number(game.appId) });
+    } catch (err) {
+      console.error('Failed to open game folder:', err);
+    }
+  };
 
   const checkBypassState = useCallback(async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -196,6 +233,7 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
   const navItems = [
     { id: 'general', label: 'General' },
     { id: 'updates', label: 'Updates' },
+    { id: 'installed_files', label: 'Installed Files' },
     { id: 'bypass', label: 'Game Bypass' },
   ];
 
@@ -333,6 +371,130 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
                     </span>
                   </span>
                 </label>
+
+                <div className="my-7 h-px w-full bg-white/[0.08]" />
+                <div>
+                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
+                    Troubleshooting
+                  </span>
+                  <p className="mt-2 text-xs leading-relaxed text-gray-400">
+                    If updates stop or fail with <span className="font-mono text-gray-200">Content Encrypted</span>, visit the{' '}
+                    <button
+                      type="button"
+                      onClick={() => setSection('installed_files')}
+                      className="text-white underline transition-colors hover:text-gray-200"
+                    >
+                      Installed Files
+                    </button>{' '}
+                    tab to flush corrupted staging data and repair manifests.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {section === 'installed_files' && (
+              <div className="max-w-[680px]">
+                <p className="text-sm leading-relaxed text-gray-400">
+                  Review local game files and manage download health.
+                </p>
+
+                <div className="my-6 h-px w-full bg-white/[0.08]" />
+
+                {/* Local Installation Directory */}
+                <div>
+                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
+                    Local Files
+                  </span>
+                  <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                    <div>
+                      <p className="text-sm font-medium text-white">Installation Directory</p>
+                      <p className="mt-1 text-xs text-gray-400">
+                        Open the local folder containing this game's installation files.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenGameFolder}
+                      className="inline-flex h-9 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                    >
+                      <FolderOpen size={14} />
+                      <span>Browse Files</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="my-6 h-px w-full bg-white/[0.08]" />
+
+                {/* Download Health / Fix Content Encrypted */}
+                <div>
+                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
+                    Download Health
+                  </span>
+
+                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-white">
+                          Flush Staging Cache & Resync Manifests
+                        </p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                          If Steam halts with <span className="font-mono text-gray-200">Content Encrypted</span> or a download stalls in staging, flush corrupted chunks and re-sync depot manifests across all Steam library folders.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRepairDownload}
+                        disabled={repairLoading}
+                        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {repairLoading ? (
+                          <>
+                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                            <span>Repairing…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Wrench size={14} />
+                            <span>Repair Download</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Repair Feedback Message */}
+                    {repairMessage.text && (
+                      <div
+                        className={`mt-4 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                          repairMessage.type === 'error'
+                            ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                            : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                        }`}
+                      >
+                        {repairMessage.type === 'error' ? (
+                          <ShieldAlert size={15} className="shrink-0 text-red-300" />
+                        ) : (
+                          <CheckCircle2 size={15} className="shrink-0 text-emerald-300" />
+                        )}
+                        <span>{repairMessage.text}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="my-6 h-px w-full bg-white/[0.08]" />
+
+                {/* Alternative Installation */}
+                <div>
+                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
+                    Alternative Installation
+                  </span>
+                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                    <p className="text-sm font-medium text-white">Unresolvable Steam Manifest Errors?</p>
+                    <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                      When a game update changes online manifests on Steam and cannot be unlocked through the Steam client, switch to Direct Download to install a complete, pre-verified release directly into your library.
+                    </p>
+                  </div>
+                </div>
               </div>
             )}
 

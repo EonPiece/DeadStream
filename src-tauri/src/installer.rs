@@ -11,7 +11,7 @@ use std::{
 };
 use zip::ZipArchive;
 
-use crate::{discover_steam_root, steam_library_cover_url};
+use crate::{discover_steam_root, library_roots, steam_library_cover_url};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CONFIGURED_REPOSITORIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -45,6 +45,17 @@ pub struct BetterSteamToolsReceipt {
     pub steam_root: String,
     pub files_copied: usize,
     pub stplugin_synced_to_lua: usize,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamRepairReceipt {
+    pub success: bool,
+    pub app_id: u32,
+    pub staging_cleared: bool,
+    pub manifests_synced: usize,
+    pub lua_synced: bool,
     pub message: String,
 }
 
@@ -633,6 +644,30 @@ struct TransactionResult {
     persistent_backup_dir: Option<PathBuf>,
 }
 
+pub fn purge_staging_cache_for_app(steam_root: &Path, app_id: u32) -> usize {
+    let mut cleared_count = 0;
+    let app_str = app_id.to_string();
+    for root in library_roots(steam_root) {
+        let app_downloading = root.join("steamapps").join("downloading").join(&app_str);
+        if app_downloading.is_dir() {
+            if fs::remove_dir_all(&app_downloading).is_ok() {
+                cleared_count += 1;
+            }
+        }
+        let app_temp = root.join("steamapps").join("temp").join(&app_str);
+        if app_temp.is_dir() {
+            if fs::remove_dir_all(&app_temp).is_ok() {
+                cleared_count += 1;
+            }
+        }
+        let patch_file = root.join("steamapps").join("downloading").join(format!("{app_id}.patch"));
+        if patch_file.is_file() {
+            let _ = fs::remove_file(patch_file);
+        }
+    }
+    cleared_count
+}
+
 fn execute_transactional_install(
     candidates: &[FileCandidate],
     app_id: u32,
@@ -647,6 +682,7 @@ fn execute_transactional_install(
     let mut targets = Vec::new();
     let mut lua_count = 0;
     let mut manifest_count = 0;
+    let all_roots = library_roots(steam_root);
 
     for candidate in candidates {
         if candidate.extension == "lua" {
@@ -668,6 +704,24 @@ fn execute_transactional_install(
                 src: candidate.abs_path.clone(),
                 dest: root_depotcache.join(&candidate.filename),
             });
+            for extra_root in &all_roots {
+                if extra_root != steam_root {
+                    let extra_depotcache = extra_root.join("depotcache");
+                    if extra_depotcache.is_dir() || fs::create_dir_all(&extra_depotcache).is_ok() {
+                        targets.push(CopyTarget {
+                            src: candidate.abs_path.clone(),
+                            dest: extra_depotcache.join(&candidate.filename),
+                        });
+                    }
+                    let extra_steamapps_depotcache = extra_root.join("steamapps").join("depotcache");
+                    if extra_steamapps_depotcache.is_dir() || fs::create_dir_all(&extra_steamapps_depotcache).is_ok() {
+                        targets.push(CopyTarget {
+                            src: candidate.abs_path.clone(),
+                            dest: extra_steamapps_depotcache.join(&candidate.filename),
+                        });
+                    }
+                }
+            }
             manifest_count += 1;
         } else if candidate.filename.eq_ignore_ascii_case("key.vdf") {
             // SteamTools decryption keys file is stored in stplug-in
@@ -841,6 +895,10 @@ pub async fn install_steam_game_impl(
 
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
     let include_manifests = include_manifests.unwrap_or(true);
+
+    // Automatically purge broken / partial download staging cache from previous attempts
+    // to prevent corrupted chunk state and "Content Encrypted" errors on fresh install
+    let _ = purge_staging_cache_for_app(&steam_root, app_id);
 
     // 1. Prepare folders:
     //    - <Steam folder>\config\stplug-in\
@@ -1589,6 +1647,153 @@ pub async fn fetch_steam_game_details_impl(
     Ok(details)
 }
 
+pub fn repair_steam_download_cache_impl(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<SteamRepairReceipt, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required.".to_owned());
+    }
+
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+    let all_roots = library_roots(&steam_root);
+
+    // 1. Purge corrupted downloading staging directories
+    let cleared_count = purge_staging_cache_for_app(&steam_root, app_id);
+    let staging_cleared = cleared_count > 0;
+
+    // 2. Synchronize Lua scripts between config/lua and config/stplug-in
+    let exact_lua = format!("{app_id}.lua");
+    let lua_dir = steam_root.join("config").join("lua");
+    let stplugin_dir = steam_root.join("config").join("stplug-in");
+    let _ = fs::create_dir_all(&lua_dir);
+    let _ = fs::create_dir_all(&stplugin_dir);
+
+    let lua_file = lua_dir.join(&exact_lua);
+    let stplugin_file = stplugin_dir.join(&exact_lua);
+
+    let mut lua_synced = false;
+    let mut depot_ids = std::collections::HashSet::new();
+    depot_ids.insert(app_id);
+
+    if lua_file.is_file() && !stplugin_file.is_file() {
+        if fs::copy(&lua_file, &stplugin_file).is_ok() {
+            lua_synced = true;
+        }
+    } else if stplugin_file.is_file() && !lua_file.is_file() {
+        if fs::copy(&stplugin_file, &lua_file).is_ok() {
+            lua_synced = true;
+        }
+    } else if lua_file.is_file() && stplugin_file.is_file() {
+        lua_synced = true;
+    }
+
+    // Inspect the Lua file to find all referenced depot IDs
+    let inspect_path = if lua_file.is_file() {
+        Some(lua_file)
+    } else if stplugin_file.is_file() {
+        Some(stplugin_file)
+    } else {
+        None
+    };
+
+    if let Some(path) = inspect_path {
+        if let Ok(content) = fs::read_to_string(&path) {
+            for line in content.lines() {
+                let lower = line.trim().to_ascii_lowercase();
+                if lower.starts_with("addappid") || lower.starts_with("setmanifestid") {
+                    if let Some(open) = lower.find('(') {
+                        let after_paren = &lower[open + 1..];
+                        if let Some(depot_str) = after_paren.split(&[',', ')'][..]).next() {
+                            let cleaned = depot_str.trim().trim_matches(|c| c == '"' || c == '\'');
+                            if let Ok(did) = cleaned.parse::<u32>() {
+                                depot_ids.insert(did);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Find all manifest files for these depot IDs and mirror them across all depotcache locations
+    let mut all_depot_dirs = vec![
+        steam_root.join("config").join("depotcache"),
+        steam_root.join("depotcache"),
+    ];
+    for root in &all_roots {
+        if root != &steam_root {
+            all_depot_dirs.push(root.join("depotcache"));
+            all_depot_dirs.push(root.join("steamapps").join("depotcache"));
+        }
+    }
+
+    // Collect existing manifests
+    let mut discovered_manifests: HashMap<String, PathBuf> = HashMap::new();
+    for dir in &all_depot_dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.ends_with(".manifest") {
+                        for did in &depot_ids {
+                            if name.starts_with(&format!("{did}_")) || name.starts_with(&format!("{did}.")) {
+                                discovered_manifests.entry(name.to_string()).or_insert_with(|| path.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut manifests_synced = 0;
+    for (name, src_path) in &discovered_manifests {
+        for target_dir in &all_depot_dirs {
+            let _ = fs::create_dir_all(target_dir);
+            let dest = target_dir.join(name);
+            if !dest.is_file() {
+                if fs::copy(src_path, &dest).is_ok() {
+                    manifests_synced += 1;
+                }
+            }
+        }
+    }
+
+    // 4. Check for stalled download state in appmanifest_<app_id>.acf
+    for root in &all_roots {
+        let acf_path = root.join("steamapps").join(format!("appmanifest_{app_id}.acf"));
+        if acf_path.is_file() {
+            if let Ok(acf_content) = fs::read_to_string(&acf_path) {
+                let is_fully_installed = acf_content.contains("\"StateFlags\"\t\t\"4\"")
+                    || acf_content.contains("\"StateFlags\" \"4\"")
+                    || acf_content.contains("\"StateFlags\"\t\"4\"");
+                if !is_fully_installed {
+                    let _ = fs::remove_file(&acf_path);
+                }
+            }
+        }
+    }
+
+    let message = if staging_cleared || manifests_synced > 0 || lua_synced {
+        "Download cache flushed and manifests synchronized. In Steam, resume or restart your download.".to_owned()
+    } else {
+        "Download cache and manifests verified. No corrupted download chunks detected.".to_owned()
+    };
+
+    Ok(SteamRepairReceipt {
+        success: true,
+        app_id,
+        staging_cleared,
+        manifests_synced,
+        lua_synced,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2091,5 +2296,53 @@ mod tests {
 
             let _ = fs::remove_dir_all(&temp_dir);
         });
+    }
+
+    #[test]
+    fn test_purge_staging_cache_and_repair_download() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_repair_{}", std::process::id()));
+        let steam_dir = temp_dir.join("Steam");
+        fs::create_dir_all(&steam_dir).unwrap();
+        fs::write(steam_dir.join("steam.exe"), b"dummy").unwrap();
+
+        let steamapps = steam_dir.join("steamapps");
+        let downloading_480 = steamapps.join("downloading").join("480");
+        let temp_480 = steamapps.join("temp").join("480");
+        let patch_480 = steamapps.join("downloading").join("480.patch");
+        fs::create_dir_all(&downloading_480).unwrap();
+        fs::create_dir_all(&temp_480).unwrap();
+        fs::write(downloading_480.join("corrupted_chunk.bin"), b"corrupted").unwrap();
+        fs::write(&patch_480, b"patch data").unwrap();
+
+        // Create stalled ACF (e.g. StateFlags 1026)
+        let acf_file = steamapps.join("appmanifest_480.acf");
+        fs::write(&acf_file, "\"AppState\"\n{\n\t\"appid\"\t\"480\"\n\t\"StateFlags\"\t\"1026\"\n}\n").unwrap();
+
+        // Put a lua file in config/lua
+        let config_lua = steam_dir.join("config").join("lua");
+        fs::create_dir_all(&config_lua).unwrap();
+        fs::write(config_lua.join("480.lua"), b"addappid(480, 1, \"dummykey\")\nsetmanifestid(480, 99999)\n").unwrap();
+
+        // Put a manifest in root depotcache
+        let depotcache = steam_dir.join("depotcache");
+        fs::create_dir_all(&depotcache).unwrap();
+        fs::write(depotcache.join("480_99999.manifest"), b"binary manifest payload").unwrap();
+
+        let receipt = repair_steam_download_cache_impl(480, Some(steam_dir.to_str().unwrap().to_string())).unwrap();
+
+        assert!(receipt.success);
+        assert!(receipt.staging_cleared);
+        // Verify staging folders were deleted
+        assert!(!downloading_480.exists());
+        assert!(!temp_480.exists());
+        assert!(!patch_480.exists());
+        // Stalled ACF was removed
+        assert!(!acf_file.exists());
+        // Lua was synced to config/stplug-in
+        assert!(steam_dir.join("config").join("stplug-in").join("480.lua").is_file());
+        // Manifest was synced to config/depotcache
+        assert!(steam_dir.join("config").join("depotcache").join("480_99999.manifest").is_file());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

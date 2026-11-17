@@ -1659,6 +1659,18 @@ async fn install_steam_game(
 }
 
 #[tauri::command]
+async fn repair_steam_download_cache(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<installer::SteamRepairReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        installer::repair_steam_download_cache_impl(app_id, steam_folder)
+    })
+    .await
+    .map_err(|e| format!("Worker thread failed: {e}"))?
+}
+
+#[tauri::command]
 async fn check_game_bypass(app_id: u32) -> Result<game_bypasses::GameBypassInfo, String> {
     game_bypasses::check_game_bypass_impl(app_id).await
 }
@@ -1882,6 +1894,7 @@ pub fn run() {
             scan_steam_library,
             remove_steam_game,
             install_steam_game,
+            repair_steam_download_cache,
             install_better_steam_tools,
             get_better_steam_tools_url,
             set_better_steam_tools_url,
