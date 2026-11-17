@@ -153,8 +153,8 @@ export const LibraryView = ({
         center: true,
         parent: 'main',
         transparent: false,
-        shadow: false,
-        backgroundColor: { red: 22, green: 22, blue: 22, alpha: 255 },
+        shadow: true,
+        backgroundColor: '#161616',
         theme: 'dark',
       });
       manageWindow.once('tauri://error', (event) => console.error('Unable to open game management window:', event.payload));

@@ -5,9 +5,20 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { loadBooleanPreference, loadCustomSteamFolder } from '../lib/preferences';
 import { getDirectGamePath } from '../lib/directGames';
-import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
+import { ToggleSwitch } from '../components/ui/ToggleSwitch';
+import { RESIZE_HANDLES } from '../hooks/useAppSettings';
 
-export const ManageGameWindow = ({ game, backendApiUrl }) => {
+const ManageOptionRow = ({ title, description, children, last = false }) => (
+  <div className={`group flex min-w-0 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between ${last ? '' : 'border-b border-white/[0.06]'}`}>
+    <div className="min-w-0 flex-1 pr-4">
+      <h4 className="text-sm font-medium leading-tight text-white">{title}</h4>
+      {description && <p className="mt-1 max-w-xl text-xs leading-normal text-gray-400">{description}</p>}
+    </div>
+    <div className="flex w-full min-w-0 items-center justify-end sm:w-auto sm:flex-shrink-0">{children}</div>
+  </div>
+);
+
+export const ManageGameWindow = ({ game }) => {
   const [section, setSection] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('section');
     return requested === 'updates' || requested === 'bypass' || requested === 'installed_files' ? requested : 'general';
@@ -230,27 +241,30 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
     }
   };
 
+  const startWindowResize = useCallback(async (event, direction) => {
+    if (event.button !== 0 || isMaximized) return;
+    event.preventDefault();
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      await getCurrentWindow().startResizeDragging(direction);
+    } catch (error) {
+      console.error('Unable to resize window:', error);
+    }
+  }, [isMaximized]);
+
   const navItems = [
     { id: 'general', label: 'General' },
     { id: 'updates', label: 'Updates' },
-    { id: 'installed_files', label: 'Installed Files' },
-    { id: 'bypass', label: 'Game Bypass' },
+    { id: 'installed_files', label: 'Installed files' },
+    { id: 'bypass', label: 'Game bypass' },
   ];
 
   const sectionTitle = navItems.find((item) => item.id === section)?.label || 'General';
-  const backgroundImage = gameMediaUrl(game, 'hero', backendApiUrl);
 
   return (
-    <main className="manage-game-window relative flex h-screen w-screen items-center justify-center overflow-hidden rounded-[16px] bg-[#161616] text-gray-200">
-      <img
-        src={backgroundImage}
-        onError={(event) => handleGameImageError(event, game, 'hero', backendApiUrl)}
-        alt=""
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl"
-      />
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[#161616]/40 backdrop-blur-[3px]" />
-      <div data-tauri-drag-region aria-hidden="true" className="absolute inset-x-0 top-0 z-20 h-10 cursor-move" />
+    <main className="manage-game-window relative flex h-screen w-screen overflow-hidden bg-[#161616] text-gray-200 select-none">
+      {/* Titlebar drag region */}
+      <div data-tauri-drag-region onDoubleClick={toggleMaximize} aria-hidden="true" className="absolute inset-x-0 top-0 z-20 h-10 cursor-move" />
 
       {/* Window Controls */}
       <div className="absolute right-0 top-0 z-30 flex h-10 items-center">
@@ -260,7 +274,7 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
           aria-label="Minimize"
           className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
         >
-          <Minus size={15} strokeWidth={1.8} />
+          <Minus size={14} strokeWidth={2} />
         </button>
         <button
           type="button"
@@ -268,7 +282,7 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
           aria-label={isMaximized ? 'Restore' : 'Maximize'}
           className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
         >
-          {isMaximized ? <Copy size={14} strokeWidth={1.8} /> : <Square size={14} strokeWidth={1.8} />}
+          {isMaximized ? <Copy size={13} strokeWidth={2} /> : <Square size={13} strokeWidth={2} />}
         </button>
         <button
           type="button"
@@ -276,14 +290,14 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
           aria-label="Close"
           className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-red-500 hover:text-white"
         >
-          <X size={15} strokeWidth={1.8} />
+          <X size={15} strokeWidth={2} />
         </button>
       </div>
 
-      <section className="relative z-10 grid h-full w-full min-h-0 grid-cols-1 overflow-hidden rounded-[16px] bg-[#161616] sm:grid-cols-[280px_minmax(0,1fr)]">
+      <section className="relative z-10 grid h-full w-full min-h-0 grid-cols-1 overflow-hidden bg-[#161616] sm:grid-cols-[250px_minmax(0,1fr)]">
         {/* Sidebar */}
-        <aside className="min-h-0 overflow-y-auto bg-[#2F3030] px-4 pb-5 pt-8 sm:px-4 sm:pt-9" aria-label="Game properties sidebar">
-          <h1 className="mb-7 break-words px-3 text-xl font-bold leading-tight text-white">{game.title}</h1>
+        <aside className="min-h-0 overflow-y-auto border-r border-white/[0.06] bg-[#232426] px-4 pb-5 pt-7 sm:px-4 sm:pt-8" aria-label="Game properties sidebar">
+          <h1 className="mb-6 break-words px-3 text-lg font-bold leading-snug text-white">{game.title}</h1>
           <nav aria-label="Game properties sections" className="flex gap-1 sm:flex-col">
             {navItems.map(({ id, label }) => (
               <button
@@ -291,8 +305,8 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
                 type="button"
                 aria-current={section === id ? 'page' : undefined}
                 onClick={() => setSection(id)}
-                className={`flex min-h-10 flex-1 items-center rounded-md px-4 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:flex-none ${
-                  section === id ? 'bg-white/[0.12] text-white' : 'text-gray-400 hover:bg-white/[0.06] hover:text-gray-200'
+                className={`flex min-h-9 flex-1 items-center rounded-lg px-3.5 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 sm:flex-none ${
+                  section === id ? 'bg-white/[0.12] text-white' : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'
                 }`}
               >
                 {label}
@@ -302,265 +316,276 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
         </aside>
 
         {/* Content View */}
-        <section className="relative flex min-h-0 flex-col overflow-hidden bg-[#161616]">
-          <header className="relative flex h-[82px] flex-shrink-0 items-center px-6 pr-16 sm:px-10 sm:pr-20">
-            <h2 className="pointer-events-none relative z-10 text-2xl font-bold text-white">{sectionTitle}</h2>
+        <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#161616]">
+          <header className="relative flex h-16 flex-shrink-0 items-center px-6 pr-36 sm:px-10">
+            <h2 className="text-xl font-bold text-white">{sectionTitle}</h2>
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 sm:px-10">
             {section === 'general' && (
               <div className="max-w-[680px]">
-                <div className="space-y-5">
-                  <label className="flex cursor-pointer items-center gap-3 text-[15px] text-gray-300">
-                    <input
-                      type="checkbox"
+                {/* Overlay & Cloud */}
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Features</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="DeadSteam overlay"
+                    description="Enable the DeadSteam in-game overlay and shortcuts while playing."
+                  >
+                    <ToggleSwitch
+                      label="DeadSteam overlay"
                       checked={overlayEnabled}
-                      onChange={(event) =>
-                        persistBoolean(`deadsteam:overlay:${game.appId}`, setOverlayEnabled, event.target.checked)
-                      }
-                      className="h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      onChange={(val) => persistBoolean(`deadsteam:overlay:${game.appId}`, setOverlayEnabled, val)}
                     />
-                    <span>Enable the DeadSteam Overlay while in-game</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-3 text-[15px] text-gray-300">
-                    <input
-                      type="checkbox"
+                  </ManageOptionRow>
+                  <ManageOptionRow
+                    title="Cloud save synchronization"
+                    description="Keep game saves and player progress synchronized with the DeadSteam Cloud."
+                    last
+                  >
+                    <ToggleSwitch
+                      label="Cloud save synchronization"
                       checked={cloudSavesEnabled}
-                      onChange={(event) =>
-                        persistBoolean(`deadsteam:cloud-saves:${game.appId}`, setCloudSavesEnabled, event.target.checked)
-                      }
-                      className="h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      onChange={(val) => persistBoolean(`deadsteam:cloud-saves:${game.appId}`, setCloudSavesEnabled, val)}
                     />
-                    <span>Keep game saves in the DeadSteam Cloud</span>
-                  </label>
+                  </ManageOptionRow>
                 </div>
 
-                <div className="my-7 h-px w-full bg-white/[0.08]" />
-                <label className="block">
-                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">Launch Options</span>
-                  <span className="mt-3 block text-sm leading-relaxed text-gray-500">
-                    Advanced users may choose to enter modifications to their launch options.
-                  </span>
-                  <input
-                    type="text"
-                    value={launchOptions}
-                    onChange={(event) => setLaunchOptions(event.target.value)}
-                    onBlur={saveLaunchOptions}
-                    placeholder="e.g. -novid -console"
-                    aria-label={`${game.title} launch options`}
-                    className="mt-4 h-[54px] w-full rounded-lg border border-white/[0.1] bg-black/45 px-3 text-[15px] text-gray-200 outline-none transition-colors placeholder:text-gray-500 focus:border-white/25 focus:ring-1 focus:ring-white/20"
-                  />
-                </label>
+                {/* Launch options */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Launch options</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Custom launch arguments"
+                    description="Advanced users may enter modifications or custom command line flags."
+                    last
+                  >
+                    <input
+                      type="text"
+                      value={launchOptions}
+                      onChange={(event) => setLaunchOptions(event.target.value)}
+                      onBlur={saveLaunchOptions}
+                      placeholder="e.g. -novid -console"
+                      aria-label={`${game.title} launch options`}
+                      className="h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 sm:w-64"
+                    />
+                  </ManageOptionRow>
+                </div>
               </div>
             )}
 
             {section === 'updates' && (
               <div className="max-w-[680px]">
-                <p className="text-sm text-gray-400">Choose how this game should receive updates.</p>
-                <label className="mt-6 flex cursor-pointer items-start gap-3 text-[15px] text-gray-300">
-                  <input
-                    type="checkbox"
-                    checked={autoUpdate}
-                    onChange={(event) => persistBoolean(updateKey, setAutoUpdate, event.target.checked)}
-                    className="mt-0.5 h-[21px] w-[21px] flex-shrink-0 cursor-pointer accent-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                  />
-                  <span>
-                    Keep this game updated
-                    <span className="mt-1 block text-sm text-gray-500">
-                      Automatically keep the game up to date when update support is available.
-                    </span>
-                  </span>
-                </label>
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Automatic updates</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Keep this game updated"
+                    description="Automatically check for and deploy game updates when new releases are available."
+                    last
+                  >
+                    <ToggleSwitch
+                      label="Keep this game updated"
+                      checked={autoUpdate}
+                      onChange={(val) => persistBoolean(updateKey, setAutoUpdate, val)}
+                    />
+                  </ManageOptionRow>
+                </div>
 
-                <div className="my-7 h-px w-full bg-white/[0.08]" />
-                <div>
-                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
-                    Troubleshooting
-                  </span>
-                  <p className="mt-2 text-xs leading-relaxed text-gray-400">
-                    If updates stop or fail with <span className="font-mono text-gray-200">Content Encrypted</span>, visit the{' '}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Troubleshooting</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Staging cache & content encrypted errors"
+                    description="If downloads freeze or fail with Content Encrypted, visit Installed Files to flush staging data and resync manifests."
+                    last
+                  >
                     <button
                       type="button"
                       onClick={() => setSection('installed_files')}
-                      className="text-white underline transition-colors hover:text-gray-200"
+                      className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
                     >
-                      Installed Files
-                    </button>{' '}
-                    tab to flush corrupted staging data and repair manifests.
-                  </p>
+                      Go to Installed files
+                    </button>
+                  </ManageOptionRow>
                 </div>
               </div>
             )}
 
             {section === 'installed_files' && (
               <div className="max-w-[680px]">
-                <p className="text-sm leading-relaxed text-gray-400">
-                  Review local game files and manage download health.
-                </p>
-
-                <div className="my-6 h-px w-full bg-white/[0.08]" />
-
-                {/* Local Installation Directory */}
-                <div>
-                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
-                    Local Files
-                  </span>
-                  <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.08] bg-black/40 p-4">
-                    <div>
-                      <p className="text-sm font-medium text-white">Installation Directory</p>
-                      <p className="mt-1 text-xs text-gray-400">
-                        Open the local folder containing this game's installation files.
-                      </p>
-                    </div>
+                {/* Local files */}
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Local files</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Installation folder"
+                    description="Open the local folder on disk containing this game's installed files."
+                    last
+                  >
                     <button
                       type="button"
                       onClick={handleOpenGameFolder}
-                      className="inline-flex h-9 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
                     >
-                      <FolderOpen size={14} />
-                      <span>Browse Files</span>
+                      <FolderOpen size={13} />
+                      <span>Browse files</span>
                     </button>
-                  </div>
+                  </ManageOptionRow>
                 </div>
 
-                <div className="my-6 h-px w-full bg-white/[0.08]" />
+                {/* Download health */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Download health</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Flush staging cache & resync manifests"
+                    description="Purge corrupted steamapps/downloading files and re-sync depot manifests across all Steam library folders."
+                    last
+                  >
+                    <button
+                      type="button"
+                      onClick={handleRepairDownload}
+                      disabled={repairLoading}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {repairLoading ? (
+                        <>
+                          <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                          <span>Repairing…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Wrench size={13} />
+                          <span>Repair download</span>
+                        </>
+                      )}
+                    </button>
+                  </ManageOptionRow>
+                </div>
 
-                {/* Download Health / Fix Content Encrypted */}
-                <div>
-                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
-                    Download Health
-                  </span>
-
-                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-white">
-                          Flush Staging Cache & Resync Manifests
-                        </p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                          If Steam halts with <span className="font-mono text-gray-200">Content Encrypted</span> or a download stalls in staging, flush corrupted chunks and re-sync depot manifests across all Steam library folders.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleRepairDownload}
-                        disabled={repairLoading}
-                        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        {repairLoading ? (
-                          <>
-                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
-                            <span>Repairing…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Wrench size={14} />
-                            <span>Repair Download</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Repair Feedback Message */}
-                    {repairMessage.text && (
-                      <div
-                        className={`mt-4 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
-                          repairMessage.type === 'error'
-                            ? 'border-red-400/20 bg-red-500/10 text-red-200'
-                            : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
-                        }`}
-                      >
-                        {repairMessage.type === 'error' ? (
-                          <ShieldAlert size={15} className="shrink-0 text-red-300" />
-                        ) : (
-                          <CheckCircle2 size={15} className="shrink-0 text-emerald-300" />
-                        )}
-                        <span>{repairMessage.text}</span>
-                      </div>
+                {/* Repair message feedback */}
+                {repairMessage.text && (
+                  <div
+                    className={`mt-2.5 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                      repairMessage.type === 'error'
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    {repairMessage.type === 'error' ? (
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
                     )}
+                    <span>{repairMessage.text}</span>
                   </div>
-                </div>
+                )}
 
-                <div className="my-6 h-px w-full bg-white/[0.08]" />
-
-                {/* Alternative Installation */}
-                <div>
-                  <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
-                    Alternative Installation
-                  </span>
-                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
-                    <p className="text-sm font-medium text-white">Unresolvable Steam Manifest Errors?</p>
-                    <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                      When a game update changes online manifests on Steam and cannot be unlocked through the Steam client, switch to Direct Download to install a complete, pre-verified release directly into your library.
-                    </p>
-                  </div>
+                {/* Alternative installation */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Alternative installation</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Direct download fallback"
+                    description="When game updates alter online Steam manifests or trigger unresolvable DRM blocks, switch to Direct Download for a complete pre-verified build."
+                    last
+                  >
+                    <span className="rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-gray-400">
+                      Available via Search
+                    </span>
+                  </ManageOptionRow>
                 </div>
               </div>
             )}
 
             {section === 'bypass' && (
               <div className="max-w-[680px]">
-                <p className="text-sm leading-relaxed text-gray-400">
-                  Deploy, re-apply, or manage Steam DRM bypass files for this game installation.
-                </p>
-
-                <div className="my-6 h-px w-full bg-white/[0.08]" />
-
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold uppercase tracking-[0.08em] text-gray-400">
-                      Bypass Status
-                    </span>
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Bypass status</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title={
+                      <div className="flex items-center gap-2">
+                        {checkingBypass ? (
+                          <>
+                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                            <span>Checking local files…</span>
+                          </>
+                        ) : isBypassApplied ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                            <span>Bypass deployed</span>
+                          </>
+                        ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                            <span>Bypass available</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                            <span>No bypass required</span>
+                          </>
+                        )}
+                      </div>
+                    }
+                    description={
+                      isBypassApplied
+                        ? 'The bypass is currently active. If a Steam update verified files and broke launch, you can re-apply below.'
+                        : bypassInfo?.success && bypassInfo?.files?.length > 0
+                        ? `A community bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available to install.`
+                        : `No community bypass package is registered for App ID ${game.appId}.`
+                    }
+                  >
                     <button
                       type="button"
                       onClick={checkBypassState}
                       disabled={checkingBypass || actionLoading}
-                      title="Refresh status"
-                      className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-gray-200 disabled:opacity-40"
+                      title="Refresh bypass status"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
                     >
                       <RefreshCw size={12} className={checkingBypass ? 'animate-spin' : ''} />
                       <span>Refresh</span>
                     </button>
-                  </div>
+                  </ManageOptionRow>
 
-                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/40 p-4">
-                    <div className="flex items-center gap-2.5">
-                      {checkingBypass ? (
-                        <>
-                          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
-                          <span className="text-sm font-medium text-gray-300">Checking local files…</span>
-                        </>
-                      ) : isBypassApplied ? (
-                        <>
-                          <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                          <span className="text-sm font-medium text-white">Bypass Deployed</span>
-                        </>
-                      ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
-                        <>
-                          <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                          <span className="text-sm font-medium text-white">Bypass Available</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
-                          <span className="text-sm font-medium text-gray-400">No Bypass Required / Available</span>
-                        </>
+                  {/* Actions row */}
+                  <ManageOptionRow
+                    title="Manage bypass package"
+                    description="Download and deploy steam_api DLL hooks or community emulator files into the local game folder."
+                    last
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplyBypass}
+                        disabled={actionLoading || checkingBypass}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {actionLoading ? (
+                          <>
+                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                            <span>Applying…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download size={13} />
+                            <span>{isBypassApplied ? 'Re-apply bypass' : 'Apply bypass'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isBypassApplied && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveBypass}
+                          disabled={actionLoading || checkingBypass}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={13} />
+                          <span>Remove bypass</span>
+                        </button>
                       )}
                     </div>
-
-                    <p className="mt-2.5 text-xs leading-relaxed text-gray-400">
-                      {isBypassApplied
-                        ? 'The bypass is currently applied to the local game directory. If Steam verified or updated game files and broke launch, you can re-apply the bypass below.'
-                        : bypassInfo?.success && bypassInfo?.files?.length > 0
-                        ? `A community bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available to download and install.`
-                        : `No community bypass package is registered for App ID ${game.appId}.`}
-                    </p>
-                  </div>
+                  </ManageOptionRow>
                 </div>
 
-                {/* Progress during download / extraction */}
+                {/* Progress bar */}
                 {actionLoading && (
-                  <div className="mt-4 rounded-lg border border-white/[0.08] bg-black/40 p-4">
+                  <div className="mt-3 overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] p-3.5">
                     <div className="flex items-center justify-between text-xs text-gray-300">
                       <span className="truncate pr-3">{actionProgress?.message || 'Processing bypass deployment…'}</span>
                       <span className="font-mono text-gray-400">
@@ -581,59 +606,35 @@ export const ManageGameWindow = ({ game, backendApiUrl }) => {
                 {/* Status Message */}
                 {actionMessage.text && (
                   <div
-                    className={`mt-4 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                    className={`mt-3 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
                       actionMessage.type === 'error'
                         ? 'border-red-400/20 bg-red-500/10 text-red-200'
                         : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
                     }`}
                   >
                     {actionMessage.type === 'error' ? (
-                      <ShieldAlert size={15} className="shrink-0 text-red-300" />
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
                     ) : (
-                      <CheckCircle2 size={15} className="shrink-0 text-emerald-300" />
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
                     )}
                     <span>{actionMessage.text}</span>
                   </div>
                 )}
-
-                {/* Action Buttons */}
-                <div className="mt-6 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleApplyBypass}
-                    disabled={actionLoading || checkingBypass}
-                    className="inline-flex h-9 items-center gap-2 rounded-md bg-white/[0.12] px-4 text-sm font-medium text-white transition-colors hover:bg-white/[0.2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {actionLoading ? (
-                      <>
-                        <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
-                        <span>Applying…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download size={14} />
-                        <span>{isBypassApplied ? 'Re-apply Game Bypass' : 'Apply Game Bypass'}</span>
-                      </>
-                    )}
-                  </button>
-
-                  {isBypassApplied && (
-                    <button
-                      type="button"
-                      onClick={handleRemoveBypass}
-                      disabled={actionLoading || checkingBypass}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-white/[0.1] bg-transparent px-4 text-sm font-medium text-gray-300 transition-colors hover:border-red-400/30 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Trash2 size={14} />
-                      <span>Remove Bypass</span>
-                    </button>
-                  )}
-                </div>
               </div>
             )}
           </div>
         </section>
       </section>
+
+      {/* Window resize handles */}
+      {!isMaximized && RESIZE_HANDLES.map(({ direction, edge }) => (
+        <div
+          key={direction}
+          aria-hidden="true"
+          className={`window-resize-handle window-resize-${edge}`}
+          onPointerDown={(event) => startWindowResize(event, direction)}
+        />
+      ))}
     </main>
   );
 };
