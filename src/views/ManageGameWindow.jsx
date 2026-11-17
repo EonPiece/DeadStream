@@ -294,19 +294,19 @@ export const ManageGameWindow = ({ game }) => {
         </button>
       </div>
 
-      <section className="relative z-10 grid h-full w-full min-h-0 grid-cols-1 overflow-hidden bg-[#161616] sm:grid-cols-[250px_minmax(0,1fr)]">
+      <section className="relative z-10 grid h-full w-full min-h-0 grid-cols-1 overflow-hidden bg-[#161616] sm:grid-cols-[230px_minmax(0,1fr)]">
         {/* Sidebar */}
-        <aside className="min-h-0 overflow-y-auto border-r border-white/[0.06] bg-[#232426] px-4 pb-5 pt-7 sm:px-4 sm:pt-8" aria-label="Game properties sidebar">
-          <h1 className="mb-6 break-words px-3 text-lg font-bold leading-snug text-white">{game.title}</h1>
-          <nav aria-label="Game properties sections" className="flex gap-1 sm:flex-col">
+        <aside className="min-h-0 overflow-y-auto border-r border-white/[0.06] bg-[#2F3030] px-3.5 pb-5 pt-7 sm:px-3.5 sm:pt-8" aria-label="Game properties sidebar">
+          <h1 className="mb-5 break-words px-3 text-lg font-bold leading-snug text-white">{game.title}</h1>
+          <nav aria-label="Game properties sections" className="flex flex-col gap-1">
             {navItems.map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
                 aria-current={section === id ? 'page' : undefined}
                 onClick={() => setSection(id)}
-                className={`flex min-h-9 flex-1 items-center rounded-lg px-3.5 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 sm:flex-none ${
-                  section === id ? 'bg-white/[0.12] text-white' : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'
+                className={`flex h-7 flex-1 items-center rounded-md px-3 text-left text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 sm:flex-none ${
+                  section === id ? 'bg-white/[0.14] text-white' : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 {label}
