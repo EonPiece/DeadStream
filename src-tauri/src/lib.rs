@@ -1734,6 +1734,48 @@ async fn install_game_fix_files(
 }
 
 #[tauri::command]
+async fn check_online_fix(game_title: String) -> Result<game_bypasses::OnlineFixInfo, String> {
+    game_bypasses::check_online_fix_impl(game_title).await
+}
+
+#[tauri::command]
+async fn is_online_fix_applied(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::is_online_fix_applied_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Check Online-Fix status failed: {e}"))?
+}
+
+#[tauri::command]
+async fn install_online_fix(
+    app: AppHandle,
+    app_id: u32,
+    game_title: String,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<game_bypasses::GameBypassInstallReceipt, String> {
+    game_bypasses::install_online_fix_impl(app, app_id, game_title, steam_folder, custom_target_folder).await
+}
+
+#[tauri::command]
+async fn remove_online_fix(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::remove_online_fix_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Remove Online-Fix failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_lua_game_cards(
     steam_folder: Option<String>,
 ) -> Result<Vec<installer::LuaGameCardItem>, String> {
@@ -1907,6 +1949,10 @@ pub fn run() {
             install_game_bypass,
             install_game_bypass_files,
             install_game_fix_files,
+            check_online_fix,
+            is_online_fix_applied,
+            install_online_fix,
+            remove_online_fix,
             launch_game,
             stop_game,
             get_running_game_ids,

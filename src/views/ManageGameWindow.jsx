@@ -1,11 +1,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { X, Minus, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download, FolderOpen, Wrench } from 'lucide-react';
+import {
+  X,
+  Minus,
+  ShieldAlert,
+  CheckCircle2,
+  RefreshCw,
+  Trash2,
+  Download,
+  FolderOpen,
+  Wrench,
+  Globe,
+  ExternalLink,
+} from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { loadBooleanPreference, loadCustomSteamFolder } from '../lib/preferences';
+import { loadCustomSteamFolder } from '../lib/preferences';
 import { getDirectGamePath } from '../lib/directGames';
-import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 import { RESIZE_HANDLES } from '../hooks/useAppSettings';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
 
@@ -22,11 +33,9 @@ const ManageOptionRow = ({ title, description, children, last = false }) => (
 export const ManageGameWindow = ({ game }) => {
   const [section, setSection] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('section');
-    return requested === 'updates' || requested === 'bypass' || requested === 'installed_files' ? requested : 'general';
+    return requested === 'bypass' || requested === 'installed_files' ? requested : 'general';
   });
 
-  const updateKey = `deadsteam:auto-update:${game.appId}`;
-  const [autoUpdate, setAutoUpdate] = useState(() => loadBooleanPreference(updateKey, true));
   const [isMaximized, setIsMaximized] = useState(false);
   const [launchOptions, setLaunchOptions] = useState(() => {
     try {
@@ -36,7 +45,11 @@ export const ManageGameWindow = ({ game }) => {
     }
   });
 
-  // Bypass state
+  // Desktop shortcut state
+  const [shortcutState, setShortcutState] = useState('');
+  const [shortcutFeedback, setShortcutFeedback] = useState({ text: '', isError: false });
+
+  // Community Bypass state
   const [isBypassApplied, setIsBypassApplied] = useState(false);
   const [bypassInfo, setBypassInfo] = useState(null);
   const [checkingBypass, setCheckingBypass] = useState(true);
@@ -44,9 +57,41 @@ export const ManageGameWindow = ({ game }) => {
   const [actionProgress, setActionProgress] = useState(null);
   const [actionMessage, setActionMessage] = useState({ type: '', text: '' });
 
+  // Online-Fix state
+  const [isOnlineFixApplied, setIsOnlineFixApplied] = useState(false);
+  const [onlineFixInfo, setOnlineFixInfo] = useState(null);
+  const [checkingOnlineFix, setCheckingOnlineFix] = useState(true);
+  const [onlineFixLoading, setOnlineFixLoading] = useState(false);
+  const [onlineFixMessage, setOnlineFixMessage] = useState({ type: '', text: '' });
+
   // Download Health & Repair state
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairMessage, setRepairMessage] = useState({ type: '', text: '' });
+
+  const handleCreateShortcut = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setShortcutState('creating');
+    setShortcutFeedback({ text: '', isError: false });
+    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      await invoke('create_game_desktop_shortcut', {
+        appId: Number(game.appId),
+        gameName: game.title || game.name || '',
+        steamFolder,
+        customTargetFolder,
+      });
+      setShortcutFeedback({ text: 'Desktop shortcut created successfully!', isError: false });
+      setTimeout(() => setShortcutFeedback({ text: '', isError: false }), 4000);
+    } catch (err) {
+      setShortcutFeedback({
+        text: String(err?.message || err || 'Failed to create desktop shortcut.'),
+        isError: true,
+      });
+    } finally {
+      setShortcutState('');
+    }
+  };
 
   const handleRepairDownload = async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -105,11 +150,37 @@ export const ManageGameWindow = ({ game }) => {
     }
   }, [game?.appId]);
 
+  const checkOnlineFixState = useCallback(async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setCheckingOnlineFix(true);
+    setOnlineFixMessage({ type: '', text: '' });
+    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    const gameTitle = game.title || game.name || '';
+    try {
+      const [applied, info] = await Promise.all([
+        invoke('is_online_fix_applied', {
+          appId: Number(game.appId),
+          steamFolder,
+          customTargetFolder,
+        }).catch(() => false),
+        invoke('check_online_fix', { gameTitle }).catch(() => null),
+      ]);
+      setIsOnlineFixApplied(Boolean(applied));
+      setOnlineFixInfo(info);
+    } catch {
+      setIsOnlineFixApplied(false);
+    } finally {
+      setCheckingOnlineFix(false);
+    }
+  }, [game?.appId, game?.title, game?.name]);
+
   useEffect(() => {
     checkBypassState();
-  }, [checkBypassState]);
+    checkOnlineFixState();
+  }, [checkBypassState, checkOnlineFixState]);
 
-  // Listen for real-time progress events during bypass installation
+  // Real-time progress events during bypass or online-fix operations
   useEffect(() => {
     let unlisten;
     if (window.__TAURI_INTERNALS__) {
@@ -187,6 +258,66 @@ export const ManageGameWindow = ({ game }) => {
     }
   };
 
+  const handleApplyOnlineFix = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setOnlineFixLoading(true);
+    setOnlineFixMessage({ type: '', text: '' });
+    setActionProgress(null);
+    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    const gameTitle = game.title || game.name || '';
+    try {
+      const receipt = await invoke('install_online_fix', {
+        appId: Number(game.appId),
+        gameTitle,
+        steamFolder,
+        customTargetFolder,
+      });
+      setIsOnlineFixApplied(true);
+      setOnlineFixMessage({
+        type: 'success',
+        text: receipt?.message || 'Online-Fix applied successfully.',
+      });
+    } catch (err) {
+      setOnlineFixMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to apply Online-Fix.'),
+      });
+    } finally {
+      setOnlineFixLoading(false);
+      checkOnlineFixState();
+    }
+  };
+
+  const handleRemoveOnlineFix = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setOnlineFixLoading(true);
+    setOnlineFixMessage({ type: '', text: '' });
+    setActionProgress(null);
+    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      const msg = await invoke('remove_online_fix', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      });
+      setIsOnlineFixApplied(false);
+      setOnlineFixMessage({
+        type: 'success',
+        text: msg || 'Online-Fix removed and original files restored.',
+      });
+    } catch (err) {
+      setOnlineFixMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to remove Online-Fix.'),
+      });
+    } finally {
+      setOnlineFixLoading(false);
+      checkOnlineFixState();
+    }
+  };
+
   useEffect(() => {
     const appWindow = getCurrentWindow();
     let active = true;
@@ -217,13 +348,6 @@ export const ManageGameWindow = ({ game }) => {
     };
   }, []);
 
-  const persistBoolean = (key, setter, enabled) => {
-    setter(enabled);
-    try {
-      window.localStorage.setItem(key, String(enabled));
-    } catch {}
-  };
-
   const saveLaunchOptions = () => {
     try {
       window.localStorage.setItem(`deadsteam:launch-options:${game.appId}`, launchOptions);
@@ -241,18 +365,17 @@ export const ManageGameWindow = ({ game }) => {
     }
   }, [isMaximized]);
 
+  // 3 genuine, fully functional sections
   const navItems = [
     { id: 'general', label: 'General' },
-    { id: 'updates', label: 'Updates' },
     { id: 'installed_files', label: 'Installed files' },
-    { id: 'bypass', label: 'Game bypass' },
+    { id: 'bypass', label: 'Bypasses' },
   ];
 
   const sectionTitle = navItems.find((item) => item.id === section)?.label || 'General';
 
   const navRef = useRef(null);
   const generalRef = useRef(null);
-  const updatesRef = useRef(null);
   const installedFilesRef = useRef(null);
   const bypassRef = useRef(null);
 
@@ -260,11 +383,11 @@ export const ManageGameWindow = ({ game }) => {
   const hover = useFluidHover(navRef, { skipIndex: activeIndex >= 0 ? activeIndex : null });
 
   useRegisterFluidHoverItem(hover.registerItem, 0, generalRef);
-  useRegisterFluidHoverItem(hover.registerItem, 1, updatesRef);
-  useRegisterFluidHoverItem(hover.registerItem, 2, installedFilesRef);
-  useRegisterFluidHoverItem(hover.registerItem, 3, bypassRef);
+  useRegisterFluidHoverItem(hover.registerItem, 1, installedFilesRef);
+  useRegisterFluidHoverItem(hover.registerItem, 2, bypassRef);
 
-  const itemRefs = [generalRef, updatesRef, installedFilesRef, bypassRef];
+  const itemRefs = [generalRef, installedFilesRef, bypassRef];
+  const isBusy = actionLoading || onlineFixLoading;
 
   return (
     <main className="manage-game-window relative flex h-screen w-screen overflow-hidden bg-[#161616] text-gray-200 select-none">
@@ -331,14 +454,15 @@ export const ManageGameWindow = ({ game }) => {
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 sm:px-10">
+            {/* GENERAL TAB */}
             {section === 'general' && (
               <div className="max-w-[680px]">
                 {/* Launch options */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Launch options</h3>
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Launch parameters</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
                     title="Custom launch arguments"
-                    description="Advanced users may enter modifications or custom command line flags."
+                    description="Specify command line parameters passed directly to the game executable upon launch."
                     last
                   >
                     <input
@@ -352,45 +476,47 @@ export const ManageGameWindow = ({ game }) => {
                     />
                   </ManageOptionRow>
                 </div>
-              </div>
-            )}
 
-            {section === 'updates' && (
-              <div className="max-w-[680px]">
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Automatic updates</h3>
+                {/* Shortcuts & integration */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Desktop integration</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
-                    title="Keep this game updated"
-                    description="Automatically check for and deploy game updates when new releases are available."
-                    last
-                  >
-                    <ToggleSwitch
-                      label="Keep this game updated"
-                      checked={autoUpdate}
-                      onChange={(val) => persistBoolean(updateKey, setAutoUpdate, val)}
-                    />
-                  </ManageOptionRow>
-                </div>
-
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Troubleshooting</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  <ManageOptionRow
-                    title="Staging cache & content encrypted errors"
-                    description="If downloads freeze or fail with Content Encrypted, visit Installed Files to flush staging data and resync manifests."
+                    title="Create desktop shortcut"
+                    description="Place a native Windows shortcut on your desktop that launches this game directly."
                     last
                   >
                     <button
                       type="button"
-                      onClick={() => setSection('installed_files')}
-                      className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                      onClick={handleCreateShortcut}
+                      disabled={Boolean(shortcutState)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
                     >
-                      Go to Installed files
+                      <ExternalLink size={13} />
+                      <span>{shortcutState === 'creating' ? 'Creating…' : 'Create shortcut'}</span>
                     </button>
                   </ManageOptionRow>
                 </div>
+
+                {shortcutFeedback.text && (
+                  <div
+                    className={`mt-2.5 flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                      shortcutFeedback.isError
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    {shortcutFeedback.isError ? (
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
+                    )}
+                    <span>{shortcutFeedback.text}</span>
+                  </div>
+                )}
               </div>
             )}
 
+            {/* INSTALLED FILES TAB */}
             {section === 'installed_files' && (
               <div className="max-w-[680px]">
                 {/* Local files */}
@@ -398,7 +524,7 @@ export const ManageGameWindow = ({ game }) => {
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
                     title="Installation folder"
-                    description="Open the local folder on disk containing this game's installed files."
+                    description="Open the local directory on disk containing this game's installed files and executables."
                     last
                   >
                     <button
@@ -458,26 +584,14 @@ export const ManageGameWindow = ({ game }) => {
                     <span>{repairMessage.text}</span>
                   </div>
                 )}
-
-                {/* Alternative installation */}
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Alternative installation</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  <ManageOptionRow
-                    title="Direct download fallback"
-                    description="When game updates alter online Steam manifests or trigger unresolvable DRM blocks, switch to Direct Download for a complete pre-verified build."
-                    last
-                  >
-                    <span className="rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-gray-400">
-                      Available via Search
-                    </span>
-                  </ManageOptionRow>
-                </div>
               </div>
             )}
 
+            {/* BYPASSES & FIXES TAB */}
             {section === 'bypass' && (
               <div className="max-w-[680px]">
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Bypass status</h3>
+                {/* 1. Community DRM Bypass (Singleplayer) */}
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Offline DRM bypass</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
                     title={
@@ -490,33 +604,33 @@ export const ManageGameWindow = ({ game }) => {
                         ) : isBypassApplied ? (
                           <>
                             <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                            <span>Bypass deployed</span>
+                            <span className="text-emerald-400">Bypass deployed</span>
                           </>
                         ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
                           <>
                             <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                            <span>Bypass available</span>
+                            <span className="text-sky-400">Bypass package available</span>
                           </>
                         ) : (
                           <>
                             <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
-                            <span>No bypass required</span>
+                            <span className="text-gray-400">No bypass required</span>
                           </>
                         )}
                       </div>
                     }
                     description={
                       isBypassApplied
-                        ? 'The bypass is currently active. If a Steam update verified files and broke launch, you can re-apply below.'
+                        ? 'Singleplayer DRM bypass files are deployed in the game directory.'
                         : bypassInfo?.success && bypassInfo?.files?.length > 0
-                        ? `A community bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available to install.`
-                        : `No community bypass package is registered for App ID ${game.appId}.`
+                        ? `A community DRM bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available.`
+                        : `No standalone offline bypass package is registered for App ID ${game.appId}.`
                     }
                   >
                     <button
                       type="button"
                       onClick={checkBypassState}
-                      disabled={checkingBypass || actionLoading}
+                      disabled={checkingBypass || isBusy}
                       title="Refresh bypass status"
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
                     >
@@ -525,17 +639,16 @@ export const ManageGameWindow = ({ game }) => {
                     </button>
                   </ManageOptionRow>
 
-                  {/* Actions row */}
                   <ManageOptionRow
-                    title="Manage bypass package"
-                    description="Download and deploy steam_api DLL hooks or community emulator files into the local game folder."
+                    title="Deploy offline bypass"
+                    description="Install emulator hooks (steam_api DLLs) into the game folder for singleplayer DRM bypass."
                     last
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleApplyBypass}
-                        disabled={actionLoading || checkingBypass}
+                        disabled={isBusy || checkingBypass}
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {actionLoading ? (
@@ -555,22 +668,113 @@ export const ManageGameWindow = ({ game }) => {
                         <button
                           type="button"
                           onClick={handleRemoveBypass}
-                          disabled={actionLoading || checkingBypass}
+                          disabled={isBusy || checkingBypass}
                           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Trash2 size={13} />
-                          <span>Remove bypass</span>
+                          <span>Remove</span>
                         </button>
                       )}
                     </div>
                   </ManageOptionRow>
                 </div>
 
-                {/* Progress bar */}
-                {actionLoading && (
+                {/* 2. Online-Fix Multiplayer */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Online multiplayer fix</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title={
+                      <div className="flex items-center gap-2">
+                        {checkingOnlineFix ? (
+                          <>
+                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                            <span>Checking Online-Fix hosters…</span>
+                          </>
+                        ) : isOnlineFixApplied ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                            <span className="text-emerald-400">Online-Fix active (multiplayer enabled)</span>
+                          </>
+                        ) : onlineFixInfo?.hasFix ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                            <span className="text-sky-400">
+                              Online-Fix available{onlineFixInfo?.version ? ` (${onlineFixInfo.version})` : ''}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                            <span className="text-gray-400">No Online-Fix repair pack available</span>
+                          </>
+                        )}
+                      </div>
+                    }
+                    description={
+                      isOnlineFixApplied
+                        ? 'Online-Fix emulator is active in this game folder. Multiplayer is routed via Steam / Spacewar (AppID 480).'
+                        : onlineFixInfo?.hasFix
+                        ? `Multiplayer repair package (${onlineFixInfo?.rawFileName || 'Repair_Steam.rar'}) is available to install.`
+                        : `No Online-Fix repair pack is registered for "${game.title}".`
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={checkOnlineFixState}
+                      disabled={checkingOnlineFix || isBusy}
+                      title="Refresh Online-Fix status"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                    >
+                      <RefreshCw size={12} className={checkingOnlineFix ? 'animate-spin' : ''} />
+                      <span>Refresh</span>
+                    </button>
+                  </ManageOptionRow>
+
+                  <ManageOptionRow
+                    title="Deploy online multiplayer fix"
+                    description="Download and unpack OnlineFix64.dll, SteamOverlay, and Spacewar network hooks directly into the game folder."
+                    last
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplyOnlineFix}
+                        disabled={isBusy || checkingOnlineFix || (!onlineFixInfo?.hasFix && !isOnlineFixApplied)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {onlineFixLoading ? (
+                          <>
+                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                            <span>Applying Online-Fix…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Globe size={13} />
+                            <span>{isOnlineFixApplied ? 'Re-apply Online-Fix' : 'Apply Online-Fix'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isOnlineFixApplied && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveOnlineFix}
+                          disabled={isBusy || checkingOnlineFix}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={13} />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  </ManageOptionRow>
+                </div>
+
+                {/* Progress bar during download/extraction */}
+                {isBusy && (
                   <div className="mt-3 overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] p-3.5">
                     <div className="flex items-center justify-between text-xs text-gray-300">
-                      <span className="truncate pr-3">{actionProgress?.message || 'Processing bypass deployment…'}</span>
+                      <span className="truncate pr-3">{actionProgress?.message || 'Processing package…'}</span>
                       <span className="font-mono text-gray-400">
                         {actionProgress?.percent != null ? `${actionProgress.percent}%` : ''}
                       </span>
@@ -586,7 +790,7 @@ export const ManageGameWindow = ({ game }) => {
                   </div>
                 )}
 
-                {/* Status Message */}
+                {/* Status Messages */}
                 {actionMessage.text && (
                   <div
                     className={`mt-3 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
@@ -601,6 +805,23 @@ export const ManageGameWindow = ({ game }) => {
                       <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
                     )}
                     <span>{actionMessage.text}</span>
+                  </div>
+                )}
+
+                {onlineFixMessage.text && (
+                  <div
+                    className={`mt-3 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                      onlineFixMessage.type === 'error'
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    {onlineFixMessage.type === 'error' ? (
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
+                    )}
+                    <span>{onlineFixMessage.text}</span>
                   </div>
                 )}
               </div>

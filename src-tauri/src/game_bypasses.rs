@@ -42,6 +42,21 @@ pub struct GameBypassInfo {
     pub message: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineFixInfo {
+    pub success: bool,
+    #[serde(default)]
+    pub has_fix: bool,
+    pub name: Option<String>,
+    pub direct_url: Option<String>,
+    pub raw_file_name: Option<String>,
+    pub version: Option<String>,
+    #[serde(default)]
+    pub generic: bool,
+    pub message: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameBypassInstallReceipt {
@@ -951,6 +966,7 @@ fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Res
             .arg("-aoa")
             .arg("-bd")
             .arg("-sccUTF-8")
+            .arg("-ponline-fix.me")
             .arg(format!("-o{}", destination.display()))
             .arg(archive)
             .stdin(Stdio::null()),
@@ -974,6 +990,7 @@ fn backup_existing_archive_files(executable: &Path, archive: &Path, destination:
         .arg("-slt")
         .arg("-sccUTF-8")
         .arg("-bd")
+        .arg("-ponline-fix.me")
         .arg(archive)
         .stdin(Stdio::null())
         .output()
@@ -1012,6 +1029,7 @@ fn validate_archive_listing(
         .arg("-slt")
         .arg("-sccUTF-8")
         .arg("-bd")
+        .arg("-ponline-fix.me")
         .arg(archive)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1341,6 +1359,328 @@ fn process_detail(output: &[u8]) -> Option<String> {
     }
 }
 
+pub const ONLINE_FIX_MARKER_FILE: &str = ".deadsteam_onlinefix";
+
+pub fn write_online_fix_marker(
+    destination: &Path,
+    app_id: u32,
+    game_title: &str,
+    file_name: &str,
+) {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let marker_json = serde_json::json!({
+        "appId": app_id,
+        "gameTitle": game_title,
+        "file": file_name,
+        "appliedAtSecs": now_secs,
+    });
+    let serialized = marker_json.to_string();
+    let _ = fs::write(destination.join(".deadsteam_onlinefix.json"), &serialized);
+    let _ = fs::write(destination.join(ONLINE_FIX_MARKER_FILE), &serialized);
+}
+
+pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, String> {
+    let title = game_title.trim();
+    if title.is_empty() {
+        return Err("A valid game title is required to check for an Online-Fix.".to_owned());
+    }
+
+    let base_url = get_backend_api_url();
+    let base = base_url.trim().trim_end_matches('/');
+    let url = if base.ends_with("/api") {
+        format!("{base}/fix")
+    } else {
+        format!("{base}/api/fix")
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+    let response = client
+        .get(&url)
+        .query(&[("name", title)])
+        .send()
+        .await
+        .map_err(|e| format!("Failed to query Online-Fix API at {url}: {e}"))?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        if let Ok(info) = response.json::<OnlineFixInfo>().await {
+            return Ok(info);
+        }
+        return Ok(OnlineFixInfo {
+            success: false,
+            has_fix: false,
+            name: Some(title.to_string()),
+            direct_url: None,
+            raw_file_name: None,
+            version: None,
+            generic: false,
+            message: Some(format!("No Online-Fix repair pack available for '{title}'.")),
+        });
+    }
+
+    if !status.is_success() {
+        return Err(format!("Online-Fix API returned HTTP {status}"));
+    }
+
+    let info = response
+        .json::<OnlineFixInfo>()
+        .await
+        .map_err(|e| format!("Failed to parse Online-Fix API response: {e}"))?;
+
+    Ok(info)
+}
+
+pub fn is_online_fix_applied_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    if app_id == 0 {
+        return Ok(false);
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
+            Ok(dir) => dir,
+            Err(_) => return Ok(false),
+        },
+    };
+
+    if !target.is_dir() {
+        return Ok(false);
+    }
+
+    let marker = target.join(ONLINE_FIX_MARKER_FILE);
+    let alt_marker = target.join(".deadsteam_onlinefix.json");
+    let of_dll64 = target.join("OnlineFix64.dll");
+    let of_dll = target.join("OnlineFix.dll");
+    let of_ini = target.join("OnlineFix.ini");
+
+    Ok(marker.is_file() || alt_marker.is_file() || of_dll64.is_file() || of_dll.is_file() || of_ini.is_file())
+}
+
+pub async fn install_online_fix_impl(
+    app: AppHandle,
+    app_id: u32,
+    game_title: String,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<GameBypassInstallReceipt, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to install an Online-Fix.".to_owned());
+    }
+
+    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+
+    let fix_info = check_online_fix_impl(game_title.clone()).await?;
+    if !fix_info.success || !fix_info.has_fix || fix_info.direct_url.is_none() {
+        return Err(fix_info.message.unwrap_or_else(|| {
+            format!("No Online-Fix files are available for '{game_title}'.")
+        }));
+    }
+
+    let download_url = fix_info.direct_url.unwrap();
+    let file_name = fix_info.raw_file_name.unwrap_or_else(|| {
+        format!("{}_Repair_Steam.rar", game_title.replace(' ', "_"))
+    });
+
+    let target_folder_path = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
+    };
+
+    let destination = fs::canonicalize(&target_folder_path).map_err(|e| {
+        format!("Could not resolve destination folder '{}': {e}", target_folder_path.display())
+    })?;
+
+    let seven_zip = resolve_bundled_7zip(&app)?;
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(30 * 60))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .build()
+        .map_err(|e| format!("Could not create download client: {e}"))?;
+
+    let archive_path = destination.join(&file_name);
+    let mut cleanup_guard = DownloadCleanupGuard::new(1);
+    cleanup_guard.track(archive_path.clone());
+
+    let download_file_obj = GameBypassFile {
+        name: file_name.clone(),
+        url: download_url,
+        size: None,
+    };
+
+    emit_progress(
+        &app,
+        app_id,
+        "downloading",
+        1,
+        1,
+        &file_name,
+        0,
+        None,
+        0,
+        &format!("Downloading Online-Fix: {file_name}..."),
+    );
+
+    let download_result = download_file(
+        &app,
+        app_id,
+        &client,
+        &download_file_obj,
+        &archive_path,
+        1,
+        1,
+    ).await;
+
+    if let Err(err) = download_result {
+        let _ = cleanup_guard.cleanup_all();
+        emit_progress(&app, app_id, "error", 1, 1, &file_name, 0, None, 0, &err);
+        return Err(format!("Could not download Online-Fix '{file_name}': {err}"));
+    }
+
+    emit_progress(
+        &app,
+        app_id,
+        "extracting",
+        1,
+        1,
+        &file_name,
+        0,
+        None,
+        100,
+        "Extracting Online-Fix multiplayer files...",
+    );
+
+    let destination_for_extract = destination.clone();
+    let archive_path_for_extract = archive_path.clone();
+    let seven_zip_path = seven_zip.clone();
+
+    let extraction = tauri::async_runtime::spawn_blocking(move || {
+        extract_archive(&seven_zip_path, &archive_path_for_extract, &destination_for_extract)
+    })
+    .await
+    .map_err(|e| format!("Extraction task failed: {e}"))?;
+
+    if let Err(err) = extraction {
+        let _ = cleanup_guard.cleanup_all();
+        emit_progress(&app, app_id, "error", 1, 1, &file_name, 0, None, 0, &err);
+        return Err(format!("Failed to extract Online-Fix '{file_name}': {err}"));
+    }
+
+    write_online_fix_marker(&destination, app_id, &game_title, &file_name);
+
+    let _ = cleanup_guard.cleanup_all();
+
+    emit_progress(
+        &app,
+        app_id,
+        "complete",
+        1,
+        1,
+        &file_name,
+        0,
+        None,
+        100,
+        "Online-Fix installed successfully!",
+    );
+
+    Ok(GameBypassInstallReceipt {
+        app_id,
+        target_folder: destination.to_string_lossy().into_owned(),
+        downloaded_file_count: 1,
+        extracted_archives: vec![file_name],
+        kept_loose_file_count: 0,
+        deleted_archive_file_count: 1,
+        message: format!("Online-Fix applied successfully for '{game_title}'."),
+    })
+}
+
+pub fn remove_online_fix_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to remove an Online-Fix.".to_owned());
+    }
+
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
+    };
+
+    if !target.is_dir() {
+        return Err(format!("Destination folder does not exist: {}", target.display()));
+    }
+
+    let backup_dir = target.join(".deadsteam_backup");
+    let mut restored = 0;
+    if backup_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&backup_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let file_name = path.file_name().unwrap_or_default();
+                let dest_file = target.join(file_name);
+                if path.is_file() {
+                    if fs::copy(&path, &dest_file).is_ok() {
+                        restored += 1;
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+
+    let files_to_clean = [
+        "OnlineFix64.dll",
+        "OnlineFix.dll",
+        "SteamOverlay64.dll",
+        "SteamOverlay.dll",
+        "winmm.dll",
+        "OnlineFix.ini",
+        "OnlineFix.url",
+        "dlllist.txt",
+        ONLINE_FIX_MARKER_FILE,
+        ".deadsteam_onlinefix.json",
+    ];
+
+    for name in files_to_clean {
+        let path = target.join(name);
+        if path.is_file() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    Ok(format!(
+        "Online-Fix removed for App ID {app_id} (restored {restored} original file(s))."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1495,5 +1835,47 @@ mod tests {
                 assert!(info.files[0].name.ends_with(".zip"));
             }
         });
+    }
+
+    #[test]
+    fn test_online_fix_marker_lifecycle() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_of_marker_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let folder_str = temp_dir.to_str().unwrap().to_string();
+
+        // 1. Initially no marker file or DLLs -> returns false
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 2. Write marker
+        write_online_fix_marker(&temp_dir, 1966720, "Lethal Company", "Lethal_Company_Fix_Repair_Steam.rar");
+
+        // 3. Now marker exists -> returns true
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), true);
+
+        // 4. Verify marker contents
+        let marker_file = temp_dir.join(ONLINE_FIX_MARKER_FILE);
+        assert!(marker_file.is_file());
+        let content: serde_json::Value = serde_json::from_str(&fs::read_to_string(&marker_file).unwrap()).unwrap();
+        assert_eq!(content["appId"], 1966720);
+        assert_eq!(content["gameTitle"], "Lethal Company");
+        assert_eq!(content["file"], "Lethal_Company_Fix_Repair_Steam.rar");
+
+        // 5. Test removal cleans marker
+        let remove_res = remove_online_fix_sync(1966720, None, Some(folder_str.clone()));
+        assert!(remove_res.is_ok());
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 6. Test detection by presence of OnlineFix64.dll
+        let dummy_dll = temp_dir.join("OnlineFix64.dll");
+        fs::write(&dummy_dll, b"dummy dll").unwrap();
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), true);
+
+        let remove_res2 = remove_online_fix_sync(1966720, None, Some(folder_str.clone()));
+        assert!(remove_res2.is_ok());
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str)).unwrap(), false);
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
