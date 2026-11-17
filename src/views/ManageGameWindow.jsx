@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Square, X, Minus, Copy, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download, FolderOpen, Wrench } from 'lucide-react';
+import { X, Minus, ShieldAlert, CheckCircle2, RefreshCw, Trash2, Download, FolderOpen, Wrench } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -231,16 +231,6 @@ export const ManageGameWindow = ({ game }) => {
     } catch {}
   };
 
-  const toggleMaximize = async () => {
-    try {
-      const appWindow = getCurrentWindow();
-      await appWindow.toggleMaximize();
-      setIsMaximized(await appWindow.isMaximized());
-    } catch (error) {
-      console.error('Unable to toggle properties window state:', error);
-    }
-  };
-
   const startWindowResize = useCallback(async (event, direction) => {
     if (event.button !== 0 || isMaximized) return;
     event.preventDefault();
@@ -264,7 +254,7 @@ export const ManageGameWindow = ({ game }) => {
   return (
     <main className="manage-game-window relative flex h-screen w-screen overflow-hidden bg-[#161616] text-gray-200 select-none">
       {/* Titlebar drag region */}
-      <div data-tauri-drag-region onDoubleClick={toggleMaximize} aria-hidden="true" className="absolute inset-x-0 top-0 z-20 h-10 cursor-move" />
+      <div data-tauri-drag-region aria-hidden="true" className="absolute inset-x-0 top-0 z-20 h-10 cursor-move" />
 
       {/* Window Controls */}
       <div className="absolute right-0 top-0 z-30 flex h-10 items-center">
@@ -275,14 +265,6 @@ export const ManageGameWindow = ({ game }) => {
           className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
         >
           <Minus size={14} strokeWidth={2} />
-        </button>
-        <button
-          type="button"
-          onClick={toggleMaximize}
-          aria-label={isMaximized ? 'Restore' : 'Maximize'}
-          className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          {isMaximized ? <Copy size={13} strokeWidth={2} /> : <Square size={13} strokeWidth={2} />}
         </button>
         <button
           type="button"
