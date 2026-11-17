@@ -120,7 +120,13 @@ export const ManageGameWindow = ({ game }) => {
   const handleOpenGameFolder = async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
     try {
-      await invoke('open_game_folder', { appId: Number(game.appId) });
+      const customPath = getDirectGamePath(game.appId) || null;
+      const steamFolder = loadCustomSteamFolder() || null;
+      await invoke('open_game_folder', {
+        appId: Number(game.appId),
+        steamFolder,
+        customPath,
+      });
     } catch (err) {
       console.error('Failed to open game folder:', err);
     }
@@ -477,9 +483,23 @@ export const ManageGameWindow = ({ game }) => {
                   </ManageOptionRow>
                 </div>
 
-                {/* Shortcuts & integration */}
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Desktop integration</h3>
+                {/* Shortcuts & file location */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Desktop & files</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Installation folder"
+                    description="Open the local directory on disk containing this game's executables and installed files."
+                  >
+                    <button
+                      type="button"
+                      onClick={handleOpenGameFolder}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                    >
+                      <FolderOpen size={13} />
+                      <span>Browse files</span>
+                    </button>
+                  </ManageOptionRow>
+
                   <ManageOptionRow
                     title="Create desktop shortcut"
                     description="Place a native Windows shortcut on your desktop that launches this game directly."
