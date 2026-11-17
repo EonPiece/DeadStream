@@ -735,12 +735,12 @@ async fn create_game_desktop_shortcut(
     custom_path: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let game_directory = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (game_directory, explicit_executable) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let p = std::path::PathBuf::from(path);
-            if p.is_dir() {
-                p
-            } else if p.is_file() {
-                p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+            if p.is_file() {
+                (p.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| p.clone()), Some(p))
+            } else if p.is_dir() {
+                (p, None)
             } else {
                 return Err(format!("Direct game folder not found at '{}'", path));
             }
@@ -748,13 +748,16 @@ async fn create_game_desktop_shortcut(
             if app_id == 0 {
                 return Err("A valid Steam App ID is required.".to_owned());
             }
-            game_runtime::installed_game_directory(app_id, steam_folder)?
+            (game_runtime::installed_game_directory(app_id, steam_folder)?, None)
         };
         let game_name = game_name.trim();
-        let executable = game_runtime::find_game_executable(
-            &game_directory,
-            (!game_name.is_empty()).then_some(game_name),
-        )?;
+        let executable = match explicit_executable {
+            Some(exe) => exe,
+            None => game_runtime::find_game_executable(
+                &game_directory,
+                (!game_name.is_empty()).then_some(game_name),
+            )?,
+        };
 
         #[cfg(windows)]
         {
@@ -1595,12 +1598,12 @@ async fn check_game_executable(
     game_name: Option<String>,
 ) -> Result<GameExecutableCheck, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (dir, explicit_exe) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let p = PathBuf::from(path);
-            if p.is_dir() {
-                p
-            } else if p.is_file() {
-                p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+            if p.is_file() {
+                (p.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| p.clone()), Some(p))
+            } else if p.is_dir() {
+                (p, None)
             } else {
                 return Ok(GameExecutableCheck {
                     found: false,
@@ -1611,7 +1614,7 @@ async fn check_game_executable(
             }
         } else {
             match game_runtime::installed_game_directory(app_id, steam_folder) {
-                Ok(d) => d,
+                Ok(d) => (d, None),
                 Err(e) => {
                     return Ok(GameExecutableCheck {
                         found: false,
@@ -1622,6 +1625,17 @@ async fn check_game_executable(
                 }
             }
         };
+
+        if let Some(ref exe) = explicit_exe {
+            if exe.is_file() {
+                return Ok(GameExecutableCheck {
+                    found: true,
+                    executable: Some(exe.to_string_lossy().into_owned()),
+                    directory: Some(dir.to_string_lossy().into_owned()),
+                    error: None,
+                });
+            }
+        }
 
         match game_runtime::find_game_executable(&dir, game_name.as_deref()) {
             Ok(exe) => Ok(GameExecutableCheck {
@@ -1905,6 +1919,40 @@ fn pick_steam_folder() -> Option<String> {
         .map(|path| clean_path_str(&path))
 }
 
+#[tauri::command]
+fn pick_game_directory(default_path: Option<String>) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Select Game Installation Folder");
+    if let Some(ref path) = default_path {
+        let p = Path::new(path);
+        if p.is_dir() {
+            dialog = dialog.set_directory(p);
+        } else if let Some(parent) = p.parent() {
+            if parent.is_dir() {
+                dialog = dialog.set_directory(parent);
+            }
+        }
+    }
+    dialog.pick_folder().map(|path| clean_path_str(&path))
+}
+
+#[tauri::command]
+fn pick_game_executable(default_path: Option<String>) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Select Game Executable")
+        .add_filter("Executable (*.exe)", &["exe"]);
+    if let Some(ref path) = default_path {
+        let p = Path::new(path);
+        if p.is_dir() {
+            dialog = dialog.set_directory(p);
+        } else if let Some(parent) = p.parent() {
+            if parent.is_dir() {
+                dialog = dialog.set_directory(parent);
+            }
+        }
+    }
+    dialog.pick_file().map(|path| clean_path_str(&path))
+}
+
 pub fn run_headless_better_steam_tools_install() {
     let args: Vec<String> = std::env::args().collect();
     let steam_folder = args
@@ -1973,6 +2021,8 @@ pub fn run() {
             take_pending_show_installed_games,
             set_show_installed_games_preference,
             pick_steam_folder,
+            pick_game_directory,
+            pick_game_executable,
             fetch_steam_artwork_links,
             cache_artwork_image,
             remove_artwork_cache_for_game,

@@ -16,7 +16,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { loadCustomSteamFolder } from '../lib/preferences';
-import { getDirectGamePath } from '../lib/directGames';
+import {
+  getDirectGame,
+  getDirectGamePath,
+  updateGamePaths,
+  resetGamePaths,
+} from '../lib/directGames';
 import { RESIZE_HANDLES } from '../hooks/useAppSettings';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
 
@@ -67,6 +72,136 @@ export const ManageGameWindow = ({ game }) => {
   // Download Health & Repair state
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairMessage, setRepairMessage] = useState({ type: '', text: '' });
+
+  // Game paths and executable state
+  const directGame = getDirectGame(game?.appId);
+  const [customFolder, setCustomFolder] = useState(() => directGame?.installPath || '');
+  const [customExe, setCustomExe] = useState(() => directGame?.executablePath || '');
+  const [detectedDirectory, setDetectedDirectory] = useState('');
+  const [detectedExecutable, setDetectedExecutable] = useState('');
+  const [exeCheckStatus, setExeCheckStatus] = useState({
+    checking: true,
+    found: false,
+    executable: '',
+    directory: '',
+    error: '',
+  });
+  const [pathFeedback, setPathFeedback] = useState({ text: '', isError: false });
+
+  const runExeCheck = useCallback(async (folderPath, exePath) => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setExeCheckStatus((prev) => ({ ...prev, checking: true }));
+    const steamFolder = loadCustomSteamFolder() || null;
+    const testPath = exePath?.trim() || folderPath?.trim() || null;
+    try {
+      const res = await invoke('check_game_executable', {
+        appId: Number(game.appId),
+        steamFolder,
+        customPath: testPath,
+        gameName: game.title || game.name || null,
+      });
+      setExeCheckStatus({
+        checking: false,
+        found: Boolean(res?.found),
+        executable: res?.executable || '',
+        directory: res?.directory || '',
+        error: res?.error || '',
+      });
+      if (res?.directory) setDetectedDirectory(res.directory);
+      if (res?.executable) setDetectedExecutable(res.executable);
+    } catch (err) {
+      setExeCheckStatus({
+        checking: false,
+        found: false,
+        executable: '',
+        directory: '',
+        error: String(err?.message || err || 'Check failed'),
+      });
+    }
+  }, [game?.appId, game?.title, game?.name]);
+
+  useEffect(() => {
+    runExeCheck(customFolder, customExe);
+  }, [runExeCheck, customFolder, customExe]);
+
+  const handlePickFolder = async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      const selected = await invoke('pick_game_directory', {
+        defaultPath: customFolder || detectedDirectory || null,
+      });
+      if (selected) {
+        setCustomFolder(selected);
+        updateGamePaths(game.appId, {
+          installPath: selected,
+          executablePath: customExe,
+          title: game.title || game.name,
+        });
+        setPathFeedback({ text: 'Installation folder updated successfully.', isError: false });
+        setTimeout(() => setPathFeedback({ text: '', isError: false }), 4000);
+        runExeCheck(selected, customExe);
+      }
+    } catch (err) {
+      setPathFeedback({ text: `Failed to select folder: ${err?.message || err}`, isError: true });
+    }
+  };
+
+  const handlePickExe = async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      const selected = await invoke('pick_game_executable', {
+        defaultPath: customExe || customFolder || detectedDirectory || null,
+      });
+      if (selected) {
+        setCustomExe(selected);
+        let newFolder = customFolder;
+        if (!newFolder) {
+          const norm = selected.replace(/\//g, '\\');
+          const lastSlash = norm.lastIndexOf('\\');
+          if (lastSlash > 0) {
+            newFolder = norm.slice(0, lastSlash);
+            setCustomFolder(newFolder);
+          }
+        }
+        updateGamePaths(game.appId, {
+          installPath: newFolder,
+          executablePath: selected,
+          title: game.title || game.name,
+        });
+        setPathFeedback({ text: 'Game executable updated successfully.', isError: false });
+        setTimeout(() => setPathFeedback({ text: '', isError: false }), 4000);
+        runExeCheck(newFolder, selected);
+      }
+    } catch (err) {
+      setPathFeedback({ text: `Failed to select executable: ${err?.message || err}`, isError: true });
+    }
+  };
+
+  const handleSavePaths = () => {
+    if (!game?.appId) return;
+    const trimmedFolder = customFolder.trim();
+    const trimmedExe = customExe.trim();
+    if (trimmedFolder || trimmedExe) {
+      updateGamePaths(game.appId, {
+        installPath: trimmedFolder,
+        executablePath: trimmedExe,
+        title: game.title || game.name,
+      });
+      setPathFeedback({ text: 'Path settings saved.', isError: false });
+      setTimeout(() => setPathFeedback({ text: '', isError: false }), 3000);
+      runExeCheck(trimmedFolder, trimmedExe);
+    }
+  };
+
+  const handleResetPaths = () => {
+    if (!game?.appId) return;
+    resetGamePaths(game.appId);
+    setCustomFolder('');
+    setCustomExe('');
+    setPathFeedback({ text: 'Paths reset to default Steam library directory.', isError: false });
+    setTimeout(() => setPathFeedback({ text: '', isError: false }), 4000);
+    runExeCheck('', '');
+  };
 
   const handleCreateShortcut = async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -120,7 +255,7 @@ export const ManageGameWindow = ({ game }) => {
   const handleOpenGameFolder = async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
     try {
-      const customPath = getDirectGamePath(game.appId) || null;
+      const customPath = customFolder || customExe || getDirectGamePath(game.appId) || null;
       const steamFolder = loadCustomSteamFolder() || null;
       await invoke('open_game_folder', {
         appId: Number(game.appId),
@@ -539,24 +674,116 @@ export const ManageGameWindow = ({ game }) => {
             {/* INSTALLED FILES TAB */}
             {section === 'installed_files' && (
               <div className="max-w-[680px]">
-                {/* Local files */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Local files</h3>
+                {/* Installation & executable paths */}
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Installation & executable paths</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  {/* Installation directory */}
                   <ManageOptionRow
                     title="Installation folder"
-                    description="Open the local directory on disk containing this game's installed files and executables."
+                    description="Root directory on disk containing this game's installed files and assets."
+                  >
+                    <div className="flex w-full flex-col gap-1.5 sm:w-auto">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={customFolder}
+                          onChange={(e) => setCustomFolder(e.target.value)}
+                          onBlur={handleSavePaths}
+                          placeholder={detectedDirectory || "e.g. C:\\Games\\MyGame"}
+                          className="h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 sm:w-72"
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePickFolder}
+                          title="Browse for installation folder"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <FolderOpen size={13} />
+                          <span>Browse</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenGameFolder}
+                          title="Open folder in Windows Explorer"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <ExternalLink size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </ManageOptionRow>
+
+                  {/* Executable path */}
+                  <ManageOptionRow
+                    title="Game executable (.exe)"
+                    description="Binary launched by the Play button. Configure this for 3rd-party source games that aren't auto-detected."
                     last
                   >
-                    <button
-                      type="button"
-                      onClick={handleOpenGameFolder}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                    >
-                      <FolderOpen size={13} />
-                      <span>Browse files</span>
-                    </button>
+                    <div className="flex w-full flex-col gap-1.5 sm:w-auto">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={customExe}
+                          onChange={(e) => setCustomExe(e.target.value)}
+                          onBlur={handleSavePaths}
+                          placeholder={detectedExecutable || "e.g. C:\\Games\\MyGame\\game.exe"}
+                          className="h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 sm:w-72"
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePickExe}
+                          title="Browse for game executable"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <FolderOpen size={13} />
+                          <span>Browse</span>
+                        </button>
+                        {(Boolean(customFolder) || Boolean(customExe)) && (
+                          <button
+                            type="button"
+                            onClick={handleResetPaths}
+                            title="Reset paths to default"
+                            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+                          >
+                            <span>Reset</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Live Executable Status */}
+                      {exeCheckStatus.found ? (
+                        <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-mono">
+                          <CheckCircle2 size={12} className="shrink-0" />
+                          <span className="truncate max-w-[280px]" title={exeCheckStatus.executable}>
+                            Ready: {exeCheckStatus.executable.split('\\').pop() || 'Executable verified'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-[11px] text-amber-400/90">
+                          <ShieldAlert size={12} className="shrink-0" />
+                          <span>No executable detected. Please browse to select the game .exe</span>
+                        </div>
+                      )}
+                    </div>
                   </ManageOptionRow>
                 </div>
+
+                {pathFeedback.text && (
+                  <div
+                    className={`mt-2.5 flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                      pathFeedback.isError
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    {pathFeedback.isError ? (
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
+                    )}
+                    <span>{pathFeedback.text}</span>
+                  </div>
+                )}
 
                 {/* Download health */}
                 <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Download health</h3>

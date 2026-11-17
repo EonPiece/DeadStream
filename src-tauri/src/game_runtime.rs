@@ -42,12 +42,12 @@ pub fn launch_game_sync(
     launch_options: Option<String>,
     custom_path: Option<String>,
 ) -> Result<(), String> {
-    let game_directory = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let (game_directory, explicit_executable) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(path);
-        if p.is_dir() {
-            p
-        } else if p.is_file() {
-            p.parent().map(|p| p.to_path_buf()).unwrap_or(p)
+        if p.is_file() {
+            (p.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| p.clone()), Some(p))
+        } else if p.is_dir() {
+            (p, None)
         } else {
             return Err(format!("Direct game folder does not exist at '{}'.", path));
         }
@@ -55,9 +55,12 @@ pub fn launch_game_sync(
         if app_id == 0 {
             return Err("A valid Steam App ID is required to launch a game.".to_owned());
         }
-        installed_game_directory(app_id, steam_folder.clone())?
+        (installed_game_directory(app_id, steam_folder.clone())?, None)
     };
-    let executable = find_game_executable(&game_directory, game_name.as_deref())?;
+    let executable = match explicit_executable {
+        Some(exe) => exe,
+        None => find_game_executable(&game_directory, game_name.as_deref())?,
+    };
     let launch_arguments = launch_options
         .as_deref()
         .map(parse_launch_options)

@@ -20,7 +20,44 @@ export function getDirectGame(appId) {
 
 export function getDirectGamePath(appId) {
   const game = getDirectGame(appId);
-  return game?.installPath || null;
+  return game?.executablePath || game?.installPath || null;
+}
+
+export function getDirectGameFolderPath(appId) {
+  const game = getDirectGame(appId);
+  if (game?.installPath) return game.installPath;
+  if (game?.executablePath) {
+    const norm = game.executablePath.replace(/\//g, '\\');
+    const idx = norm.lastIndexOf('\\');
+    return idx > 0 ? norm.slice(0, idx) : norm;
+  }
+  return null;
+}
+
+export function getDirectGameExecutablePath(appId) {
+  const game = getDirectGame(appId);
+  return game?.executablePath || null;
+}
+
+export function updateGamePaths(appId, { installPath, executablePath, title }) {
+  const numId = Number(appId);
+  if (!numId) return null;
+  const existing = getDirectGame(numId);
+  const finalInstallPath = installPath !== undefined ? installPath : (existing?.installPath || '');
+  const finalExePath = executablePath !== undefined ? executablePath : (existing?.executablePath || '');
+
+  return saveDirectGame({
+    appId: numId,
+    title: title || existing?.title,
+    installPath: finalInstallPath,
+    executablePath: finalExePath,
+    status: 'installed',
+    hasExecutable: Boolean(finalExePath || existing?.hasExecutable),
+  });
+}
+
+export function resetGamePaths(appId) {
+  removeDirectGame(appId);
 }
 
 export function isDirectGameInstalled(appId) {
