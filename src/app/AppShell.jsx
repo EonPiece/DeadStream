@@ -140,21 +140,6 @@ export default function AppShell({
         className="absolute right-[144px] top-0 z-40 h-10 cursor-move"
       />
 
-      {/* Frosted sidebar ambient back-illumination layer */}
-      {frostedSidebar && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 z-20 overflow-hidden select-none transition-all duration-300"
-          style={{ width: sidebarCollapsed ? '100px' : '300px' }}
-        >
-          {/* Luminous ambient lighting that glows through the translucent frosted glass */}
-          <div className="absolute -top-16 -left-12 h-80 w-80 rounded-full bg-cyan-400/[0.14] blur-[80px]" />
-          <div className="absolute top-1/4 -left-16 h-80 w-80 rounded-full bg-blue-600/[0.12] blur-[90px]" />
-          <div className="absolute top-2/3 -left-14 h-80 w-80 rounded-full bg-indigo-500/[0.10] blur-[80px]" />
-          <div className="absolute -bottom-16 -left-10 h-64 w-64 rounded-full bg-sky-400/[0.10] blur-[70px]" />
-        </div>
-      )}
-
       {/* Sidebar - Now collapsible */}
       <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out ${frostedSidebar ? 'app-sidebar-glass absolute inset-y-0 left-0 z-30' : 'relative z-20 bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
 
