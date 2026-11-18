@@ -107,7 +107,7 @@ function isJunkName(name) {
   if (!name || typeof name !== 'string') return true;
   const t = name.trim();
   if (t.startsWith('[') || t.includes('[METADATA]') || t.includes('[MEMORY]')) return true;
-  if (/^[a-fA-F0-9]{32,}$/.test(t)) return true;
+  if (/^[a-fA-F0-9]{20,}$/.test(t)) return true;
   return false;
 }
 
@@ -130,7 +130,7 @@ function getDownloadName(item, directGames = []) {
     }
   }
   const cleanDir = getCleanDirName(item.dir);
-  if (cleanDir) {
+  if (cleanDir && !isJunkName(cleanDir)) {
     return cleanDir;
   }
   if (Array.isArray(item.files) && item.files.length > 0) {
@@ -141,7 +141,10 @@ function getDownloadName(item, directGames = []) {
       if (filename && !isJunkName(filename)) return filename;
     }
   }
-  return `Download #${item.gid}`;
+  if (Boolean(item.bittorrent) || (item.status === 'active' && Number(item.totalLength || 0) === 0)) {
+    return 'Resolving Game Metadata...';
+  }
+  return `Game Download #${item.gid}`;
 }
 
 export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
@@ -409,9 +412,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       <div
         ref={pageScrollRef}
         style={sidebarInset ? { paddingLeft: 'calc(var(--sidebar-width) + 1.5rem)' } : undefined}
-        className="h-full overflow-y-auto overscroll-y-none px-4 pb-12 pt-12 sm:px-8 sm:pt-14 lg:px-12"
+        className="h-full overflow-y-auto overscroll-y-none px-4 pt-12 sm:px-8 sm:pt-14 lg:px-12"
       >
-        <div className="mx-auto max-w-[1200px] flex flex-col gap-6">
+        <div className="mx-auto max-w-[1200px] flex flex-col gap-6 pb-36 sm:pb-44">
           {/* Top Header - Clean and minimal */}
           <div className="flex items-center justify-between border-b border-white/10 pb-5">
             <div>
@@ -874,6 +877,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               </p>
             </div>
           )}
+
+          {/* Bottom clearance spacer ensuring full scroll reach past window borders */}
+          <div className="h-20 shrink-0 w-full select-none" aria-hidden="true" />
         </div>
       </div>
       <OverlayScrollbar

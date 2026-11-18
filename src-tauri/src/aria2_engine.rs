@@ -248,24 +248,27 @@ impl Aria2Service {
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--rpc-secret={secret}"))
             .arg("--max-concurrent-downloads=1")
-            .arg("--max-connection-per-server=8")
-            .arg("--split=8")
-            .arg("--min-split-size=2M")
+            .arg("--max-connection-per-server=16")
+            .arg("--split=16")
+            .arg("--min-split-size=4M")
             .arg("--max-tries=0")
-            .arg("--retry-wait=5")
-            .arg("--connect-timeout=30")
-            .arg("--timeout=60")
-            .arg("--max-file-not-found=5")
+            .arg("--retry-wait=3")
+            .arg("--connect-timeout=15")
+            .arg("--timeout=30")
+            .arg("--max-file-not-found=0")
             .arg("--continue=true")
-            .arg("--auto-save-interval=10")
+            .arg("--auto-save-interval=5")
             .arg(format!("--save-session={}", session_file.to_string_lossy()))
-            .arg("--save-session-interval=10")
+            .arg("--save-session-interval=5")
             .arg("--force-save=true")
             .arg(format!("--input-file={}", session_file.to_string_lossy()))
             .arg("--allow-overwrite=true")
             .arg("--auto-file-renaming=false")
-            .arg("--file-allocation=none")
-            .arg("--disk-cache=32M")
+            .arg("--file-allocation=falloc")
+            .arg("--disk-cache=64M")
+            .arg("--socket-recv-buffer-size=1M")
+            .arg("--async-dns=true")
+            .arg("--enable-async-dns6=false")
             .arg(format!("--log={}", log_file.to_string_lossy()))
             .arg("--log-level=notice")
             .arg("--console-log-level=warn")
@@ -281,7 +284,7 @@ impl Aria2Service {
             .arg("--bt-prioritize-piece=head,tail")
             .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
             .arg("--seed-time=0")
-            .arg("--bt-max-peers=80")
+            .arg("--bt-max-peers=120")
             .arg("--peer-agent=DeadSteam/0.1")
             .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .stdin(Stdio::null())
@@ -325,13 +328,31 @@ impl Aria2Service {
         Ok(connection)
     }
 
-    pub(crate) fn terminate(&self) {
+    pub(crate) fn graceful_shutdown(&self) {
         if let Ok(mut guard) = self.process.lock() {
             if let Some(mut running) = guard.take() {
+                let connection = running.connection.clone();
+                let _ = tauri::async_runtime::block_on(async {
+                    let _ = connection.call("aria2.saveSession", vec![]).await;
+                    let _ = connection.call("aria2.shutdown", vec![]).await;
+                });
+
+                let start = std::time::Instant::now();
+                while start.elapsed() < Duration::from_millis(1500) {
+                    if let Ok(Some(_)) = running.child.try_wait() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+
                 let _ = running.child.kill();
                 let _ = running.child.wait();
             }
         }
+    }
+
+    pub(crate) fn terminate(&self) {
+        self.graceful_shutdown();
     }
 
     fn existing_connection(&self) -> Result<Option<Aria2Connection>, String> {
@@ -555,17 +576,10 @@ fn validate_download_request(
 
 #[tauri::command]
 pub(crate) async fn aria2_engine_status(
-    _app: AppHandle,
+    app: AppHandle,
     service: tauri::State<'_, Aria2Service>,
 ) -> Result<Aria2EngineStatus, String> {
-    let Some(connection) = service.existing_connection()? else {
-        return Ok(Aria2EngineStatus {
-            version: "Ready".to_owned(),
-            active_downloads: 0,
-            waiting_downloads: 0,
-            stopped_downloads: 0,
-        });
-    };
+    let connection = service.connection(&app)?;
     let version = connection.call("aria2.getVersion", vec![]).await?;
     let global_stat = connection.call("aria2.getGlobalStat", vec![]).await?;
     Ok(Aria2EngineStatus {
@@ -603,15 +617,15 @@ pub(crate) async fn aria2_add_download(
     let mut options = serde_json::Map::new();
     options.insert("dir".to_owned(), json!(destination.to_string_lossy()));
     options.insert("continue".to_owned(), json!("true"));
-    options.insert("max-connection-per-server".to_owned(), json!("8"));
-    options.insert("split".to_owned(), json!("8"));
-    options.insert("min-split-size".to_owned(), json!("2M"));
+    options.insert("max-connection-per-server".to_owned(), json!("16"));
+    options.insert("split".to_owned(), json!("16"));
+    options.insert("min-split-size".to_owned(), json!("4M"));
     options.insert("max-tries".to_owned(), json!("0"));
-    options.insert("retry-wait".to_owned(), json!("5"));
-    options.insert("connect-timeout".to_owned(), json!("30"));
-    options.insert("timeout".to_owned(), json!("60"));
-    options.insert("max-file-not-found".to_owned(), json!("5"));
-    options.insert("auto-save-interval".to_owned(), json!("10"));
+    options.insert("retry-wait".to_owned(), json!("3"));
+    options.insert("connect-timeout".to_owned(), json!("15"));
+    options.insert("timeout".to_owned(), json!("30"));
+    options.insert("max-file-not-found".to_owned(), json!("0"));
+    options.insert("auto-save-interval".to_owned(), json!("5"));
     let allow_overwrite = request.allow_overwrite.unwrap_or(true);
     options.insert(
         "allow-overwrite".to_owned(),
@@ -640,7 +654,7 @@ pub(crate) async fn aria2_add_download(
         options.insert("allow-overwrite".to_owned(), json!("true"));
         options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("80"));
+        options.insert("bt-max-peers".to_owned(), json!("120"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
@@ -656,10 +670,12 @@ pub(crate) async fn aria2_add_download(
     let result = connection
         .call("aria2.addUri", vec![json!(urls), Value::Object(options)])
         .await?;
-    result
+    let gid = result
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "aria2 did not return a download ID.".to_owned())
+        .ok_or_else(|| "aria2 did not return a download ID.".to_owned())?;
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(gid)
 }
 
 #[tauri::command]
@@ -772,15 +788,15 @@ async fn retry_download_impl(
         options.insert("dir".to_owned(), json!(d));
     }
     options.insert("continue".to_owned(), json!("true"));
-    options.insert("max-connection-per-server".to_owned(), json!("8"));
-    options.insert("split".to_owned(), json!("8"));
-    options.insert("min-split-size".to_owned(), json!("2M"));
+    options.insert("max-connection-per-server".to_owned(), json!("16"));
+    options.insert("split".to_owned(), json!("16"));
+    options.insert("min-split-size".to_owned(), json!("4M"));
     options.insert("max-tries".to_owned(), json!("0"));
-    options.insert("retry-wait".to_owned(), json!("5"));
-    options.insert("connect-timeout".to_owned(), json!("30"));
-    options.insert("timeout".to_owned(), json!("60"));
-    options.insert("max-file-not-found".to_owned(), json!("5"));
-    options.insert("auto-save-interval".to_owned(), json!("10"));
+    options.insert("retry-wait".to_owned(), json!("3"));
+    options.insert("connect-timeout".to_owned(), json!("15"));
+    options.insert("timeout".to_owned(), json!("30"));
+    options.insert("max-file-not-found".to_owned(), json!("0"));
+    options.insert("auto-save-interval".to_owned(), json!("5"));
     options.insert("allow-overwrite".to_owned(), json!("true"));
     options.insert("auto-file-renaming".to_owned(), json!("false"));
     options.insert("http-accept-gzip".to_owned(), json!("true"));
@@ -802,7 +818,7 @@ async fn retry_download_impl(
         options.insert("allow-overwrite".to_owned(), json!("true"));
         options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("80"));
+        options.insert("bt-max-peers".to_owned(), json!("120"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
@@ -816,10 +832,13 @@ async fn retry_download_impl(
         .call("aria2.addUri", vec![json!(urls), Value::Object(options)])
         .await?;
 
-    result
+    let new_gid = result
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "aria2 did not return a new download ID.".to_owned())
+        .ok_or_else(|| "aria2 did not return a new download ID.".to_owned())?;
+
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(new_gid)
 }
 
 #[tauri::command]
@@ -846,15 +865,23 @@ pub(crate) async fn aria2_prioritize_download(
         }
     }
 
-    // 2. Move target download to position 0 in the waiting queue
-    let _ = connection
-        .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
-        .await;
-
-    // 3. Unpause target download (or retry if stopped/error)
+    // 2. Unpause target download (or retry if stopped/error) so it becomes waiting/active
+    let mut target_ready = true;
     if connection.call("aria2.unpause", vec![json!(gid)]).await.is_err() {
-        let _ = retry_download_impl(&app, &service, &gid).await?;
+        if retry_download_impl(&app, &service, &gid).await.is_err() {
+            target_ready = false;
+        }
     }
+
+    // 3. Move target download to position 0 in the waiting queue
+    if target_ready {
+        let _ = connection
+            .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
+            .await;
+    }
+
+    // 4. Immediately persist session
+    let _ = connection.call("aria2.saveSession", vec![]).await;
 
     Ok(())
 }
@@ -867,14 +894,41 @@ pub(crate) async fn aria2_resume_download(
 ) -> Result<(), String> {
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
-    match connection.call("aria2.unpause", vec![json!(gid)]).await {
-        Ok(_) => Ok(()),
-        Err(_) => {
-            // Unpause fails if download is in error/stopped state. Attempt retry recovery.
-            let _ = retry_download_impl(&app, &service, &gid).await?;
-            Ok(())
+
+    let mut related_gids = vec![gid.clone()];
+    if let Ok(status) = connection
+        .call(
+            "aria2.tellStatus",
+            vec![json!(gid), json!(["followedBy", "following"])],
+        )
+        .await
+    {
+        if let Some(following) = status.get("following").and_then(Value::as_str) {
+            let s = following.trim();
+            if !s.is_empty() {
+                related_gids.push(s.to_string());
+            }
+        }
+        if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
+            for f in followed_by {
+                if let Some(s) = f.as_str() {
+                    let st = s.trim();
+                    if !st.is_empty() {
+                        related_gids.push(st.to_string());
+                    }
+                }
+            }
         }
     }
+
+    for target_gid in &related_gids {
+        if connection.call("aria2.unpause", vec![json!(target_gid)]).await.is_err() {
+            let _ = retry_download_impl(&app, &service, target_gid).await;
+        }
+    }
+
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -927,6 +981,7 @@ pub(crate) async fn aria2_cancel_download(
         let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
     }
 
+    let _ = connection.call("aria2.saveSession", vec![]).await;
     Ok(())
 }
 
@@ -945,12 +1000,10 @@ pub(crate) async fn aria2_shutdown(
 
 #[tauri::command]
 pub(crate) async fn aria2_list_downloads(
-    _app: AppHandle,
+    app: AppHandle,
     service: tauri::State<'_, Aria2Service>,
 ) -> Result<Vec<Aria2DownloadStatus>, String> {
-    let Some(connection) = service.existing_connection()? else {
-        return Ok(Vec::new());
-    };
+    let connection = service.connection(&app)?;
     let keys = json!([
         "gid",
         "status",
@@ -1013,13 +1066,14 @@ pub(crate) async fn aria2_list_downloads(
 
 #[tauri::command]
 pub(crate) async fn aria2_remove_download_result(
-    _app: AppHandle,
+    app: AppHandle,
     service: tauri::State<'_, Aria2Service>,
     gid: String,
 ) -> Result<(), String> {
     validate_gid(&gid)?;
-    if let Some(connection) = service.existing_connection()? {
+    if let Ok(connection) = service.connection(&app) {
         let _ = connection.call("aria2.removeDownloadResult", vec![json!(gid)]).await;
+        let _ = connection.call("aria2.saveSession", vec![]).await;
     }
     Ok(())
 }

@@ -2051,7 +2051,7 @@ pub fn run() {
         if matches!(event, tauri::RunEvent::Exit) {
             app_handle
                 .state::<aria2_engine::Aria2Service>()
-                .terminate();
+                .graceful_shutdown();
         }
     });
 }

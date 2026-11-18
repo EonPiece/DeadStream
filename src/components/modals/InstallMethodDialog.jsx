@@ -112,6 +112,21 @@ function matchDownloads(downloadsList, query, sourceId, sourceName) {
   return matched;
 }
 
+function isLinkProtector(uri = '') {
+  if (!uri || typeof uri !== 'string') return false;
+  const lower = uri.toLowerCase();
+  return (
+    lower.includes('filecrypt.cc') ||
+    lower.includes('cpmlink.net') ||
+    lower.includes('pastebin.com') ||
+    lower.includes('shrinkearn.com') ||
+    lower.includes('ouo.io') ||
+    lower.includes('ouo.press') ||
+    lower.includes('cuty.io') ||
+    lower.includes('linkvertise.com')
+  );
+}
+
 function formatUriLabel(uri = '', index = 0) {
   if (uri.startsWith('magnet:')) {
     const dnMatch = uri.match(/[?&]dn=([^&]+)/);
@@ -121,10 +136,12 @@ function formatUriLabel(uri = '', index = 0) {
   try {
     const parsed = new URL(uri);
     const filename = parsed.pathname.split('/').filter(Boolean).pop();
+    const isLocker = isLinkProtector(uri);
+    const prefix = isLocker ? '[File Locker] ' : '';
     if (filename && filename.length < 35) {
-      return `${parsed.hostname} (${filename})`;
+      return `${prefix}${parsed.hostname} (${filename})`;
     }
-    return `${parsed.hostname} (Mirror #${index + 1})`;
+    return `${prefix}${parsed.hostname} (Mirror #${index + 1})`;
   } catch {
     return `Mirror #${index + 1}`;
   }
@@ -276,7 +293,21 @@ export const InstallMethodDialog = ({
 
   const handleSelectRelease = (release) => {
     setSelectedRelease(release);
-    setSelectedUriIndex(0);
+    const uris = Array.isArray(release.uris) ? release.uris : [];
+    let bestIndex = 0;
+    // Prefer direct magnet or torrent or direct payload link over link-lockers
+    const directIdx = uris.findIndex(
+      (u) =>
+        (u.startsWith('magnet:') || u.endsWith('.torrent') || /\.(zip|rar|7z|iso|exe)$/i.test(u.split('?')[0])) &&
+        !isLinkProtector(u)
+    );
+    if (directIdx !== -1) {
+      bestIndex = directIdx;
+    } else {
+      const nonLockerIdx = uris.findIndex((u) => !isLinkProtector(u));
+      if (nonLockerIdx !== -1) bestIndex = nonLockerIdx;
+    }
+    setSelectedUriIndex(bestIndex);
     setError('');
     setDestinationFolder((prev) => {
       const gameTitle = game?.title || game?.name || release?.title || '';
@@ -304,6 +335,13 @@ export const InstallMethodDialog = ({
     const chosenUri = uris[selectedUriIndex] || uris[0];
     if (!chosenUri) {
       setError('No valid download URL available for this release.');
+      return;
+    }
+
+    if (isLinkProtector(chosenUri)) {
+      setError(
+        'This mirror is a protected link locker (e.g. FileCrypt/Pastebin) and cannot be downloaded directly. Please choose a Torrent or direct archive mirror from the list below.'
+      );
       return;
     }
 
