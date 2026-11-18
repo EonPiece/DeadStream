@@ -708,7 +708,9 @@ pub(crate) async fn aria2_pause_download(
 ) -> Result<(), String> {
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
-    connection.call("aria2.pause", vec![json!(gid)]).await?;
+    if connection.call("aria2.pause", vec![json!(gid)]).await.is_err() {
+        connection.call("aria2.forcePause", vec![json!(gid)]).await?;
+    }
     Ok(())
 }
 
@@ -835,7 +837,9 @@ pub(crate) async fn aria2_prioritize_download(
             for item in list {
                 if let Some(active_gid) = item.get("gid").and_then(Value::as_str) {
                     if active_gid != gid {
-                        let _ = connection.call("aria2.pause", vec![json!(active_gid)]).await;
+                        if connection.call("aria2.pause", vec![json!(active_gid)]).await.is_err() {
+                            let _ = connection.call("aria2.forcePause", vec![json!(active_gid)]).await;
+                        }
                     }
                 }
             }
@@ -891,9 +895,38 @@ pub(crate) async fn aria2_cancel_download(
 ) -> Result<(), String> {
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
-    connection
-        .call("aria2.forceRemove", vec![json!(gid)])
-        .await?;
+
+    let mut related_gids = vec![gid.clone()];
+    if let Ok(status) = connection
+        .call(
+            "aria2.tellStatus",
+            vec![json!(gid), json!(["followedBy", "following"])],
+        )
+        .await
+    {
+        if let Some(following) = status.get("following").and_then(Value::as_str) {
+            let s = following.trim();
+            if !s.is_empty() {
+                related_gids.push(s.to_string());
+            }
+        }
+        if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
+            for f in followed_by {
+                if let Some(s) = f.as_str() {
+                    let st = s.trim();
+                    if !st.is_empty() {
+                        related_gids.push(st.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    for target_gid in related_gids {
+        let _ = connection.call("aria2.forceRemove", vec![json!(target_gid)]).await;
+        let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
+    }
+
     Ok(())
 }
 

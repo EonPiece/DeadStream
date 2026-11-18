@@ -224,12 +224,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   }, [isActive, fetchDownloads]);
 
   const handlePause = async (gid) => {
+    setDownloads((prev) =>
+      prev.map((d) => (d.gid === gid ? { ...d, status: 'paused', downloadSpeed: '0' } : d))
+    );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
       await aria2Engine.pause(gid);
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to pause download:', err);
+      await fetchDownloads();
     } finally {
       setActionPending((prev) => {
         const next = new Set(prev);
@@ -240,6 +244,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   };
 
   const handleResume = async (gid) => {
+    setDownloads((prev) =>
+      prev.map((d) => (d.gid === gid ? { ...d, status: 'active' } : d))
+    );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
       await aria2Engine.resume(gid);
@@ -252,6 +259,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       } catch (retryErr) {
         console.error('Failed to retry download:', retryErr);
       }
+      await fetchDownloads();
     } finally {
       setActionPending((prev) => {
         const next = new Set(prev);
@@ -262,6 +270,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   };
 
   const handlePrioritize = async (gid) => {
+    setDownloads((prev) =>
+      prev.map((d) => {
+        if (d.gid === gid) return { ...d, status: 'active' };
+        if (d.status === 'active') return { ...d, status: 'paused', downloadSpeed: '0' };
+        return d;
+      })
+    );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
       await aria2Engine.prioritize(gid);
@@ -274,6 +289,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       } catch (resumeErr) {
         console.error('Failed to resume/prioritize download:', resumeErr);
       }
+      await fetchDownloads();
     } finally {
       setActionPending((prev) => {
         const next = new Set(prev);
@@ -285,16 +301,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const handleCancelOrRemove = async (item) => {
     const gid = item.gid;
+    setDownloads((prev) =>
+      prev.filter(
+        (d) =>
+          d.gid !== gid &&
+          (!Array.isArray(d.followedBy) || !d.followedBy.includes(gid)) &&
+          d.following !== gid
+      )
+    );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
-      if (item.status === 'active' || item.status === 'waiting' || item.status === 'paused') {
-        await aria2Engine.cancel(gid);
-      } else {
-        await aria2Engine.removeResult(gid);
-      }
+      await aria2Engine.cancel(gid);
+      await aria2Engine.removeResult(gid);
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to cancel or remove download:', err);
+      await fetchDownloads();
     } finally {
       setActionPending((prev) => {
         const next = new Set(prev);
