@@ -81,7 +81,6 @@ export default function AppShell({
   resizeHandles,
   runningGameIds,
   setAutoRotate,
-  setBackendApiUrl,
   setCustomSteamFolder,
   setFrostedSidebar,
   setIsApiOffline,
@@ -372,8 +371,6 @@ export default function AppShell({
                 onReduceMotionChange={setReduceMotion}
                 startupPage={startupPage}
                 onStartupPageChange={setStartupPage}
-                backendApiUrl={backendApiUrl}
-                onBackendApiUrlChange={setBackendApiUrl}
                 includeManifests={includeManifests}
                 onIncludeManifestsChange={setIncludeManifests}
                 steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}

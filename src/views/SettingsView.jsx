@@ -26,8 +26,6 @@ export const SettingsView = ({
   onReduceMotionChange,
   startupPage,
   onStartupPageChange,
-  backendApiUrl,
-  onBackendApiUrlChange,
   includeManifests = true,
   onIncludeManifestsChange,
   steamDirectory = '',
@@ -260,28 +258,6 @@ export const SettingsView = ({
               </SettingRow>
               <SettingRow title="Reduce motion" description="Shorten interface animations and transitions." last>
                 <ToggleSwitch label="Reduce motion" checked={reduceMotion} onChange={onReduceMotionChange} />
-              </SettingRow>
-            </div>
-          </section>
-
-          {/* Game Search Section */}
-          <section aria-labelledby="connection-heading" className="mb-6">
-            <h2 id="connection-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Game search</h2>
-            <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-              <SettingRow
-                title="Backend API address"
-                description="Search uses the backend service for games outside the built-in catalog. The service must be running and allow this app’s origin."
-                last
-              >
-                <input
-                  type="url"
-                  value={backendApiUrl}
-                  onChange={(event) => onBackendApiUrlChange(event.target.value)}
-                  aria-label="Backend API address"
-                  placeholder="http://127.0.0.1:3000"
-                  spellCheck="false"
-                  className="h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 sm:w-72"
-                />
               </SettingRow>
             </div>
           </section>
