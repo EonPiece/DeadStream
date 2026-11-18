@@ -239,6 +239,28 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     }
   };
 
+  const handlePrioritize = async (gid) => {
+    setActionPending((prev) => new Set(prev).add(gid));
+    try {
+      await aria2Engine.prioritize(gid);
+      await fetchDownloads();
+    } catch (err) {
+      console.warn('Prioritize failed, falling back to resume:', err);
+      try {
+        await aria2Engine.resume(gid);
+        await fetchDownloads();
+      } catch (resumeErr) {
+        console.error('Failed to resume/prioritize download:', resumeErr);
+      }
+    } finally {
+      setActionPending((prev) => {
+        const next = new Set(prev);
+        next.delete(gid);
+        return next;
+      });
+    }
+  };
+
   const handleCancelOrRemove = async (item) => {
     const gid = item.gid;
     setActionPending((prev) => new Set(prev).add(gid));
@@ -484,6 +506,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                   {formatSpeed(speed)}
                                 </span>
                               )}
+                              {Number(activeItem.connections || 0) > 0 && (
+                                <span className="text-[11px] text-gray-400 font-medium sm:border-l sm:border-white/10 sm:pl-2.5">
+                                  {activeItem.connections} {Number(activeItem.connections) === 1 ? 'peer' : 'peers'}
+                                  {Number(activeItem.numSeeders || 0) > 0 ? ` (${activeItem.numSeeders} seed)` : ''}
+                                </span>
+                              )}
                             </div>
                             <h2 className="text-base sm:text-lg font-bold text-white leading-snug line-clamp-2">
                               {name}
@@ -516,7 +544,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             ) : activeItem.status === 'error' ? (
                               <button
                                 type="button"
-                                onClick={() => handleResume(activeItem.gid)}
+                                onClick={() => handlePrioritize(activeItem.gid)}
                                 disabled={isPending}
                                 className="bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all shadow-sm disabled:opacity-50"
                               >
@@ -526,7 +554,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleResume(activeItem.gid)}
+                                onClick={() => handlePrioritize(activeItem.gid)}
                                 disabled={isPending}
                                 className="bg-white text-black hover:bg-gray-200 active:scale-95 px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all shadow-sm disabled:opacity-50"
                               >
@@ -597,6 +625,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
                       const isPending = actionPending.has(item.gid);
+                      const speed = Number(item.downloadSpeed || 0);
 
                       return (
                         <div
@@ -610,9 +639,19 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             <div className="flex items-center gap-2 text-[11px] text-gray-400">
                               <span>{total > 0 ? formatBytes(total) : 'Unknown size'}</span>
                               <span>•</span>
-                              <span className={`capitalize ${item.status === 'error' ? 'text-red-400 font-semibold' : ''}`}>
-                                {item.status === 'error' ? 'Interrupted' : item.status}
-                              </span>
+                              {item.status === 'active' ? (
+                                <span className="text-sky-400 font-semibold flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                                  <span>Active</span>
+                                  {speed > 0 && <span className="tabular-nums">({formatSpeed(speed)})</span>}
+                                </span>
+                              ) : item.status === 'error' ? (
+                                <span className="text-red-400 font-semibold">Interrupted</span>
+                              ) : item.status === 'paused' ? (
+                                <span className="text-gray-400">Paused</span>
+                              ) : (
+                                <span className="text-gray-400">Queued</span>
+                              )}
                               {item.status === 'error' && (
                                 <>
                                   <span>•</span>
@@ -636,13 +675,23 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 <RotateCcw size={12} />
                                 <span>Retry</span>
                               </button>
+                            ) : item.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePause(item.gid)}
+                                disabled={isPending}
+                                className="h-8 w-8 rounded-lg border border-white/10 bg-white/10 text-white hover:bg-white/20 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
+                                title="Pause download"
+                              >
+                                <Pause size={13} />
+                              </button>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleResume(item.gid)}
+                                onClick={() => handlePrioritize(item.gid)}
                                 disabled={isPending}
                                 className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
-                                title="Start now"
+                                title="Download now"
                               >
                                 <Play size={13} fill="currentColor" />
                               </button>

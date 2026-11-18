@@ -134,6 +134,12 @@ pub(crate) struct Aria2DownloadStatus {
     pub followed_by: Option<Vec<String>>,
     #[serde(default)]
     pub following: Option<String>,
+    #[serde(default)]
+    pub num_seeders: Option<String>,
+    #[serde(default)]
+    pub connections: Option<String>,
+    #[serde(default)]
+    pub info_hash: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -207,6 +213,16 @@ impl Aria2Service {
                 if meta.len() == 0 {
                     let _ = std::fs::remove_file(&session_file);
                     let _ = std::fs::File::create(&session_file);
+                } else if let Ok(content) = std::fs::read_to_string(&session_file) {
+                    let cleaned: Vec<&str> = content
+                        .lines()
+                        .filter(|line| {
+                            let trimmed = line.trim();
+                            !trimmed.starts_with("check-integrity=")
+                                && !trimmed.starts_with("conditional-get=")
+                        })
+                        .collect();
+                    let _ = std::fs::write(&session_file, cleaned.join("\r\n"));
                 }
             }
         } else {
@@ -222,7 +238,7 @@ impl Aria2Service {
             .arg("--rpc-allow-origin-all=false")
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--rpc-secret={secret}"))
-            .arg("--max-concurrent-downloads=5")
+            .arg("--max-concurrent-downloads=1")
             .arg("--max-connection-per-server=8")
             .arg("--split=8")
             .arg("--min-split-size=2M")
@@ -244,15 +260,18 @@ impl Aria2Service {
             .arg(format!("--log={}", log_file.to_string_lossy()))
             .arg("--log-level=notice")
             .arg("--console-log-level=warn")
+            .arg("--listen-port=6881-6999")
+            .arg("--dht-listen-port=6881-6999")
             .arg("--enable-dht=true")
             .arg("--enable-dht6=false")
             .arg(format!("--dht-file-path={}", dht_file.to_string_lossy()))
             .arg("--bt-enable-lpd=true")
-            .arg("--bt-save-metadata=true")
-            .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce")
+            .arg("--bt-save-metadata=false")
+            .arg("--bt-prioritize-piece=head,tail")
+            .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
             .arg("--follow-torrent=mem")
             .arg("--seed-time=0")
-            .arg("--bt-max-peers=100")
+            .arg("--bt-max-peers=80")
             .arg("--peer-agent=DeadSteam/0.1")
             .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .stdin(Stdio::null())
@@ -602,15 +621,16 @@ pub(crate) async fn aria2_add_download(
 
     let is_torrent = urls.iter().any(|u| u.starts_with("magnet:") || u.ends_with(".torrent"));
     if is_torrent {
-        options.insert("check-integrity".to_owned(), json!("true"));
+        options.insert("check-integrity".to_owned(), json!("false"));
         options.insert("bt-enable-lpd".to_owned(), json!("true"));
         options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("true"));
-        options.insert("bt-max-peers".to_owned(), json!("100"));
+        options.insert("bt-save-metadata".to_owned(), json!("false"));
+        options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
+        options.insert("bt-max-peers".to_owned(), json!("80"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
-            json!("udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce"),
+            json!("udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce"),
         );
     } else {
         options.insert("check-integrity".to_owned(), json!("false"));
@@ -654,7 +674,10 @@ pub(crate) async fn aria2_download_status(
                     "files",
                     "bittorrent",
                     "followedBy",
-                    "following"
+                    "following",
+                    "numSeeders",
+                    "connections",
+                    "infoHash"
                 ]),
             ],
         )
@@ -688,7 +711,7 @@ async fn retry_download_impl(
             "aria2.tellStatus",
             vec![
                 json!(gid),
-                json!(["gid", "status", "dir", "files", "bittorrent"]),
+                json!(["gid", "status", "dir", "files", "bittorrent", "infoHash"]),
             ],
         )
         .await?;
@@ -707,6 +730,15 @@ async fn retry_download_impl(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if urls.is_empty() {
+        if let Some(info_hash) = status_val.get("infoHash").and_then(Value::as_str) {
+            let hash_clean = info_hash.trim();
+            if !hash_clean.is_empty() {
+                urls.push(format!("magnet:?xt=urn:btih:{}", hash_clean));
             }
         }
     }
@@ -745,15 +777,16 @@ async fn retry_download_impl(
 
     let is_torrent = urls.iter().any(|u| u.starts_with("magnet:") || u.ends_with(".torrent"));
     if is_torrent {
-        options.insert("check-integrity".to_owned(), json!("true"));
+        options.insert("check-integrity".to_owned(), json!("false"));
         options.insert("bt-enable-lpd".to_owned(), json!("true"));
         options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("true"));
-        options.insert("bt-max-peers".to_owned(), json!("100"));
+        options.insert("bt-save-metadata".to_owned(), json!("false"));
+        options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
+        options.insert("bt-max-peers".to_owned(), json!("80"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
-            json!("udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce"),
+            json!("udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce"),
         );
     } else {
         options.insert("check-integrity".to_owned(), json!("false"));
@@ -767,6 +800,41 @@ async fn retry_download_impl(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| "aria2 did not return a new download ID.".to_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_prioritize_download(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+    gid: String,
+) -> Result<(), String> {
+    validate_gid(&gid)?;
+    let connection = service.connection(&app)?;
+
+    // 1. Pause any currently active download(s) so this chosen download takes the active slot
+    if let Ok(active) = connection.call("aria2.tellActive", vec![json!(["gid"])]).await {
+        if let Some(list) = active.as_array() {
+            for item in list {
+                if let Some(active_gid) = item.get("gid").and_then(Value::as_str) {
+                    if active_gid != gid {
+                        let _ = connection.call("aria2.pause", vec![json!(active_gid)]).await;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Move target download to position 0 in the waiting queue
+    let _ = connection
+        .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
+        .await;
+
+    // 3. Unpause target download (or retry if stopped/error)
+    if connection.call("aria2.unpause", vec![json!(gid)]).await.is_err() {
+        let _ = retry_download_impl(&app, &service, &gid).await?;
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -845,7 +913,10 @@ pub(crate) async fn aria2_list_downloads(
         "files",
         "bittorrent",
         "followedBy",
-        "following"
+        "following",
+        "numSeeders",
+        "connections",
+        "infoHash"
     ]);
 
     let mut all = Vec::new();
