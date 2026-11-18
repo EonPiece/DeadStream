@@ -2034,6 +2034,7 @@ pub fn run() {
             aria2_engine::aria2_list_downloads,
             aria2_engine::aria2_pause_download,
             aria2_engine::aria2_resume_download,
+            aria2_engine::aria2_retry_download,
             aria2_engine::aria2_cancel_download,
             aria2_engine::aria2_remove_download_result,
             aria2_engine::aria2_get_default_download_directory,

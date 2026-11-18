@@ -9,6 +9,9 @@ import {
   ArrowDownCircle,
   FolderOpen,
   TrendingUp,
+  AlertCircle,
+  RotateCcw,
+  Radio,
 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
 import {
@@ -27,6 +30,7 @@ import {
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { typeClass } from '../components/ui/Button';
 import { aria2Engine } from '../lib/aria2';
+import { getDirectGames } from '../lib/directGames';
 
 const chartConfig = {
   network: {
@@ -65,9 +69,47 @@ function formatETA(seconds) {
   return `${h}h ${remainingMins}m remaining`;
 }
 
-function getDownloadName(item) {
+function getDownloadErrorMessage(item) {
+  if (item?.errorMessage && item.errorMessage.trim()) return item.errorMessage.trim();
+  const code = Number(item?.errorCode);
+  switch (code) {
+    case 1: return 'Unknown network error.';
+    case 2: return 'Download timed out. Remote host stopped responding.';
+    case 3:
+    case 4: return 'Resource not found (404). File may have been removed or link expired.';
+    case 5: return 'Download speed fell below minimum threshold.';
+    case 6: return 'Network connection interrupted.';
+    case 7: return 'Unfinished download segments remaining.';
+    case 8: return 'Remote server does not support resume.';
+    case 9: return 'Not enough disk space on target drive.';
+    case 12: return 'Target file already exists on disk.';
+    case 16: return 'Disk write or file I/O error occurred.';
+    case 18: return 'DNS resolution failed. Host could not be resolved.';
+    case 23: return 'HTTP authorization required.';
+    case 28: return 'Server returned error (host rate-limited or temporarily unavailable).';
+    case 29: return 'Server returned 403 Forbidden (download link expired).';
+    case 32: return 'Checksum integrity verification failed.';
+    default: return item?.errorCode ? `Download interrupted (Error ${item.errorCode})` : 'Download interrupted.';
+  }
+}
+
+function getDownloadName(item, directGames = []) {
   if (item.bittorrent?.info?.name) {
     return item.bittorrent.info.name;
+  }
+  if (Array.isArray(directGames) && directGames.length > 0) {
+    const directMatch = directGames.find((g) => {
+      if (g.gid && String(g.gid) === String(item.gid)) return true;
+      if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
+      if (g.gid && Array.isArray(item.followedBy) && item.followedBy.includes(String(g.gid))) return true;
+      const gPathNorm = (g.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
+      const iDirNorm = (item.dir || '').replace(/\\/g, '/').toLowerCase().trim();
+      if (gPathNorm && iDirNorm && (gPathNorm === iDirNorm || gPathNorm.startsWith(iDirNorm) || iDirNorm.startsWith(gPathNorm))) return true;
+      return false;
+    });
+    if (directMatch?.title) {
+      return directMatch.title;
+    }
   }
   if (Array.isArray(item.files) && item.files.length > 0) {
     const rawPath = item.files[0]?.path || '';
@@ -85,12 +127,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
 
   const [downloads, setDownloads] = useState([]);
+  const [directGames, setDirectGames] = useState(() => getDirectGames());
   const [actionPending, setActionPending] = useState(new Set());
   const [speedHistory, setSpeedHistory] = useState(() => Array(30).fill(0));
   const [diskHistory, setDiskHistory] = useState(() => Array(30).fill(0));
   const [currentDiskSpeed, setCurrentDiskSpeed] = useState(0);
   const peakSpeedRef = useRef(0);
   const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
+
+  useEffect(() => {
+    const handleDirectUpdate = (e) => {
+      if (Array.isArray(e.detail)) setDirectGames(e.detail);
+      else setDirectGames(getDirectGames());
+    };
+    window.addEventListener('deadsteam:direct-games-updated', handleDirectUpdate);
+    return () => window.removeEventListener('deadsteam:direct-games-updated', handleDirectUpdate);
+  }, []);
 
   const fetchDownloads = useCallback(async () => {
     if (!window.__TAURI_INTERNALS__) return;
@@ -171,7 +223,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await aria2Engine.resume(gid);
       await fetchDownloads();
     } catch (err) {
-      console.error('Failed to resume download:', err);
+      console.warn('Resume via unpause failed, attempting retry recovery:', err);
+      try {
+        await aria2Engine.retry(gid);
+        await fetchDownloads();
+      } catch (retryErr) {
+        console.error('Failed to retry download:', retryErr);
+      }
     } finally {
       setActionPending((prev) => {
         const next = new Set(prev);
@@ -221,15 +279,19 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     if (active) {
       hero = active;
     } else {
-      // If none active, pick first waiting or paused
-      hero = downloads.find((d) => d.status === 'waiting' || d.status === 'paused') || null;
+      // If none active, pick first waiting, paused, or error
+      hero = downloads.find((d) => d.status === 'waiting' || d.status === 'paused' || d.status === 'error') || null;
     }
 
     for (const d of downloads) {
       if (hero && d.gid === hero.gid) continue;
+      // Skip 0-byte magnet metadata placeholder tasks from completed list if they spawned a followedBy download
       if (d.status === 'complete') {
-        completed.push(d);
-      } else if (d.status === 'waiting' || d.status === 'paused' || d.status === 'error') {
+        const hasFollowedBy = Array.isArray(d.followedBy) && d.followedBy.length > 0;
+        if (!hasFollowedBy) {
+          completed.push(d);
+        }
+      } else if (d.status === 'waiting' || d.status === 'paused' || d.status === 'error' || d.status === 'active') {
         queued.push(d);
       }
     }
@@ -371,13 +433,15 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               {activeItem && (
                 <div className="border border-white/10 rounded-xl bg-[#242525] p-6 shadow-xl flex flex-col gap-4 relative overflow-hidden">
                   {(() => {
-                    const name = getDownloadName(activeItem);
+                    const name = getDownloadName(activeItem, directGames);
                     const total = Number(activeItem.totalLength || 0);
                     const completed = Number(activeItem.completedLength || 0);
                     const speed = Number(activeItem.downloadSpeed || 0);
                     const percent =
                       total > 0 ? Math.min(100, (completed / total) * 100).toFixed(1) : '0';
                     const isPending = actionPending.has(activeItem.gid);
+                    const isResolvingMetadata =
+                      activeItem.status === 'active' && Boolean(activeItem.bittorrent) && total === 0;
                     const etaText =
                       speed > 0 && total > completed ? formatETA((total - completed) / speed) : '';
 
@@ -387,12 +451,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           {/* Left: Meta details (no install icon box) */}
                           <div className="flex flex-col gap-1.5 min-w-0 flex-1">
                             <div className="flex items-center gap-2.5">
-                              {activeItem.status === 'active' && (
+                              {isResolvingMetadata ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/30 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300 tracking-wide uppercase">
+                                  <Radio size={12} className="animate-pulse" />
+                                  Resolving Metadata
+                                </span>
+                              ) : activeItem.status === 'active' ? (
                                 <span className="inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white tracking-wide uppercase">
                                   <ArrowDownCircle size={12} />
                                   Downloading
                                 </span>
-                              )}
+                              ) : activeItem.status === 'error' ? (
+                                <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-300 tracking-wide uppercase">
+                                  <AlertCircle size={12} />
+                                  Interrupted
+                                </span>
+                              ) : null}
                               {activeItem.status === 'paused' && (
                                 <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-gray-400 tracking-wide uppercase">
                                   <Pause size={12} />
@@ -419,6 +493,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 {activeItem.dir}
                               </p>
                             )}
+                            {activeItem.status === 'error' && (
+                              <p className="text-xs text-red-300/90 flex items-center gap-1.5 mt-0.5">
+                                <AlertCircle size={12} className="shrink-0" />
+                                <span>{getDownloadErrorMessage(activeItem)}</span>
+                              </p>
+                            )}
                           </div>
 
                           {/* Right: Controls */}
@@ -432,6 +512,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               >
                                 <Pause size={13} />
                                 <span>Pause</span>
+                              </button>
+                            ) : activeItem.status === 'error' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleResume(activeItem.gid)}
+                                disabled={isPending}
+                                className="bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-all shadow-sm disabled:opacity-50"
+                              >
+                                <RotateCcw size={13} />
+                                <span>Retry download</span>
                               </button>
                             ) : (
                               <button
@@ -462,16 +552,24 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           <div className="h-2 w-full overflow-hidden rounded-full bg-black/40 border border-white/5">
                             <div
                               className={`h-full transition-all duration-300 rounded-full ${
-                                activeItem.status === 'paused' ? 'bg-gray-500' : 'bg-white'
+                                activeItem.status === 'error'
+                                  ? 'bg-red-500'
+                                  : activeItem.status === 'paused'
+                                  ? 'bg-gray-500'
+                                  : isResolvingMetadata
+                                  ? 'bg-sky-400 animate-pulse'
+                                  : 'bg-white'
                               }`}
-                              style={{ width: `${percent}%` }}
+                              style={{ width: isResolvingMetadata ? '100%' : `${percent}%` }}
                             />
                           </div>
 
                           {/* Telemetry Stats row */}
                           <div className="flex items-center justify-between text-xs text-gray-400 font-medium pt-1">
                             <span>
-                              {formatBytes(completed)} of {total > 0 ? formatBytes(total) : 'Unknown size'} ({percent}%)
+                              {isResolvingMetadata
+                                ? 'Connecting to seeders & fetching torrent metadata…'
+                                : `${formatBytes(completed)} of ${total > 0 ? formatBytes(total) : 'Unknown size'} (${percent}%)`}
                             </span>
                             {etaText && (
                               <span className="tabular-nums text-gray-300">{etaText}</span>
@@ -484,11 +582,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                 </div>
               )}
 
-              {/* 2. QUEUED ITEMS LIST */}
+              {/* 2. QUEUED / INTERRUPTED ITEMS LIST */}
               {queuedItems.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <span>Queued</span>
+                    <span>Queue & Transfers</span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 text-gray-400 font-medium">
                       {queuedItems.length}
                     </span>
@@ -496,7 +594,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                   <div className="flex flex-col gap-2.5">
                     {queuedItems.map((item) => {
-                      const name = getDownloadName(item);
+                      const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
                       const isPending = actionPending.has(item.gid);
 
@@ -512,20 +610,43 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             <div className="flex items-center gap-2 text-[11px] text-gray-400">
                               <span>{total > 0 ? formatBytes(total) : 'Unknown size'}</span>
                               <span>•</span>
-                              <span className="capitalize">{item.status}</span>
+                              <span className={`capitalize ${item.status === 'error' ? 'text-red-400 font-semibold' : ''}`}>
+                                {item.status === 'error' ? 'Interrupted' : item.status}
+                              </span>
+                              {item.status === 'error' && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-red-300/80 truncate max-w-sm">
+                                    {getDownloadErrorMessage(item)}
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleResume(item.gid)}
-                              disabled={isPending}
-                              className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
-                              title="Start now"
-                            >
-                              <Play size={13} fill="currentColor" />
-                            </button>
+                            {item.status === 'error' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleResume(item.gid)}
+                                disabled={isPending}
+                                className="h-8 px-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20 flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-50"
+                                title="Retry download"
+                              >
+                                <RotateCcw size={12} />
+                                <span>Retry</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleResume(item.gid)}
+                                disabled={isPending}
+                                className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
+                                title="Start now"
+                              >
+                                <Play size={13} fill="currentColor" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleCancelOrRemove(item)}
@@ -555,7 +676,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                   <div className="flex flex-col gap-2">
                     {completedItems.map((item) => {
-                      const name = getDownloadName(item);
+                      const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
 
                       return (

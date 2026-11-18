@@ -130,18 +130,45 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
     // Find matching aria2 download
     let match = null;
     if (Array.isArray(downloadsList)) {
+      // 1. Direct match by GID or followedBy / following
       match = downloadsList.find((d) => {
         if (game.gid && String(d.gid) === String(game.gid)) return true;
-        const gamePathNorm = (game.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
-        const dDirNorm = (d.dir || '').replace(/\\/g, '/').toLowerCase().trim();
-        if (gamePathNorm && dDirNorm && (dDirNorm === gamePathNorm || gamePathNorm.startsWith(dDirNorm) || dDirNorm.startsWith(gamePathNorm))) return true;
-        const firstFile = d.files?.[0]?.path ? d.files[0].path.replace(/\\/g, '/').toLowerCase() : '';
-        if (gamePathNorm && firstFile && firstFile.includes(gamePathNorm)) return true;
-        const gameTitleNorm = (game.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const downloadName = (d.bittorrent?.info?.name || d.files?.[0]?.path || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (gameTitleNorm.length > 4 && downloadName.includes(gameTitleNorm)) return true;
+        if (game.gid && d.following && String(d.following) === String(game.gid)) return true;
+        if (game.gid && Array.isArray(d.followedBy) && d.followedBy.includes(String(game.gid))) return true;
         return false;
       });
+
+      // If match was a magnet metadata task and it spawned a followedBy task:
+      if (match && Array.isArray(match.followedBy) && match.followedBy.length > 0) {
+        const nextGid = match.followedBy[0];
+        const realTask = downloadsList.find((d) => String(d.gid) === String(nextGid));
+        if (realTask) {
+          match = realTask;
+          if (game.gid !== nextGid) {
+            game.gid = nextGid;
+            changed = true;
+          }
+        }
+      }
+
+      // 2. Fallback matching by directory or game title
+      if (!match) {
+        match = downloadsList.find((d) => {
+          const gamePathNorm = (game.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
+          const dDirNorm = (d.dir || '').replace(/\\/g, '/').toLowerCase().trim();
+          if (gamePathNorm && dDirNorm && (dDirNorm === gamePathNorm || gamePathNorm.startsWith(dDirNorm) || dDirNorm.startsWith(gamePathNorm))) return true;
+          const firstFile = d.files?.[0]?.path ? d.files[0].path.replace(/\\/g, '/').toLowerCase() : '';
+          if (gamePathNorm && firstFile && firstFile.includes(gamePathNorm)) return true;
+          const gameTitleNorm = (game.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const downloadName = (d.bittorrent?.info?.name || d.files?.[0]?.path || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (gameTitleNorm.length > 4 && downloadName.includes(gameTitleNorm)) return true;
+          return false;
+        });
+        if (match && match.gid && match.gid !== game.gid) {
+          game.gid = match.gid;
+          changed = true;
+        }
+      }
     }
 
     let isComplete = false;
@@ -152,17 +179,24 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
         changed = true;
       }
 
-      if (match.status === 'complete' || (Number(match.totalLength) > 0 && match.totalLength === match.completedLength)) {
-        isComplete = true;
-      } else if (match.status === 'active' || match.status === 'waiting' || match.status === 'paused') {
-        isDownloading = true;
-      }
-    }
+      const total = Number(match.totalLength || 0);
+      const completed = Number(match.completedLength || 0);
+      const hasFollowedBy = Array.isArray(match.followedBy) && match.followedBy.length > 0;
 
-    if (isDownloading && game.status !== 'installed') {
-      if (game.status !== 'downloading') {
-        game.status = 'downloading';
-        changed = true;
+      // Only mark complete if it's genuinely completed with actual bytes downloaded (not a 0-byte metadata task)
+      if (!hasFollowedBy && match.status === 'complete' && total > 0 && completed >= total) {
+        isComplete = true;
+      } else if (match.status === 'active' || match.status === 'waiting' || match.status === 'paused' || hasFollowedBy) {
+        isDownloading = true;
+        if (game.status !== 'downloading' && game.status !== 'installed') {
+          game.status = 'downloading';
+          changed = true;
+        }
+      } else if (match.status === 'error') {
+        if (game.status !== 'error' && game.status !== 'installed') {
+          game.status = 'error';
+          changed = true;
+        }
       }
     }
 
@@ -173,7 +207,8 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
         const dirExists = Boolean(check?.directory);
         const found = Boolean(check?.found);
 
-        if (isComplete || (dirExists && !isDownloading)) {
+        // Crucial fix: Do NOT mark installed while actively downloading or errored in aria2
+        if (isComplete || (!match && dirExists)) {
           if (game.status !== 'installed') {
             game.status = 'installed';
             game.completedAt = game.completedAt || Date.now();

@@ -45,6 +45,11 @@ export const aria2Engine = Object.freeze({
     return invoke('aria2_resume_download', { gid: String(gid) });
   },
 
+  retry(gid) {
+    desktopOnly();
+    return invoke('aria2_retry_download', { gid: String(gid) });
+  },
+
   cancel(gid) {
     desktopOnly();
     return invoke('aria2_cancel_download', { gid: String(gid) });
