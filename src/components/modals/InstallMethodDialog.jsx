@@ -510,7 +510,7 @@ export const InstallMethodDialog = ({
                             {release.fileSize || 'Unknown size'}
                           </span>
                         </div>
-                        <h3 className="text-white font-semibold text-sm leading-snug group-hover:text-blue-100 transition-colors">
+                        <h3 className="text-white font-medium text-sm leading-snug group-hover:text-white transition-colors">
                           {release.title}
                         </h3>
                         <div className="flex items-center gap-4 text-gray-500 text-[11px] font-medium">
