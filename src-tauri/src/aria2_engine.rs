@@ -1168,7 +1168,7 @@ pub(crate) async fn aria2_cancel_download(
     // 2. Delete downloaded files and directories if requested
     if should_delete_files {
         // Small delay to let aria2 close any open file handles on Windows
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        std::thread::sleep(Duration::from_millis(80));
 
         // Delete explicit files and .aria2 control files
         for f in &files_to_delete {
