@@ -35,6 +35,7 @@ export const SettingsView = ({
   onBrowseSteamDirectory,
   onAutoDetectSteamDirectory,
   onReinstallBetterSteamTools,
+  onClearSteamDownloadCache,
   askToInstallBypass = true,
   onAskToInstallBypassChange,
   showInstalledGames = true,
@@ -61,6 +62,8 @@ export const SettingsView = ({
   const [cacheMessage, setCacheMessage] = useState('');
   const [toolsActionState, setToolsActionState] = useState('');
   const [toolsMessage, setToolsMessage] = useState(null);
+  const [clearSteamCacheState, setClearSteamCacheState] = useState('');
+  const [clearSteamCacheMessage, setClearSteamCacheMessage] = useState(null);
   const [profileNameDraft, setProfileNameDraft] = useState(activeProfile?.name || '');
   const [profileImageError, setProfileImageError] = useState('');
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
@@ -101,6 +104,26 @@ export const SettingsView = ({
       });
     } finally {
       setToolsActionState('');
+    }
+  };
+
+  const handleClearSteamCache = async () => {
+    if (clearSteamCacheState) return;
+    setClearSteamCacheState('clearing');
+    setClearSteamCacheMessage(null);
+    try {
+      const receipt = await onClearSteamDownloadCache?.();
+      setClearSteamCacheMessage({
+        isError: false,
+        text: receipt?.message || 'Steam download cache cleared successfully.',
+      });
+    } catch (error) {
+      setClearSteamCacheMessage({
+        isError: true,
+        text: String(error?.message || error || 'Failed to clear Steam download cache.'),
+      });
+    } finally {
+      setClearSteamCacheState('');
     }
   };
 
@@ -344,7 +367,7 @@ export const SettingsView = ({
 
               <SettingRow
                 title="BetterSteamTools"
-                description="Installs or reinstalls BetterSteamTools integration into your Steam directory. Closes Steam, cleans conflicting DLLs, and deploys the latest tools."
+                description="Installs or reinstalls BetterSteamTools integration into your Steam directory. Closes Steam, clears download cache, cleans conflicting DLLs, and deploys the latest tools."
               >
                 <div className="flex flex-col items-end gap-1.5 sm:w-auto">
                   <button
@@ -358,6 +381,27 @@ export const SettingsView = ({
                   {toolsMessage && (
                     <p role="status" className={`text-xs ${toolsMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
                       {toolsMessage.text}
+                    </p>
+                  )}
+                </div>
+              </SettingRow>
+
+              <SettingRow
+                title="Clear Steam download cache"
+                description="Flushes temporary downloading manifests, chunk staging folders, and appcache data across all configured Steam libraries to resolve stuck or corrupted downloads."
+              >
+                <div className="flex flex-col items-end gap-1.5 sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={Boolean(clearSteamCacheState)}
+                    onClick={handleClearSteamCache}
+                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {clearSteamCacheState === 'clearing' ? 'Clearing…' : 'Clear cache'}
+                  </button>
+                  {clearSteamCacheMessage && (
+                    <p role="status" className={`text-xs ${clearSteamCacheMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                      {clearSteamCacheMessage.text}
                     </p>
                   )}
                 </div>

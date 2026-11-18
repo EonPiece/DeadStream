@@ -42,6 +42,7 @@ export default function AppShell({
   handleBrowseSteamDirectory,
   handleSteamDirectoryChange,
   handleReinstallBetterSteamTools,
+  handleClearSteamDownloadCache,
   includeManifests,
   installError,
   installGame,
@@ -383,6 +384,7 @@ export default function AppShell({
                 onBrowseSteamDirectory={handleBrowseSteamDirectory}
                 onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
                 onReinstallBetterSteamTools={handleReinstallBetterSteamTools}
+                onClearSteamDownloadCache={handleClearSteamDownloadCache}
                 steamDirectoryStatus={steamDirectoryStatus}
                 steamScanStatus={steamScanStatus}
                 steamGameCount={steamLibraryGames.length}

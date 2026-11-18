@@ -1831,6 +1831,13 @@ async fn install_better_steam_tools(
 }
 
 #[tauri::command]
+async fn clear_steam_download_cache(
+    steam_folder: Option<String>,
+) -> Result<installer::ClearSteamDownloadCacheReceipt, String> {
+    installer::clear_steam_download_cache_impl(steam_folder)
+}
+
+#[tauri::command]
 fn get_better_steam_tools_url() -> String {
     installer::get_better_steam_tools_url()
 }
@@ -1988,6 +1995,7 @@ pub fn run() {
             remove_steam_game,
             install_steam_game,
             repair_steam_download_cache,
+            clear_steam_download_cache,
             install_better_steam_tools,
             get_better_steam_tools_url,
             set_better_steam_tools_url,

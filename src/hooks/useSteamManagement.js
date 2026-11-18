@@ -390,6 +390,16 @@ export function useSteamManagement({
     });
   }, [customSteamFolder, steamSnapshot]);
 
+  const handleClearSteamDownloadCache = useCallback(async () => {
+    if (!window.__TAURI_INTERNALS__) {
+      throw new Error('Steam download cache clearing is only available in the desktop app.');
+    }
+    const effectiveFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
+    return await invoke('clear_steam_download_cache', {
+      steamFolder: effectiveFolder,
+    });
+  }, [customSteamFolder, steamSnapshot]);
+
   const removeSteamGame = useCallback(async (appId, { preserveArtwork = false, keepLua = true } = {}) => {
     if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadSteam desktop app.');
     const numId = Number(appId);
@@ -571,6 +581,7 @@ export function useSteamManagement({
     handleBrowseSteamDirectory,
     handleAutoDetectSteamDirectory,
     handleReinstallBetterSteamTools,
+    handleClearSteamDownloadCache,
     removeSteamGame,
     executeInstall,
     toggleLibrary,

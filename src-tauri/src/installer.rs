@@ -50,6 +50,16 @@ pub struct BetterSteamToolsReceipt {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClearSteamDownloadCacheReceipt {
+    pub success: bool,
+    pub items_cleared: usize,
+    pub bytes_cleared: u64,
+    pub libraries_cleared: usize,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteamRepairReceipt {
     pub success: bool,
     pub app_id: u32,
@@ -701,6 +711,165 @@ pub fn purge_colliding_steam_dlls(steam_root: &Path) -> Vec<String> {
     removed
 }
 
+fn recursive_remove_and_count(path: &Path) -> (usize, u64) {
+    let mut files_count = 0usize;
+    let mut bytes = 0u64;
+
+    if path.is_file() || path.is_symlink() {
+        bytes += path.metadata().map(|m| m.len()).unwrap_or(0);
+        if fs::remove_file(path).is_ok() {
+            files_count += 1;
+        }
+    } else if path.is_dir() {
+        fn walk_calc(dir: &Path, count: &mut usize, bytes: &mut u64) {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        walk_calc(&p, count, bytes);
+                    } else {
+                        *bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        *count += 1;
+                    }
+                }
+            }
+        }
+        walk_calc(path, &mut files_count, &mut bytes);
+        let _ = fs::remove_dir_all(path);
+    }
+
+    (files_count, bytes)
+}
+
+fn format_cache_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+
+    if bytes >= GB {
+        format!("{:.2} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadCacheReceipt {
+    let mut items_cleared = 0usize;
+    let mut bytes_cleared = 0u64;
+    let mut libraries_count = 0usize;
+
+    let roots = library_roots(steam_root);
+    for root in &roots {
+        let steamapps = root.join("steamapps");
+        if !steamapps.is_dir() {
+            continue;
+        }
+        libraries_count += 1;
+
+        // 1. Clear contents inside steamapps/downloading/*
+        let downloading_dir = steamapps.join("downloading");
+        if downloading_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&downloading_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let (count, bytes) = recursive_remove_and_count(&path);
+                    items_cleared += count;
+                    bytes_cleared += bytes;
+                }
+            }
+        }
+
+        // 2. Clear contents inside steamapps/temp/*
+        let temp_dir = steamapps.join("temp");
+        if temp_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&temp_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let (count, bytes) = recursive_remove_and_count(&path);
+                    items_cleared += count;
+                    bytes_cleared += bytes;
+                }
+            }
+        }
+
+        // 3. Clear temporary patch / download artifacts directly in steamapps
+        if let Ok(entries) = fs::read_dir(&steamapps) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+                        let ext_lower = ext.to_lowercase();
+                        if ext_lower == "patch" || ext_lower == "download" || ext_lower == "staged" {
+                            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                            if fs::remove_file(&path).is_ok() {
+                                items_cleared += 1;
+                                bytes_cleared += size;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Clear <steam_root>/appcache/httpcache/*
+    let httpcache_dir = steam_root.join("appcache").join("httpcache");
+    if httpcache_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&httpcache_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let (count, bytes) = recursive_remove_and_count(&path);
+                items_cleared += count;
+                bytes_cleared += bytes;
+            }
+        }
+    }
+
+    // 5. Clear <steam_root>/package/tmp/*
+    let package_tmp = steam_root.join("package").join("tmp");
+    if package_tmp.is_dir() {
+        if let Ok(entries) = fs::read_dir(&package_tmp) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let (count, bytes) = recursive_remove_and_count(&path);
+                items_cleared += count;
+                bytes_cleared += bytes;
+            }
+        }
+    }
+
+    let formatted_bytes = format_cache_bytes(bytes_cleared);
+    let message = if items_cleared > 0 {
+        format!(
+            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s)."
+        )
+    } else {
+        format!(
+            "Steam download cache is already clean across {libraries_count} library folder(s)."
+        )
+    };
+
+    ClearSteamDownloadCacheReceipt {
+        success: true,
+        items_cleared,
+        bytes_cleared,
+        libraries_cleared: libraries_count,
+        message,
+    }
+}
+
+pub fn clear_steam_download_cache_impl(
+    steam_folder: Option<String>,
+) -> Result<ClearSteamDownloadCacheReceipt, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+    try_close_steam(&steam_root);
+    Ok(clear_steam_download_cache_core(&steam_root))
+}
+
 pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBuf]) -> usize {
     let config_depotcache = steam_root.join("config").join("depotcache");
     let root_depotcache = steam_root.join("depotcache");
@@ -1308,6 +1477,9 @@ pub async fn install_better_steam_tools_impl(
     // 1. The installer tries to close Steam.
     try_close_steam(&steam_root);
 
+    // Automatically purge Steam download cache when reinstalling BetterSteamTools
+    let cache_receipt = clear_steam_download_cache_core(&steam_root);
+
     // Setup temporary installation and rollback backup directories
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1527,13 +1699,19 @@ pub async fn install_better_steam_tools_impl(
 
     let _ = fs::remove_dir_all(&temp_install_dir);
 
+    let cache_msg = if cache_receipt.items_cleared > 0 {
+        format!(" Cleared {} download cache item(s).", cache_receipt.items_cleared)
+    } else {
+        String::new()
+    };
+
     Ok(BetterSteamToolsReceipt {
         success: true,
         steam_root: steam_root.to_string_lossy().into_owned(),
         files_copied,
         stplugin_synced_to_lua,
         message: format!(
-            "BetterSteamTools successfully installed: {files_copied} file(s) deployed, {stplugin_synced_to_lua} plugin(s) synchronized."
+            "BetterSteamTools successfully installed: {files_copied} file(s) deployed, {stplugin_synced_to_lua} plugin(s) synchronized.{cache_msg}"
         ),
     })
 }
@@ -2485,6 +2663,58 @@ mod tests {
         assert_eq!(synced, 2);
         assert!(root_depotcache.join("12345_67890.manifest").is_file());
         assert!(root_depotcache.join("99999_11111.manifest").is_file());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_clear_steam_download_cache_core() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ds_test_cache_clear_{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let steam_dir = temp_dir.join("Steam");
+        let steamapps = steam_dir.join("steamapps");
+        let downloading = steamapps.join("downloading").join("480");
+        let temp = steamapps.join("temp").join("480");
+        let httpcache = steam_dir.join("appcache").join("httpcache");
+        let common = steamapps.join("common").join("MyGame");
+        let depotcache = steam_dir.join("depotcache");
+
+        fs::create_dir_all(&downloading).unwrap();
+        fs::create_dir_all(&temp).unwrap();
+        fs::create_dir_all(&httpcache).unwrap();
+        fs::create_dir_all(&common).unwrap();
+        fs::create_dir_all(&depotcache).unwrap();
+
+        fs::write(steam_dir.join("steam.exe"), b"dummy steam").unwrap();
+        fs::write(downloading.join("chunk_data.bin"), b"corrupted chunks").unwrap();
+        fs::write(temp.join("staging.tmp"), b"staging data").unwrap();
+        fs::write(steamapps.join("corrupted.patch"), b"patch file").unwrap();
+        fs::write(httpcache.join("http_cdn_cache.dat"), b"cdn cache").unwrap();
+
+        // Critical safety: common files and depot manifests must be preserved!
+        let game_exe = common.join("game.exe");
+        let manifest = depotcache.join("480_12345.manifest");
+        fs::write(&game_exe, b"game executable").unwrap();
+        fs::write(&manifest, b"depot manifest").unwrap();
+
+        let receipt = clear_steam_download_cache_core(&steam_dir);
+        assert!(receipt.success);
+        assert!(receipt.items_cleared >= 4);
+        assert!(receipt.bytes_cleared > 0);
+
+        // Downloading & temp items cleared
+        assert!(!downloading.join("chunk_data.bin").exists());
+        assert!(!temp.join("staging.tmp").exists());
+        assert!(!steamapps.join("corrupted.patch").exists());
+        assert!(!httpcache.join("http_cdn_cache.dat").exists());
+
+        // Game files and depot manifests preserved
+        assert!(game_exe.is_file());
+        assert_eq!(fs::read(&game_exe).unwrap(), b"game executable");
+        assert!(manifest.is_file());
+        assert_eq!(fs::read(&manifest).unwrap(), b"depot manifest");
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
