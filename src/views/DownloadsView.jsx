@@ -31,7 +31,7 @@ import {
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { typeClass } from '../components/ui/Button';
 import { aria2Engine } from '../lib/aria2';
-import { getDirectGames } from '../lib/directGames';
+import { getDirectGames, removeDirectGame } from '../lib/directGames';
 
 const chartConfig = {
   network: {
@@ -159,6 +159,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const [currentDiskSpeed, setCurrentDiskSpeed] = useState(0);
   const peakSpeedRef = useRef(0);
   const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
+  const pendingOverridesRef = useRef(new Map());
 
   useEffect(() => {
     const handleDirectUpdate = (e) => {
@@ -174,10 +175,29 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     try {
       const list = await aria2Engine.listDownloads();
       if (Array.isArray(list)) {
-        setDownloads(list);
+        // Merge with pending user action overrides to ensure instant response without UI jitter
+        const merged = list
+          .filter((d) => {
+            const pending = pendingOverridesRef.current.get(String(d.gid));
+            return pending?.status !== 'removed';
+          })
+          .map((d) => {
+            const pending = pendingOverridesRef.current.get(String(d.gid));
+            if (pending) {
+              if (d.status === pending.status) {
+                // aria2 engine confirmed the new state, clear override
+                pendingOverridesRef.current.delete(String(d.gid));
+                return d;
+              }
+              return { ...d, ...pending };
+            }
+            return d;
+          });
+
+        setDownloads(merged);
 
         // Update real-time aggregate speed
-        const currentSpeed = list.reduce(
+        const currentSpeed = merged.reduce(
           (acc, d) => acc + (d.status === 'active' ? Number(d.downloadSpeed || 0) : 0),
           0
         );
@@ -194,7 +214,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         // Compute disk write activity
         const now = Date.now();
         const timeDelta = Math.max((now - lastSampleRef.current.time) / 1000, 0.5);
-        const totalCompleted = list.reduce(
+        const totalCompleted = merged.reduce(
           (acc, d) => acc + (d.status === 'active' ? Number(d.completedLength || 0) : 0),
           0
         );
@@ -227,8 +247,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   }, [isActive, fetchDownloads]);
 
   const handlePause = async (gid) => {
+    const gidStr = String(gid);
+    pendingOverridesRef.current.set(gidStr, { status: 'paused', downloadSpeed: '0' });
     setDownloads((prev) =>
-      prev.map((d) => (d.gid === gid ? { ...d, status: 'paused', downloadSpeed: '0' } : d))
+      prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'paused', downloadSpeed: '0' } : d))
     );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
@@ -236,6 +258,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to pause download:', err);
+      pendingOverridesRef.current.delete(gidStr);
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
@@ -247,8 +270,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   };
 
   const handleResume = async (gid) => {
+    const gidStr = String(gid);
+    pendingOverridesRef.current.set(gidStr, { status: 'active' });
     setDownloads((prev) =>
-      prev.map((d) => (d.gid === gid ? { ...d, status: 'active' } : d))
+      prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'active' } : d))
     );
     setActionPending((prev) => new Set(prev).add(gid));
     try {
@@ -261,6 +286,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         await fetchDownloads();
       } catch (retryErr) {
         console.error('Failed to retry download:', retryErr);
+        pendingOverridesRef.current.delete(gidStr);
       }
       await fetchDownloads();
     } finally {
@@ -273,10 +299,15 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   };
 
   const handlePrioritize = async (gid) => {
+    const gidStr = String(gid);
+    pendingOverridesRef.current.set(gidStr, { status: 'active' });
     setDownloads((prev) =>
       prev.map((d) => {
-        if (d.gid === gid) return { ...d, status: 'active' };
-        if (d.status === 'active') return { ...d, status: 'paused', downloadSpeed: '0' };
+        if (String(d.gid) === gidStr) return { ...d, status: 'active' };
+        if (d.status === 'active') {
+          pendingOverridesRef.current.set(String(d.gid), { status: 'paused', downloadSpeed: '0' });
+          return { ...d, status: 'paused', downloadSpeed: '0' };
+        }
         return d;
       })
     );
@@ -291,6 +322,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         await fetchDownloads();
       } catch (resumeErr) {
         console.error('Failed to resume/prioritize download:', resumeErr);
+        pendingOverridesRef.current.delete(gidStr);
       }
       await fetchDownloads();
     } finally {
@@ -304,23 +336,50 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const handleCancelOrRemove = async (item) => {
     const gid = item.gid;
+    const gidStr = String(gid);
+    pendingOverridesRef.current.set(gidStr, { status: 'removed' });
+    if (Array.isArray(item.followedBy)) {
+      item.followedBy.forEach((f) => pendingOverridesRef.current.set(String(f), { status: 'removed' }));
+    }
+    if (item.following) {
+      pendingOverridesRef.current.set(String(item.following), { status: 'removed' });
+    }
+
     setDownloads((prev) =>
       prev.filter(
         (d) =>
-          d.gid !== gid &&
-          (!Array.isArray(d.followedBy) || !d.followedBy.includes(gid)) &&
-          d.following !== gid
+          String(d.gid) !== gidStr &&
+          (!Array.isArray(d.followedBy) || !d.followedBy.map(String).includes(gidStr)) &&
+          String(d.following) !== gidStr
       )
     );
     setActionPending((prev) => new Set(prev).add(gid));
+
+    // Also remove from directGames if tracked
     try {
-      await aria2Engine.cancel(gid);
+      const games = getDirectGames();
+      const match = games.find((g) => {
+        if (g.gid && String(g.gid) === gidStr) return true;
+        if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
+        if (g.gid && Array.isArray(item.followedBy) && item.followedBy.map(String).includes(String(g.gid))) return true;
+        return false;
+      });
+      if (match?.appId) {
+        removeDirectGame(match.appId);
+      }
+    } catch (e) {
+      console.warn('Failed to clean directGames entry:', e);
+    }
+
+    try {
+      await aria2Engine.cancel(gid, true);
       await aria2Engine.removeResult(gid);
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to cancel or remove download:', err);
       await fetchDownloads();
     } finally {
+      pendingOverridesRef.current.delete(gidStr);
       setActionPending((prev) => {
         const next = new Set(prev);
         next.delete(gid);

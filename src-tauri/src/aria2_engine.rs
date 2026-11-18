@@ -4,7 +4,7 @@ use std::{
     collections::hash_map::RandomState,
     hash::{BuildHasher, Hash, Hasher},
     net::{SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -716,6 +716,95 @@ pub(crate) async fn aria2_download_status(
         .map_err(|error| format!("aria2 returned an invalid download status: {error}"))
 }
 
+fn is_safe_to_remove_directory(dir: &Path, app: &AppHandle) -> bool {
+    let Ok(canonical) = dir.canonicalize() else {
+        return false;
+    };
+
+    if !canonical.is_dir() {
+        return false;
+    }
+
+    if canonical.parent().is_none() || canonical.as_os_str().len() <= 3 {
+        return false;
+    }
+
+    let mut protected = Vec::new();
+    if let Ok(d) = app.path().download_dir() {
+        if let Ok(c) = d.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(d) = app.path().desktop_dir() {
+        if let Ok(c) = d.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(d) = app.path().document_dir() {
+        if let Ok(c) = d.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(d) = app.path().app_data_dir() {
+        if let Ok(c) = d.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(c) = std::env::temp_dir().canonicalize() {
+        protected.push(c);
+    }
+    if let Ok(userprofile) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(userprofile);
+        if let Ok(c) = p.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(windir) = std::env::var("WINDIR") {
+        let p = PathBuf::from(windir);
+        if let Ok(c) = p.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(progfiles) = std::env::var("ProgramFiles") {
+        let p = PathBuf::from(progfiles);
+        if let Ok(c) = p.canonicalize() {
+            protected.push(c);
+        }
+    }
+    if let Ok(progfiles86) = std::env::var("ProgramFiles(x86)") {
+        let p = PathBuf::from(progfiles86);
+        if let Ok(c) = p.canonicalize() {
+            protected.push(c);
+        }
+    }
+
+    for p in &protected {
+        if &canonical == p {
+            return false;
+        }
+    }
+
+    if let Some(folder_name) = canonical.file_name().and_then(|n| n.to_str()) {
+        let lower = folder_name.to_lowercase();
+        let forbidden = [
+            "downloads", "download", "desktop", "documents", "temp", "tmp",
+            "windows", "system32", "program files", "program files (x86)",
+            "appdata", "local", "roaming", "deadsteam", "users",
+        ];
+        if forbidden.contains(&lower.as_str()) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+
+    if canonical.components().count() < 3 {
+        return false;
+    }
+
+    true
+}
+
 #[tauri::command]
 pub(crate) async fn aria2_pause_download(
     app: AppHandle,
@@ -724,9 +813,41 @@ pub(crate) async fn aria2_pause_download(
 ) -> Result<(), String> {
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
-    if connection.call("aria2.pause", vec![json!(gid)]).await.is_err() {
-        connection.call("aria2.forcePause", vec![json!(gid)]).await?;
+
+    let mut related_gids = vec![gid.clone()];
+    if let Ok(status) = connection
+        .call(
+            "aria2.tellStatus",
+            vec![json!(gid), json!(["followedBy", "following"])],
+        )
+        .await
+    {
+        if let Some(following) = status.get("following").and_then(Value::as_str) {
+            let s = following.trim();
+            if !s.is_empty() {
+                related_gids.push(s.to_string());
+            }
+        }
+        if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
+            for f in followed_by {
+                if let Some(s) = f.as_str() {
+                    let st = s.trim();
+                    if !st.is_empty() {
+                        related_gids.push(st.to_string());
+                    }
+                }
+            }
+        }
     }
+
+    for target_gid in related_gids {
+        // Use forcePause first so it halts immediately without waiting for piece completion
+        if connection.call("aria2.forcePause", vec![json!(target_gid)]).await.is_err() {
+            let _ = connection.call("aria2.pause", vec![json!(target_gid)]).await;
+        }
+    }
+
+    let _ = connection.call("aria2.saveSession", vec![]).await;
     Ok(())
 }
 
@@ -946,15 +1067,23 @@ pub(crate) async fn aria2_cancel_download(
     app: AppHandle,
     service: tauri::State<'_, Aria2Service>,
     gid: String,
+    delete_files: Option<bool>,
 ) -> Result<(), String> {
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
+    let should_delete_files = delete_files.unwrap_or(true);
 
     let mut related_gids = vec![gid.clone()];
+    let mut files_to_delete = Vec::new();
+    let mut dir_to_delete = None;
+
     if let Ok(status) = connection
         .call(
             "aria2.tellStatus",
-            vec![json!(gid), json!(["followedBy", "following"])],
+            vec![
+                json!(gid),
+                json!(["dir", "files", "followedBy", "following"]),
+            ],
         )
         .await
     {
@@ -974,14 +1103,88 @@ pub(crate) async fn aria2_cancel_download(
                 }
             }
         }
+        if let Some(dir_str) = status.get("dir").and_then(Value::as_str) {
+            let trimmed = dir_str.trim();
+            if !trimmed.is_empty() {
+                dir_to_delete = Some(PathBuf::from(trimmed));
+            }
+        }
+        if let Some(files) = status.get("files").and_then(Value::as_array) {
+            for f in files {
+                if let Some(path_str) = f.get("path").and_then(Value::as_str) {
+                    let trimmed = path_str.trim();
+                    if !trimmed.is_empty() {
+                        let p = PathBuf::from(trimmed);
+                        files_to_delete.push(p);
+                        files_to_delete.push(PathBuf::from(format!("{trimmed}.aria2")));
+                    }
+                }
+            }
+        }
     }
 
-    for target_gid in related_gids {
+    for other_gid in &related_gids {
+        if other_gid == &gid {
+            continue;
+        }
+        if let Ok(other_status) = connection
+            .call(
+                "aria2.tellStatus",
+                vec![json!(other_gid), json!(["dir", "files"])],
+            )
+            .await
+        {
+            if dir_to_delete.is_none() {
+                if let Some(dir_str) = other_status.get("dir").and_then(Value::as_str) {
+                    let trimmed = dir_str.trim();
+                    if !trimmed.is_empty() {
+                        dir_to_delete = Some(PathBuf::from(trimmed));
+                    }
+                }
+            }
+            if let Some(files) = other_status.get("files").and_then(Value::as_array) {
+                for f in files {
+                    if let Some(path_str) = f.get("path").and_then(Value::as_str) {
+                        let trimmed = path_str.trim();
+                        if !trimmed.is_empty() {
+                            let p = PathBuf::from(trimmed);
+                            files_to_delete.push(p);
+                            files_to_delete.push(PathBuf::from(format!("{trimmed}.aria2")));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 1. Forcibly remove from aria2
+    for target_gid in &related_gids {
         let _ = connection.call("aria2.forceRemove", vec![json!(target_gid)]).await;
         let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
     }
 
     let _ = connection.call("aria2.saveSession", vec![]).await;
+
+    // 2. Delete downloaded files and directories if requested
+    if should_delete_files {
+        // Small delay to let aria2 close any open file handles on Windows
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        // Delete explicit files and .aria2 control files
+        for f in &files_to_delete {
+            if f.is_file() {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+
+        // If a dedicated safe game directory was created for this download, remove it and all contents
+        if let Some(dir) = dir_to_delete {
+            if is_safe_to_remove_directory(&dir, &app) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
     Ok(())
 }
 
