@@ -214,12 +214,21 @@ impl Aria2Service {
                     let _ = std::fs::remove_file(&session_file);
                     let _ = std::fs::File::create(&session_file);
                 } else if let Ok(content) = std::fs::read_to_string(&session_file) {
-                    let cleaned: Vec<&str> = content
+                    let cleaned: Vec<String> = content
                         .lines()
-                        .filter(|line| {
+                        .filter_map(|line| {
                             let trimmed = line.trim();
-                            !trimmed.starts_with("check-integrity=")
-                                && !trimmed.starts_with("conditional-get=")
+                            if trimmed.starts_with("check-integrity=")
+                                || trimmed.starts_with("conditional-get=")
+                            {
+                                None
+                            } else if trimmed == "bt-save-metadata=false" {
+                                Some(" bt-save-metadata=true".to_string())
+                            } else if trimmed == "follow-torrent=mem" {
+                                Some(" follow-torrent=true".to_string())
+                            } else {
+                                Some(line.to_string())
+                            }
                         })
                         .collect();
                     let _ = std::fs::write(&session_file, cleaned.join("\r\n"));
@@ -266,10 +275,11 @@ impl Aria2Service {
             .arg("--enable-dht6=false")
             .arg(format!("--dht-file-path={}", dht_file.to_string_lossy()))
             .arg("--bt-enable-lpd=true")
-            .arg("--bt-save-metadata=false")
+            .arg("--bt-save-metadata=true")
+            .arg("--bt-load-saved-metadata=true")
+            .arg("--follow-torrent=true")
             .arg("--bt-prioritize-piece=head,tail")
             .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
-            .arg("--follow-torrent=mem")
             .arg("--seed-time=0")
             .arg("--bt-max-peers=80")
             .arg("--peer-agent=DeadSteam/0.1")
@@ -602,7 +612,7 @@ pub(crate) async fn aria2_add_download(
     options.insert("timeout".to_owned(), json!("60"));
     options.insert("max-file-not-found".to_owned(), json!("5"));
     options.insert("auto-save-interval".to_owned(), json!("10"));
-    let allow_overwrite = request.allow_overwrite.unwrap_or(false);
+    let allow_overwrite = request.allow_overwrite.unwrap_or(true);
     options.insert(
         "allow-overwrite".to_owned(),
         json!(allow_overwrite.to_string()),
@@ -624,7 +634,11 @@ pub(crate) async fn aria2_add_download(
         options.insert("check-integrity".to_owned(), json!("false"));
         options.insert("bt-enable-lpd".to_owned(), json!("true"));
         options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("false"));
+        options.insert("bt-save-metadata".to_owned(), json!("true"));
+        options.insert("bt-load-saved-metadata".to_owned(), json!("true"));
+        options.insert("follow-torrent".to_owned(), json!("true"));
+        options.insert("allow-overwrite".to_owned(), json!("true"));
+        options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
         options.insert("bt-max-peers".to_owned(), json!("80"));
         options.insert("seed-time".to_owned(), json!("0"));
@@ -780,7 +794,11 @@ async fn retry_download_impl(
         options.insert("check-integrity".to_owned(), json!("false"));
         options.insert("bt-enable-lpd".to_owned(), json!("true"));
         options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("false"));
+        options.insert("bt-save-metadata".to_owned(), json!("true"));
+        options.insert("bt-load-saved-metadata".to_owned(), json!("true"));
+        options.insert("follow-torrent".to_owned(), json!("true"));
+        options.insert("allow-overwrite".to_owned(), json!("true"));
+        options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
         options.insert("bt-max-peers".to_owned(), json!("80"));
         options.insert("seed-time".to_owned(), json!("0"));
