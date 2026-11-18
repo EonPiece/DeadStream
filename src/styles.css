@@ -88,10 +88,23 @@ button:focus:not(:focus-visible) { outline: none; }
 }
 
 .app-sidebar-glass {
-  background-color: rgba(31, 33, 34, .42);
-  -webkit-backdrop-filter: blur(20px) saturate(1.12);
-  backdrop-filter: blur(20px) saturate(1.12);
-  box-shadow: 8px 0 28px rgba(0, 0, 0, .16);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(24, 26, 29, 0.48) 25%,
+    rgba(14, 15, 17, 0.65) 100%
+  ) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(190%) brightness(1.05);
+  backdrop-filter: blur(32px) saturate(190%) brightness(1.05);
+  border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 
+    10px 0 36px -4px rgba(0, 0, 0, 0.6),
+    inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.has-frosted-sidebar .app-sidebar {
+  will-change: width, transform;
 }
 
 .window-resize-handle { position: absolute; z-index: 60; touch-action: none; }
