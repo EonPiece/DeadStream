@@ -29,9 +29,9 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body, #root { width: 100%; min-width: 0; height: 100%; margin: 0; background: #161616; overscroll-behavior: none; }
+html, body, #root { width: 100%; min-width: 0; height: 100%; margin: 0; background: transparent !important; overscroll-behavior: none; }
 html { color-scheme: dark; }
-body { overflow: hidden; background: #161616; font-family: "Arimo", Arial, sans-serif; }
+body { overflow: hidden; background: transparent !important; font-family: "Arimo", Arial, sans-serif; }
 ::-webkit-scrollbar { display: none; width: 0; height: 0; }
 * { scrollbar-width: none; }
 button:focus:not(:focus-visible) { outline: none; }
@@ -88,15 +88,15 @@ button:focus:not(:focus-visible) { outline: none; }
 }
 
 .app-sidebar-glass {
-  background-color: rgba(20, 20, 22, 0.42) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(1.25) !important;
-  backdrop-filter: blur(20px) saturate(1.25) !important;
+  background-color: rgba(18, 18, 20, 0.45) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.2) !important;
+  backdrop-filter: blur(16px) saturate(1.2) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.25) !important;
+  box-shadow: 2px 0 16px rgba(0, 0, 0, 0.25) !important;
 }
 
 .has-frosted-sidebar .app-sidebar {
-  will-change: width, transform;
+  will-change: width;
 }
 
 .window-resize-handle { position: absolute; z-index: 60; touch-action: none; }

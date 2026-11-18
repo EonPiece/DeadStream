@@ -13,7 +13,7 @@
     "windows": [
       {
         "title": "DeadSteam",
-        "backgroundColor": "#161616",
+        "transparent": true,
         "width": 1625,
         "height": 923,
         "minWidth": 560,

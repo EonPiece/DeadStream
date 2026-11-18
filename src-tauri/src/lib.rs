@@ -1853,6 +1853,28 @@ fn set_backend_api_url(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if enabled {
+            if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
+                let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
+            }
+        } else {
+            let _ = window_vibrancy::clear_acrylic(&window);
+            let _ = window_vibrancy::clear_blur(&window);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if enabled {
+            let _ = window_vibrancy::apply_vibrancy(&window, window_vibrancy::NSVisualEffectMaterial::Sidebar, None, None);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn validate_steam_folder(path: String) -> Result<String, String> {
     let canonical = installer::resolve_steam_root(Some(&path))?;
     Ok(clean_path_str(&canonical))
@@ -2023,6 +2045,7 @@ pub fn run() {
             set_configured_repositories,
             get_backend_api_url,
             set_backend_api_url,
+            set_window_frosted_vibrancy,
             validate_steam_folder,
             detect_steam_folder,
             set_steam_folder_registry,

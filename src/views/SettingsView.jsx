@@ -227,7 +227,7 @@ export const SettingsView = ({
           <section aria-labelledby="appearance-heading" className="mb-6">
             <h2 id="appearance-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Appearance</h2>
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-              <SettingRow title="Frosted sidebar" description="Let the page show through a softly blurred glass sidebar.">
+              <SettingRow title="Frosted sidebar" description="Use translucent frosted glass on the sidebar revealing your desktop behind the window.">
                 <ToggleSwitch label="Frosted sidebar" checked={frostedSidebar} onChange={onFrostedSidebarChange} />
               </SettingRow>
               <SettingRow title="Compact sidebar" description="Keep navigation icons-only when there is room to expand.">

@@ -130,7 +130,7 @@ export default function AppShell({
 
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
-    <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden bg-[#161616] text-gray-300 font-sans ${frostedSidebar ? 'has-frosted-sidebar' : ''}`}>
+    <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden text-gray-300 font-sans ${frostedSidebar ? 'bg-transparent has-frosted-sidebar' : 'bg-[#161616]'}`}>
       <ApiOfflineDialog open={isApiOffline} onDismiss={() => setIsApiOffline(false)} />
       <div
         data-tauri-drag-region
@@ -141,10 +141,10 @@ export default function AppShell({
       />
 
       {/* Sidebar - Now collapsible */}
-      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out ${frostedSidebar ? 'app-sidebar-glass absolute inset-y-0 left-0 z-30' : 'relative z-20 bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
+      <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'app-sidebar-glass' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
 
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
-        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
+        <div data-tauri-drag-region className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1.5 animate-in fade-in duration-150">
               <button className="text-gray-400 hover:text-white transition-colors">
@@ -281,7 +281,7 @@ export default function AppShell({
       </aside>
 
       {/* Main Content Area */}
-      <main className={`relative z-10 flex-1 h-full min-w-0 overflow-hidden ${frostedSidebar ? 'absolute inset-0 w-full' : ''}`}>
+      <main className="relative z-10 flex-1 h-full min-w-0 overflow-hidden bg-[#161616]">
 
         {launchError && activeTab !== 'library' && (
           <div role="alert" className="absolute right-4 top-12 z-50 flex max-w-[min(28rem,calc(100%-2rem))] items-start justify-between gap-3 rounded-md border border-red-300/20 bg-[#321f20]/95 px-4 py-3 text-sm text-red-100 shadow-xl backdrop-blur-lg">
@@ -309,7 +309,6 @@ export default function AppShell({
                 libraryGameIds={libraryGameIdsForUi}
                 onToggleLibrary={toggleLibrary}
                 backendApiUrl={backendApiUrl}
-                sidebarInset={frostedSidebar}
                 autoRotate={autoRotate && activeTab === 'home'}
                 isActive={activeTab === 'home'}
               />
@@ -322,7 +321,6 @@ export default function AppShell({
                 libraryGameIds={libraryGameIdsForUi}
                 onToggleLibrary={toggleLibrary}
                 backendApiUrl={backendApiUrl}
-                sidebarInset={frostedSidebar}
                 isActive={activeTab === 'search'}
               />
             </div>
@@ -352,14 +350,13 @@ export default function AppShell({
                 onToggleFavorite={toggleFavorite}
                 steamScanStatus={steamScanStatus}
                 backendApiUrl={backendApiUrl}
-                sidebarInset={frostedSidebar}
                 onNavigateToDownloads={() => navigateToTab('downloads')}
               />
             </div>
           )}
           {mountedTabs.has('downloads') && (
             <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
-              <DownloadsView sidebarInset={frostedSidebar} isActive={activeTab === 'downloads'} />
+              <DownloadsView isActive={activeTab === 'downloads'} />
             </div>
           )}
           {mountedTabs.has('settings') && (
@@ -402,7 +399,6 @@ export default function AppShell({
                 onClearLibrary={clearLibrary}
                 onClearArtworkCache={clearArtworkCache}
                 onClearWebviewCache={clearWebviewCache}
-                sidebarInset={frostedSidebar}
               />
             </div>
           )}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   loadBooleanPreference,
@@ -52,6 +53,11 @@ export function useAppSettings() {
   // Save UI preferences on change to both localStorage and Rust file store
   useEffect(() => {
     setStorageItem('deadsteam:frosted-sidebar', String(frostedSidebar));
+    if (window.__TAURI_INTERNALS__) {
+      invoke('set_window_frosted_vibrancy', { enabled: Boolean(frostedSidebar) }).catch((err) => {
+        console.error('Failed to set window frosted vibrancy:', err);
+      });
+    }
   }, [frostedSidebar]);
 
   useEffect(() => {
