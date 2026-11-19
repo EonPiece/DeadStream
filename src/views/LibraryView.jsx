@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check, Wrench } from 'lucide-react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
@@ -43,6 +44,7 @@ export const LibraryView = ({
   const [pendingUninstallGame, setPendingUninstallGame] = useState(null);
   const [pendingInstallGame, setPendingInstallGame] = useState(null);
   const [removeError, setRemoveError] = useState('');
+  const [actionNotice, setActionNotice] = useState({ type: '', message: '' });
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
   const libraryIds = libraryGameIds instanceof Set ? libraryGameIds : new Set(libraryGameIds || []);
@@ -133,6 +135,18 @@ export const LibraryView = ({
     try {
       if (action.id === 'browse') await onBrowseGameFiles(game.appId);
       if (action.id === 'shortcut') await onCreateDesktopShortcut(game.appId, game.title);
+      if (action.id === 'repair') {
+        if (!window.__TAURI_INTERNALS__) return;
+        const receipt = await invoke('repair_steam_download_cache', {
+          appId: Number(game.appId),
+          steamFolder: null,
+        });
+        setActionNotice({
+          type: 'success',
+          message: receipt?.message || 'Download cache flushed, manifests synchronized, and configuration repaired.',
+        });
+        setTimeout(() => setActionNotice({ type: '', message: '' }), 6000);
+      }
     } catch (error) {
       setRemoveError(String(error?.message || error || 'The action could not be completed.'));
     }
@@ -197,6 +211,12 @@ export const LibraryView = ({
             <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-200">
               <span className="min-w-0 break-words">{launchError}</span>
               <button type="button" onClick={() => onDismissLaunchError?.()} aria-label="Dismiss game launch error" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-red-200/70 hover:text-white"><X size={15} /></button>
+            </div>
+          )}
+          {actionNotice.message && (
+            <div role="status" className="mb-5 flex items-start justify-between gap-4 rounded-sm border border-emerald-400/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+              <span className="min-w-0 break-words">{actionNotice.message}</span>
+              <button type="button" onClick={() => setActionNotice({ type: '', message: '' })} aria-label="Dismiss notice" className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-emerald-200/70 hover:text-white"><X size={15} /></button>
             </div>
           )}
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
@@ -362,6 +382,11 @@ export const LibraryView = ({
                             {
                               id: 'manage',
                               label: 'Manage',
+                            },
+                            {
+                              id: 'repair',
+                              label: 'Repair Steam Download',
+                              icon: Wrench,
                             },
                             ...(isGameInstalled ? [{
                               id: 'browse',

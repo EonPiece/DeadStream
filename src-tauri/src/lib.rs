@@ -553,6 +553,9 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         };
     };
 
+    // Ensure OpenSteamTool has valid manifest resolver settings configured
+    let _ = installer::ensure_opensteamtool_manifest_config(&steam_root);
+
     let mut lua_folder_found = false;
     let mut lua_ids = BTreeSet::new();
     let mut library_ids = BTreeSet::new();
