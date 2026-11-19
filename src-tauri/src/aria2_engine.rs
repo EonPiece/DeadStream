@@ -845,16 +845,9 @@ pub(crate) async fn aria2_pause_download(
     }
 
     for target_gid in gids_to_pause {
-        if let Ok(st) = connection
-            .call("aria2.tellStatus", vec![json!(target_gid), json!(["status"])])
-            .await
-        {
-            let current_status = st.get("status").and_then(Value::as_str).unwrap_or("");
-            if current_status == "active" || current_status == "waiting" {
-                if connection.call("aria2.pause", vec![json!(target_gid)]).await.is_err() {
-                    let _ = connection.call("aria2.forcePause", vec![json!(target_gid)]).await;
-                }
-            }
+        // Use forcePause first so aria2 halts socket activity immediately without stalling on chunk draining
+        if connection.call("aria2.forcePause", vec![json!(target_gid)]).await.is_err() {
+            let _ = connection.call("aria2.pause", vec![json!(target_gid)]).await;
         }
     }
 
@@ -1058,15 +1051,8 @@ pub(crate) async fn aria2_resume_download(
     }
 
     for target_gid in &gids_to_resume {
-        if let Ok(st) = connection
-            .call("aria2.tellStatus", vec![json!(target_gid), json!(["status"])])
-            .await
-        {
-            let current_status = st.get("status").and_then(Value::as_str).unwrap_or("");
-            if current_status == "paused" {
-                let _ = connection.call("aria2.unpause", vec![json!(target_gid)]).await;
-            }
-        }
+        // Directly unpause; aria2 unpauses instantly without waiting
+        let _ = connection.call("aria2.unpause", vec![json!(target_gid)]).await;
     }
 
     // Move resumed download to top of waiting queue so aria2 activates it immediately
@@ -1323,41 +1309,41 @@ pub(crate) async fn aria2_list_downloads(
         "infoHash"
     ]);
 
+    let active_res = connection.call("aria2.tellActive", vec![keys.clone()]).await;
+    let waiting_res = connection
+        .call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()])
+        .await;
+    let stopped_res = connection
+        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
+        .await;
+
+    if active_res.is_err() && waiting_res.is_err() {
+        return Err("Could not query active or waiting downloads from aria2 engine.".to_owned());
+    }
+
     let mut all = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
-    let mut add_items = |list: &[Value]| {
-        for item in list {
-            if let Some(status) = parse_aria2_status_item(item) {
-                if seen.insert(status.gid.clone()) {
-                    all.push(status);
+    let mut add_items = |val: &Value| {
+        if let Some(list) = val.as_array() {
+            for item in list {
+                if let Some(status) = parse_aria2_status_item(item) {
+                    if seen.insert(status.gid.clone()) {
+                        all.push(status);
+                    }
                 }
             }
         }
     };
 
-    if let Ok(active) = connection.call("aria2.tellActive", vec![keys.clone()]).await {
-        if let Some(list) = active.as_array() {
-            add_items(list);
-        }
+    if let Ok(ref active) = active_res {
+        add_items(active);
     }
-
-    if let Ok(waiting) = connection
-        .call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()])
-        .await
-    {
-        if let Some(list) = waiting.as_array() {
-            add_items(list);
-        }
+    if let Ok(ref waiting) = waiting_res {
+        add_items(waiting);
     }
-
-    if let Ok(stopped) = connection
-        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
-        .await
-    {
-        if let Some(list) = stopped.as_array() {
-            add_items(list);
-        }
+    if let Ok(ref stopped) = stopped_res {
+        add_items(stopped);
     }
 
     Ok(all)

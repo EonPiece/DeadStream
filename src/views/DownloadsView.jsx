@@ -13,6 +13,7 @@ import {
   AlertCircle,
   RotateCcw,
   Radio,
+  Loader2,
 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
 import {
@@ -157,13 +158,14 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const [downloads, setDownloads] = useState([]);
   const [directGames, setDirectGames] = useState(() => getDirectGames());
-  const [actionPending, setActionPending] = useState(new Set());
+  const [actionPending, setActionPending] = useState(() => new Map());
   const [speedHistory, setSpeedHistory] = useState(() => Array(30).fill(0));
   const [diskHistory, setDiskHistory] = useState(() => Array(30).fill(0));
   const [currentDiskSpeed, setCurrentDiskSpeed] = useState(0);
   const peakSpeedRef = useRef(0);
   const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
   const pendingOverridesRef = useRef(new Map());
+  const consecutiveEmptyCountRef = useRef(0);
 
   useEffect(() => {
     const handleDirectUpdate = (e) => {
@@ -182,6 +184,17 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       setDirectGames(currentDirect);
 
       if (Array.isArray(list)) {
+        if (list.length === 0 && downloads.length > 0) {
+          // If downloads were active and list suddenly returns empty without user cancellation,
+          // require two consecutive empty polls before dropping downloads to avoid transient RPC query blips
+          consecutiveEmptyCountRef.current += 1;
+          if (consecutiveEmptyCountRef.current < 2) {
+            return;
+          }
+        } else {
+          consecutiveEmptyCountRef.current = 0;
+        }
+
         // Merge with pending user action overrides to ensure instant response without UI jitter
         const merged = list
           .filter((d) => {
@@ -246,7 +259,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     } catch {
       // In web fallback or engine idle, silence polling errors
     }
-  }, []);
+  }, [downloads.length]);
 
   // Poll when active
   useEffect(() => {
@@ -259,13 +272,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const handlePause = async (gid) => {
     const gidStr = String(gid);
-    pendingOverridesRef.current.set(gidStr, { status: 'paused', downloadSpeed: '0' });
-    setDownloads((prev) =>
-      prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'paused', downloadSpeed: '0' } : d))
-    );
-    setActionPending((prev) => new Set(prev).add(gid));
+    setActionPending((prev) => new Map(prev).set(gidStr, 'pausing'));
     try {
       await aria2Engine.pause(gid);
+      pendingOverridesRef.current.set(gidStr, { status: 'paused', downloadSpeed: '0' });
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to pause download:', err);
@@ -273,8 +283,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
-        const next = new Set(prev);
-        next.delete(gid);
+        const next = new Map(prev);
+        next.delete(gidStr);
         return next;
       });
     }
@@ -282,13 +292,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const handleResume = async (gid) => {
     const gidStr = String(gid);
-    pendingOverridesRef.current.set(gidStr, { status: 'active' });
-    setDownloads((prev) =>
-      prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'active' } : d))
-    );
-    setActionPending((prev) => new Set(prev).add(gid));
+    setActionPending((prev) => new Map(prev).set(gidStr, 'resuming'));
     try {
       await aria2Engine.resume(gid);
+      pendingOverridesRef.current.set(gidStr, { status: 'active' });
       await fetchDownloads();
     } catch (err) {
       console.warn('Resume via unpause failed:', err);
@@ -296,8 +303,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
-        const next = new Set(prev);
-        next.delete(gid);
+        const next = new Map(prev);
+        next.delete(gidStr);
         return next;
       });
     }
@@ -305,25 +312,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   const handlePrioritize = async (gid) => {
     const gidStr = String(gid);
-    pendingOverridesRef.current.set(gidStr, { status: 'active' });
-    setDownloads((prev) =>
-      prev.map((d) => {
-        if (String(d.gid) === gidStr) return { ...d, status: 'active' };
-        if (d.status === 'active') {
-          pendingOverridesRef.current.set(String(d.gid), { status: 'paused', downloadSpeed: '0' });
-          return { ...d, status: 'paused', downloadSpeed: '0' };
-        }
-        return d;
-      })
-    );
-    setActionPending((prev) => new Set(prev).add(gid));
+    setActionPending((prev) => new Map(prev).set(gidStr, 'resuming'));
     try {
       await aria2Engine.prioritize(gid);
+      pendingOverridesRef.current.set(gidStr, { status: 'active' });
       await fetchDownloads();
     } catch (err) {
       console.warn('Prioritize failed, falling back to resume:', err);
       try {
         await aria2Engine.resume(gid);
+        pendingOverridesRef.current.set(gidStr, { status: 'active' });
         await fetchDownloads();
       } catch (resumeErr) {
         console.error('Failed to resume/prioritize download:', resumeErr);
@@ -332,8 +330,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
-        const next = new Set(prev);
-        next.delete(gid);
+        const next = new Map(prev);
+        next.delete(gidStr);
         return next;
       });
     }
@@ -342,7 +340,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const handleRetryDownload = async (item) => {
     const gid = item.gid;
     const gidStr = String(gid);
-    setActionPending((prev) => new Set(prev).add(gid));
+    setActionPending((prev) => new Map(prev).set(gidStr, 'retrying'));
     pendingOverridesRef.current.set(gidStr, { status: 'active' });
     setDownloads((prev) =>
       prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'active', errorMessage: '' } : d))
@@ -402,8 +400,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
-        const next = new Set(prev);
-        next.delete(gid);
+        const next = new Map(prev);
+        next.delete(gidStr);
         return next;
       });
     }
@@ -412,6 +410,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const handleCancelOrRemove = async (item) => {
     const gid = item.gid;
     const gidStr = String(gid);
+    setActionPending((prev) => new Map(prev).set(gidStr, 'canceling'));
     pendingOverridesRef.current.set(gidStr, { status: 'removed' });
     if (Array.isArray(item.followedBy)) {
       item.followedBy.forEach((f) => pendingOverridesRef.current.set(String(f), { status: 'removed' }));
@@ -428,7 +427,6 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
           String(d.following) !== gidStr
       )
     );
-    setActionPending((prev) => new Set(prev).add(gid));
 
     // Also remove from directGames if tracked
     try {
@@ -459,8 +457,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     } finally {
       pendingOverridesRef.current.delete(gidStr);
       setActionPending((prev) => {
-        const next = new Set(prev);
-        next.delete(gid);
+        const next = new Map(prev);
+        next.delete(gidStr);
         return next;
       });
     }
@@ -479,11 +477,18 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     // 1. Filter out parent metadata tasks that spawned a child download,
     // and finished 0-byte or metadata placeholder downloads that are not real completed games
     const visibleDownloads = downloads.filter((d) => {
-      // If this task spawned a followed child task, the child task is the real download;
-      // hide the parent to avoid showing duplicate cards for the same game!
+      // If this task spawned a followed child task, only hide the parent if the child download is ACTUALLY present in the list;
+      // never hide prematurely or the entire download page will vanish!
       const hasFollowedBy = Array.isArray(d.followedBy) && d.followedBy.length > 0;
       if (hasFollowedBy) {
-        return false;
+        const childExists = downloads.some((c) =>
+          d.followedBy.map(String).includes(String(c.gid))
+        );
+        if (childExists) {
+          return false;
+        }
+        // If child doesn't exist yet, keep parent alive so the download page doesn't vanish
+        return true;
       }
 
       // Detect if an HTTP direct download completed with an error HTML page or tiny invalid response
@@ -698,7 +703,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                     const speed = Number(activeItem.downloadSpeed || 0);
                     const percent =
                       total > 0 ? Math.min(100, (completed / total) * 100).toFixed(1) : '0';
-                    const isPending = actionPending.has(activeItem.gid);
+                    const pendingAction = actionPending.get(String(activeItem.gid));
+                    const isPending = Boolean(pendingAction);
                     const isResolvingMetadata =
                       activeItem.status === 'active' && Boolean(activeItem.bittorrent) && total === 0;
                     const etaText =
@@ -758,7 +764,34 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                           {/* Right: Action Buttons */}
                           <div className="flex items-center gap-2 shrink-0">
-                            {activeItem.status === 'active' ? (
+                            {pendingAction === 'pausing' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 bg-white/[0.08] border border-white/10 text-white/80 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait"
+                              >
+                                <Loader2 size={13} className="animate-spin text-amber-300" />
+                                <span>Pausing…</span>
+                              </button>
+                            ) : pendingAction === 'resuming' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 bg-white text-black px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait shadow-sm"
+                              >
+                                <Loader2 size={13} className="animate-spin text-black" />
+                                <span>Resuming…</span>
+                              </button>
+                            ) : pendingAction === 'retrying' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 bg-red-500/20 border border-red-500/30 text-red-200 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait"
+                              >
+                                <Loader2 size={13} className="animate-spin text-red-300" />
+                                <span>Retrying…</span>
+                              </button>
+                            ) : activeItem.status === 'active' ? (
                               <button
                                 type="button"
                                 onClick={() => handlePause(activeItem.gid)}
@@ -794,10 +827,14 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               type="button"
                               onClick={() => handleCancelOrRemove(activeItem)}
                               disabled={isPending}
-                              className="h-8 w-8 border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 rounded-lg flex items-center justify-center transition-colors disabled:opacity-50"
+                              className="h-8 w-8 border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 rounded-lg flex items-center justify-center transition-colors disabled:opacity-40"
                               title="Cancel download"
                             >
-                              <Trash2 size={13} />
+                              {pendingAction === 'canceling' ? (
+                                <Loader2 size={13} className="animate-spin text-gray-300" />
+                              ) : (
+                                <Trash2 size={13} />
+                              )}
                             </button>
                           </div>
                         </div>
@@ -870,7 +907,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                     {queuedItems.map((item) => {
                       const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
-                      const isPending = actionPending.has(item.gid);
+                      const itemPendingAction = actionPending.get(String(item.gid));
+                      const isItemPending = Boolean(itemPendingAction);
                       const speed = Number(item.downloadSpeed || 0);
 
                       return (
@@ -910,12 +948,37 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            {item.status === 'error' ? (
+                            {itemPendingAction === 'retrying' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 px-2.5 rounded-lg border border-red-500/20 bg-red-500/10 text-red-200 flex items-center gap-1.5 text-xs font-medium cursor-wait"
+                              >
+                                <Loader2 size={12} className="animate-spin text-red-300" />
+                                <span>Retrying…</span>
+                              </button>
+                            ) : itemPendingAction === 'pausing' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 w-8 rounded-lg border border-white/10 bg-white/[0.06] text-white flex items-center justify-center cursor-wait"
+                              >
+                                <Loader2 size={13} className="animate-spin" />
+                              </button>
+                            ) : itemPendingAction === 'resuming' ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="h-8 w-8 rounded-lg bg-white text-black flex items-center justify-center cursor-wait"
+                              >
+                                <Loader2 size={13} className="animate-spin text-black" />
+                              </button>
+                            ) : item.status === 'error' ? (
                               <button
                                 type="button"
                                 onClick={() => handleRetryDownload(item)}
-                                disabled={isPending}
-                                className="h-8 px-2.5 rounded-lg border border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-50"
+                                disabled={isItemPending}
+                                className="h-8 px-2.5 rounded-lg border border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 flex items-center gap-1.5 text-xs font-medium transition-colors"
                                 title="Retry download"
                               >
                                 <RotateCcw size={12} />
@@ -925,8 +988,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 onClick={() => handlePause(item.gid)}
-                                disabled={isPending}
-                                className="h-8 w-8 rounded-lg border border-white/10 bg-white/[0.06] text-white hover:bg-white/[0.12] flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
+                                disabled={isItemPending}
+                                className="h-8 w-8 rounded-lg border border-white/10 bg-white/[0.06] text-white hover:bg-white/[0.12] flex items-center justify-center transition-colors active:scale-95"
                                 title="Pause download"
                               >
                                 <Pause size={13} />
@@ -935,8 +998,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 onClick={() => handlePrioritize(item.gid)}
-                                disabled={isPending}
-                                className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50"
+                                disabled={isItemPending}
+                                className="h-8 w-8 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center justify-center transition-colors active:scale-95"
                                 title="Download now"
                               >
                                 <Play size={13} fill="currentColor" />
@@ -945,11 +1008,15 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             <button
                               type="button"
                               onClick={() => handleCancelOrRemove(item)}
-                              disabled={isPending}
-                              className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-50"
+                              disabled={isItemPending}
+                              className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-40"
                               title="Remove"
                             >
-                              <Trash2 size={13} />
+                              {itemPendingAction === 'canceling' ? (
+                                <Loader2 size={12} className="animate-spin" />
+                              ) : (
+                                <Trash2 size={12} />
+                              )}
                             </button>
                           </div>
                         </div>
