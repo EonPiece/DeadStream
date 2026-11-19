@@ -9,6 +9,7 @@ import {
 import { DialogShell } from './DialogShell';
 import { aria2Engine } from '../../lib/aria2';
 import { saveDirectGame } from '../../lib/directGames';
+import { useScrollFade } from '../../hooks/useScrollFade';
 import SteamIcon from '../../../steam-svgrepo-com.svg';
 
 const KNOWN_SOURCES = [
@@ -168,6 +169,9 @@ export const InstallMethodDialog = ({
   const [selectedUriIndex, setSelectedUriIndex] = useState(0);
   const [destinationFolder, setDestinationFolder] = useState('');
   const [startingAria2, setStartingAria2] = useState(false);
+
+  const sourcesScrollRef = useScrollFade([view, filteredDownloads]);
+  const mirrorsScrollRef = useScrollFade([view, selectedRelease?.uris]);
 
   // Initialize game title & default download destination
   useEffect(() => {
@@ -451,23 +455,11 @@ export const InstallMethodDialog = ({
       {view === 'sources' && (
         <>
           {/* Header Section (Edge-to-edge border) */}
-          <div className="px-6 py-4 border-b border-white/10 flex items-start gap-3.5">
-            <button
-              type="button"
-              onClick={() => setView('methods')}
-              className="text-gray-400 hover:text-white transition-colors mt-0.5"
-              title="Back"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-              </svg>
-            </button>
-            <div>
-              <h2 id="install-method-title" className="text-lg font-semibold text-white tracking-tight">
-                Available Downloads
-              </h2>
-              <p className="text-gray-400 text-xs mt-0.5">Select a repack or direct download source</p>
-            </div>
+          <div className="px-6 py-4 border-b border-white/10">
+            <h2 id="install-method-title" className="text-lg font-semibold text-white tracking-tight">
+              Available Downloads
+            </h2>
+            <p className="text-gray-400 text-xs mt-0.5">Select a repack or direct download source</p>
           </div>
 
           {/* Content Section */}
@@ -524,7 +516,7 @@ export const InstallMethodDialog = ({
             </div>
 
             {/* Download Options List */}
-            <div className="flex flex-col gap-3 max-h-[310px] overflow-y-auto pr-2 -mr-2 scroll-fade">
+            <div ref={sourcesScrollRef} className="flex flex-col gap-3 max-h-[310px] overflow-y-auto pr-2 -mr-2 scroll-fade">
               {loadingSources ? (
                 <div className="flex h-36 flex-col items-center justify-center gap-2 text-gray-400">
                   <Loader2 className="w-5 h-5 animate-spin text-white" />
@@ -625,23 +617,11 @@ export const InstallMethodDialog = ({
       {view === 'confirm' && selectedRelease && (
         <>
           {/* Header Section (Edge-to-edge border) */}
-          <div className="px-8 py-6 border-b border-white/10 flex items-start gap-4">
-            <button
-              type="button"
-              onClick={() => setView('sources')}
-              className="text-gray-400 hover:text-white transition-colors mt-1"
-              title="Back"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-              </svg>
-            </button>
-            <div>
-              <h2 id="install-method-title" className="text-xl font-semibold text-white tracking-tight">
-                Confirm Download
-              </h2>
-              <p className="text-gray-400 text-sm mt-1">Configure download destination folder and mirror</p>
-            </div>
+          <div className="px-8 py-6 border-b border-white/10">
+            <h2 id="install-method-title" className="text-xl font-semibold text-white tracking-tight">
+              Confirm Download
+            </h2>
+            <p className="text-gray-400 text-sm mt-1">Configure download destination folder and mirror</p>
           </div>
 
           {/* Content Section */}
@@ -692,7 +672,7 @@ export const InstallMethodDialog = ({
             {Array.isArray(selectedRelease.uris) && selectedRelease.uris.length > 1 && (
               <div className="flex flex-col gap-2.5">
                 <label className="text-white text-sm font-medium">Download Mirror / Link</label>
-                <div className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1.5 scroll-fade">
+                <div ref={mirrorsScrollRef} className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1.5 scroll-fade">
                   {selectedRelease.uris.map((uri, idx) => (
                     <button
                       key={idx}

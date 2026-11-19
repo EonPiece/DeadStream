@@ -326,12 +326,6 @@ button:focus:not(:focus-visible) { outline: none; }
   background: rgba(255, 255, 255, 0.25);
 }
 
-/* Adds a fading effect to the bottom edge of the scroll area */
-.scroll-fade {
-  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 32px), transparent 100%);
-  mask-image: linear-gradient(to bottom, black calc(100% - 32px), transparent 100%);
-}
-
 /* Subtle custom animation for appearing */
 .animate-fade-in {
   animation: fadeIn 0.2s ease-out forwards;
