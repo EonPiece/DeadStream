@@ -170,9 +170,6 @@ export const InstallMethodDialog = ({
   const [destinationFolder, setDestinationFolder] = useState('');
   const [startingAria2, setStartingAria2] = useState(false);
 
-  const sourcesScrollRef = useScrollFade([view, filteredDownloads]);
-  const mirrorsScrollRef = useScrollFade([view, selectedRelease?.uris]);
-
   // Initialize game title & default download destination
   useEffect(() => {
     if (game) {
@@ -294,6 +291,9 @@ export const InstallMethodDialog = ({
       (d) => String(d.source).toLowerCase() === activeSourceFilter
     );
   }, [downloads, activeSourceFilter]);
+
+  const sourcesScrollRef = useScrollFade([view, filteredDownloads]);
+  const mirrorsScrollRef = useScrollFade([view, selectedRelease?.uris]);
 
   const handleSelectRelease = (release) => {
     setSelectedRelease(release);
