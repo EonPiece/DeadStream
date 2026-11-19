@@ -55,7 +55,12 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
         });
     };
     const refreshWhenVisible = () => {
-      if (isActiveRef.current && document.visibilityState !== 'hidden') loadCatalog();
+      if (isActiveRef.current && document.visibilityState !== 'hidden') {
+        setApiCatalogItems((current) => {
+          if (!current || current.length === 0) loadCatalog();
+          return current;
+        });
+      }
     };
     if (isActive) loadCatalog();
     window.addEventListener('focus', refreshWhenVisible);

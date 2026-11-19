@@ -744,16 +744,16 @@ mod windows_process {
         entry.dw_size = size_of::<ProcessEntry32W>() as u32;
         let mut processes = Vec::new();
         let mut has_entry = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        let mut buffer = [0u16; 2048];
         while has_entry {
             let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.process_id) };
             if !process.is_null() {
-                let mut buffer = vec![0u16; 32_768];
                 let mut length = buffer.len() as u32;
                 let succeeded = unsafe {
                     QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) != 0
                 };
                 unsafe { CloseHandle(process) };
-                if succeeded {
+                if succeeded && length > 0 {
                     let actual = OsString::from_wide(&buffer[..length as usize]);
                     let normalized = normalize_windows_path(&actual.to_string_lossy());
                     processes.push((entry.process_id, normalized));
@@ -774,13 +774,13 @@ mod windows_process {
         if process.is_null() {
             return false;
         }
-        let mut buffer = vec![0u16; 32_768];
+        let mut buffer = [0u16; 2048];
         let mut length = buffer.len() as u32;
         let succeeded = unsafe {
             QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) != 0
         };
         unsafe { CloseHandle(process) };
-        if !succeeded {
+        if !succeeded || length == 0 {
             return false;
         }
         let actual = OsString::from_wide(&buffer[..length as usize]);
@@ -847,7 +847,22 @@ mod windows_process {
     }
 }
 
+static INSTALLED_DIR_CACHE: OnceLock<Mutex<HashMap<(u32, Option<String>), (PathBuf, Instant)>>> = OnceLock::new();
+
+fn installed_dir_cache() -> &'static Mutex<HashMap<(u32, Option<String>), (PathBuf, Instant)>> {
+    INSTALLED_DIR_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub(crate) fn installed_game_directory(app_id: u32, steam_folder: Option<String>) -> Result<PathBuf, String> {
+    let cache_key = (app_id, steam_folder.clone());
+    if let Ok(cache) = installed_dir_cache().lock() {
+        if let Some((dir, cached_at)) = cache.get(&cache_key) {
+            if cached_at.elapsed() < Duration::from_secs(30) && dir.is_dir() {
+                return Ok(dir.clone());
+            }
+        }
+    }
+
     let requested_root = steam_folder
         .as_deref()
         .map(str::trim)
@@ -900,6 +915,13 @@ pub(crate) fn installed_game_directory(app_id: u32, steam_folder: Option<String>
             .map_err(|error| format!("Could not resolve the installed game folder: {error}"))?;
         if !canonical_game.starts_with(&canonical_common) {
             return Err("The installed game folder is outside the Steam library.".to_owned());
+        }
+
+        if let Ok(mut cache) = installed_dir_cache().lock() {
+            cache.insert(cache_key, (canonical_game.clone(), Instant::now()));
+            if cache.len() > 1024 {
+                cache.retain(|_, (_, cached_at)| cached_at.elapsed() < Duration::from_secs(60));
+            }
         }
         return Ok(canonical_game);
     }

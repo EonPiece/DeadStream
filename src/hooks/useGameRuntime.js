@@ -262,6 +262,9 @@ export function useGameRuntime({
     let active = true;
 
     const refreshRunningGames = () => {
+      // If the app is hidden in the background, skip polling to conserve CPU & battery
+      if (document.visibilityState === 'hidden') return;
+
       const candidates = [
         ...directGames.map((g) => ({ appId: Number(g.appId), path: g.installPath || null })),
         ...Array.from(allInstalledGameIds).map((id) => ({
@@ -269,6 +272,11 @@ export function useGameRuntime({
           path: getDirectGamePath(id) || null,
         })),
       ].filter((c) => isValidGameId(c.appId));
+
+      if (candidates.length === 0) {
+        setRunningGameIds((prev) => (prev.size === 0 ? prev : new Set()));
+        return;
+      }
 
       invoke('get_running_game_ids', {
         candidates,
@@ -305,10 +313,19 @@ export function useGameRuntime({
     };
 
     refreshRunningGames();
-    const interval = window.setInterval(refreshRunningGames, 1500);
+    const interval = window.setInterval(refreshRunningGames, 3500);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshRunningGames();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       active = false;
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [directGames, allInstalledGameIds, customSteamFolder, steamSnapshot?.steamRoot]);
 
@@ -379,6 +396,7 @@ export function useGameRuntime({
     let active = true;
 
     const checkDownloads = async () => {
+      if (document.visibilityState === 'hidden') return;
       try {
         const list = await aria2Engine.listDownloads();
         if (active && Array.isArray(list)) {
@@ -394,7 +412,7 @@ export function useGameRuntime({
     };
 
     checkDownloads();
-    const interval = setInterval(checkDownloads, 2000);
+    const interval = setInterval(checkDownloads, 3500);
     return () => {
       active = false;
       clearInterval(interval);

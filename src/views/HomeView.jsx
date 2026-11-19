@@ -38,12 +38,12 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   };
 
   useEffect(() => {
-    if (!autoRotate || bannerGames.length < 2) return undefined;
+    if (!autoRotate || !isActive || bannerGames.length < 2) return undefined;
     const timer = setInterval(() => {
       setCurrentIndex((prev) => (prev + 1) % bannerGames.length);
     }, 5000);
     return () => clearInterval(timer);
-  }, [autoRotate, bannerGames.length]);
+  }, [autoRotate, isActive, bannerGames.length]);
 
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
@@ -75,7 +75,12 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
         });
     };
     const refreshWhenVisible = () => {
-      if (isActiveRef.current && document.visibilityState !== 'hidden') loadHeroes();
+      if (isActiveRef.current && document.visibilityState !== 'hidden') {
+        setHeroManifest((current) => {
+          if (!current || current.length === 0) loadHeroes();
+          return current;
+        });
+      }
     };
     if (isActive) loadHeroes();
     window.addEventListener('focus', refreshWhenVisible);

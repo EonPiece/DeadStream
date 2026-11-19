@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check } from 'lucide-react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
@@ -49,15 +49,20 @@ export const LibraryView = ({
   const installedIds = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
   const runningIds = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
 
-  const allLibraryGames = (featuredGames || []).filter((game) => libraryIds.has(game.appId));
+  const allLibraryGames = useMemo(
+    () => (featuredGames || []).filter((game) => libraryIds.has(game.appId)),
+    [featuredGames, libraryIds]
+  );
   const normalizedLibrarySearch = (librarySearchQuery || '').trim().toLocaleLowerCase();
-  const libraryGames = allLibraryGames
-    .filter((game) => (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch))
-    .sort((gameA, gameB) => {
-      const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId) || runningIds.has(Number(gameA.appId)) || runningIds.has(String(gameA.appId));
-      const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId) || runningIds.has(Number(gameB.appId)) || runningIds.has(String(gameB.appId));
-      return Number(gameBInstalled) - Number(gameAInstalled);
-    });
+  const libraryGames = useMemo(() => {
+    return allLibraryGames
+      .filter((game) => (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch))
+      .sort((gameA, gameB) => {
+        const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId) || runningIds.has(Number(gameA.appId)) || runningIds.has(String(gameA.appId));
+        const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId) || runningIds.has(Number(gameB.appId)) || runningIds.has(String(gameB.appId));
+        return Number(gameBInstalled) - Number(gameAInstalled);
+      });
+  }, [allLibraryGames, normalizedLibrarySearch, installedIds, runningIds]);
   const gamesPerPage = 12;
   const pageCount = Math.ceil(libraryGames.length / gamesPerPage);
   const pageGames = libraryGames.slice(currentPage * gamesPerPage, (currentPage + 1) * gamesPerPage);
