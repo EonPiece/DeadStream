@@ -2356,14 +2356,15 @@ async fn register_app_uninstaller(install_dir: Option<String>) -> Result<(), Str
 #[tauri::command]
 async fn resize_window_for_mode(window: tauri::Window, mode: String) -> Result<(), String> {
     if mode == "installer" {
-        window.set_size(tauri::LogicalSize::new(440.0, 420.0)).map_err(|e| e.to_string())?;
+        window.set_min_size(Some(tauri::LogicalSize::new(400.0, 360.0))).map_err(|e| e.to_string())?;
+        window.set_size(tauri::LogicalSize::new(440.0, 410.0)).map_err(|e| e.to_string())?;
         window.center().map_err(|e| e.to_string())?;
         window.set_resizable(false).map_err(|e| e.to_string())?;
     } else {
-        window.set_size(tauri::LogicalSize::new(1280.0, 760.0)).map_err(|e| e.to_string())?;
-        window.center().map_err(|e| e.to_string())?;
         window.set_min_size(Some(tauri::LogicalSize::new(560.0, 420.0))).map_err(|e| e.to_string())?;
         window.set_resizable(true).map_err(|e| e.to_string())?;
+        window.set_size(tauri::LogicalSize::new(1280.0, 760.0)).map_err(|e| e.to_string())?;
+        window.center().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -2411,9 +2412,10 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
         .setup(move |app| {
-            if is_installer {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_size(tauri::LogicalSize::new(440.0, 420.0));
+            if let Some(window) = app.get_webview_window("main") {
+                if is_installer {
+                    let _ = window.set_min_size(Some(tauri::LogicalSize::new(400.0, 360.0)));
+                    let _ = window.set_size(tauri::LogicalSize::new(440.0, 410.0));
                     let _ = window.center();
                     let _ = window.set_resizable(false);
                 }

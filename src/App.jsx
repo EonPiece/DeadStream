@@ -80,13 +80,26 @@ export default function App() {
   const [isInstallerMode, setIsInstallerMode] = useState(isDirectInstallerQuery);
 
   useEffect(() => {
+    let active = true;
     if (!isDirectInstallerQuery) {
       invoke('is_installer_mode')
         .then((res) => {
-          if (res) setIsInstallerMode(true);
+          if (active && res) setIsInstallerMode(true);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (window.__TAURI_INTERNALS__) {
+            getCurrentWindow().show().catch(() => {});
+          }
+        });
+    } else {
+      if (window.__TAURI_INTERNALS__) {
+        getCurrentWindow().show().catch(() => {});
+      }
     }
+    return () => {
+      active = false;
+    };
   }, [isDirectInstallerQuery]);
 
   const handleFinishInstaller = async () => {
