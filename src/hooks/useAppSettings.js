@@ -20,8 +20,95 @@ export const RESIZE_HANDLES = [
 
 export function useAppSettings() {
   const [startupPage, setStartupPage] = useState(loadStartupPage);
-  const [activeTab, setActiveTab] = useState(loadStartupPage);
   const [mountedTabs, setMountedTabs] = useState(() => new Set([loadStartupPage()]));
+  const [navigationState, setNavigationState] = useState(() => {
+    const initial = loadStartupPage();
+    return {
+      history: [initial],
+      index: 0,
+      activeTab: initial,
+    };
+  });
+
+  const { history: navHistory, index: navHistoryIndex, activeTab } = navigationState;
+  const canGoBack = navHistoryIndex > 0;
+  const canGoForward = navHistoryIndex < navHistory.length - 1;
+
+  const navigateToTab = useCallback((tab) => {
+    if (!tab) return;
+    setMountedTabs((current) => (current.has(tab) ? current : new Set([...current, tab])));
+    setNavigationState((prev) => {
+      if (prev.activeTab === tab) return prev;
+      let nextHistory = [...prev.history.slice(0, prev.index + 1), tab];
+      if (nextHistory.length > 50) {
+        nextHistory = nextHistory.slice(nextHistory.length - 50);
+      }
+      return {
+        history: nextHistory,
+        index: nextHistory.length - 1,
+        activeTab: tab,
+      };
+    });
+  }, []);
+
+  const goBack = useCallback(() => {
+    setNavigationState((prev) => {
+      if (prev.index <= 0) return prev;
+      const targetIndex = prev.index - 1;
+      const targetTab = prev.history[targetIndex];
+      setMountedTabs((current) => (current.has(targetTab) ? current : new Set([...current, targetTab])));
+      return {
+        ...prev,
+        index: targetIndex,
+        activeTab: targetTab,
+      };
+    });
+  }, []);
+
+  const goForward = useCallback(() => {
+    setNavigationState((prev) => {
+      if (prev.index >= prev.history.length - 1) return prev;
+      const targetIndex = prev.index + 1;
+      const targetTab = prev.history[targetIndex];
+      setMountedTabs((current) => (current.has(targetTab) ? current : new Set([...current, targetTab])));
+      return {
+        ...prev,
+        index: targetIndex,
+        activeTab: targetTab,
+      };
+    });
+  }, []);
+
+  // Keyboard (Alt+Left / Alt+Right) and Mouse (Button 3 / Button 4) navigation shortcuts
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.altKey && event.key === 'ArrowLeft') {
+        event.preventDefault();
+        goBack();
+      } else if (event.altKey && event.key === 'ArrowRight') {
+        event.preventDefault();
+        goForward();
+      }
+    };
+
+    const handleMouseUp = (event) => {
+      if (event.button === 3) {
+        event.preventDefault();
+        goBack();
+      } else if (event.button === 4) {
+        event.preventDefault();
+        goForward();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [goBack, goForward]);
+
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() =>
     loadBooleanPreference('deadsteam:compact-sidebar', false)
   );
@@ -45,10 +132,6 @@ export function useAppSettings() {
   const appRootRef = useRef(null);
   const resizeStatusTimer = useRef(null);
 
-  const navigateToTab = useCallback((tab) => {
-    setMountedTabs((current) => (current.has(tab) ? current : new Set([...current, tab])));
-    setActiveTab(tab);
-  }, []);
 
   // Save UI preferences on change to both localStorage and Rust file store
   useEffect(() => {
@@ -192,10 +275,16 @@ export function useAppSettings() {
     }
   }, [isMaximized]);
 
+  const setActiveTab = navigateToTab;
+
   return {
     activeTab,
     setActiveTab,
     navigateToTab,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
     startupPage,
     setStartupPage,
     mountedTabs,

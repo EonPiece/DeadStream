@@ -19,6 +19,10 @@ export default function AppShell({
   appRootRef,
   autoRotate,
   backendApiUrl,
+  canGoBack = false,
+  canGoForward = false,
+  goBack,
+  goForward,
   clearArtworkCache,
   clearLibrary,
   clearWebviewCache,
@@ -145,11 +149,25 @@ export default function AppShell({
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
         <div data-tauri-drag-region className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-1.5 animate-in fade-in duration-150">
-              <button className="text-gray-400 hover:text-white transition-colors">
+            <div className="flex items-center gap-1 animate-in fade-in duration-150">
+              <button
+                type="button"
+                onClick={goBack}
+                disabled={!canGoBack}
+                aria-label="Go back"
+                title={canGoBack ? 'Back' : undefined}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-25"
+              >
                 <ChevronLeft size={20} strokeWidth={2.5} />
               </button>
-              <button className="text-gray-400 hover:text-white transition-colors">
+              <button
+                type="button"
+                onClick={goForward}
+                disabled={!canGoForward}
+                aria-label="Go forward"
+                title={canGoForward ? 'Forward' : undefined}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-25"
+              >
                 <ChevronRight size={20} strokeWidth={2.5} />
               </button>
             </div>
