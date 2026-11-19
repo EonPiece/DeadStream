@@ -1,12 +1,10 @@
-import { Component, useState, useEffect } from 'react';
+import { Component } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { invoke } from '@tauri-apps/api/core';
 import MainApp from './app/MainApp';
 import { toGame } from './data/gameCatalog';
 import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
 import { getDirectGame } from './lib/directGames';
 import { ManageGameWindow } from './views/ManageGameWindow';
-import { InstallerView } from './views/InstallerView';
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -76,50 +74,9 @@ const ManageGameWindowRoute = () => {
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
-  const isDirectInstallerQuery = params.get('window') === 'installer' || params.get('installer') === 'true';
-  const [isInstallerMode, setIsInstallerMode] = useState(isDirectInstallerQuery);
-
-  useEffect(() => {
-    let active = true;
-    if (!isDirectInstallerQuery) {
-      invoke('is_installer_mode')
-        .then((res) => {
-          if (active && res) setIsInstallerMode(true);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (window.__TAURI_INTERNALS__) {
-            getCurrentWindow().show().catch(() => {});
-          }
-        });
-    } else {
-      if (window.__TAURI_INTERNALS__) {
-        getCurrentWindow().show().catch(() => {});
-      }
-    }
-    return () => {
-      active = false;
-    };
-  }, [isDirectInstallerQuery]);
-
-  const handleFinishInstaller = async () => {
-    try {
-      await invoke('resize_window_for_mode', { mode: 'main' });
-    } catch (e) {
-      console.warn('Failed to resize window to main mode:', e);
-    }
-    setIsInstallerMode(false);
-  };
-
   return (
     <ErrorBoundary>
-      {isInstallerMode ? (
-        <InstallerView onFinish={handleFinishInstaller} />
-      ) : params.get('window') === 'manage' ? (
-        <ManageGameWindowRoute />
-      ) : (
-        <MainApp />
-      )}
+      {params.get('window') === 'manage' ? <ManageGameWindowRoute /> : <MainApp />}
     </ErrorBoundary>
   );
 }
