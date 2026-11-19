@@ -366,13 +366,14 @@ export const InstallMethodDialog = ({
           gid: gid || '',
           status: 'downloading',
           source: selectedRelease.source || '',
+          downloadUrl: chosenUri,
           addedAt: Date.now(),
         });
       }
 
       setView('success');
     } catch (err) {
-      setError(String(err?.message || err || 'Failed to queue download in aria2.'));
+      setError(String(err?.message || err || 'Failed to queue download.'));
     } finally {
       setStartingAria2(false);
     }
@@ -740,18 +741,18 @@ export const InstallMethodDialog = ({
           </div>
 
           {/* Title */}
-          <h2 id="install-method-title" className="text-2xl font-bold text-white tracking-tight mb-4">
+          <h2 id="install-method-title" className="text-2xl font-normal text-white tracking-tight mb-3">
             Download Queued!
           </h2>
 
           {/* Description */}
-          <p className="text-gray-300 text-[15px] leading-relaxed max-w-md">
-            {selectedRelease?.title} has been queued in aria2 with auto-resume.
+          <p className="text-gray-300 text-[15px] font-normal leading-relaxed max-w-md">
+            {selectedRelease?.title || game?.title} has been added to your downloads.
           </p>
 
           {/* Folder Info */}
           {destinationFolder && (
-            <p className="text-gray-500 text-sm mt-4 font-medium truncate max-w-md">
+            <p className="text-gray-400 text-sm mt-3 font-normal truncate max-w-md">
               Folder: {destinationFolder}
             </p>
           )}

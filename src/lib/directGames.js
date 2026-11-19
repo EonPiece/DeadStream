@@ -78,6 +78,7 @@ export function saveDirectGame(gameData) {
     gid: gameData.gid ?? (existingIdx >= 0 ? games[existingIdx].gid : ''),
     status: gameData.status || (existingIdx >= 0 ? games[existingIdx].status : 'downloading'),
     source: gameData.source || (existingIdx >= 0 ? games[existingIdx].source : ''),
+    downloadUrl: gameData.downloadUrl ?? (existingIdx >= 0 ? games[existingIdx].downloadUrl : null),
     hasExecutable: gameData.hasExecutable ?? (existingIdx >= 0 ? games[existingIdx].hasExecutable : null),
     executablePath: gameData.executablePath ?? (existingIdx >= 0 ? games[existingIdx].executablePath : null),
     addedAt: gameData.addedAt || (existingIdx >= 0 ? games[existingIdx].addedAt : Date.now()),
@@ -193,7 +194,7 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
           changed = true;
         }
       } else if (match.status === 'error') {
-        if (game.status !== 'error' && game.status !== 'installed') {
+        if (game.status !== 'error') {
           game.status = 'error';
           changed = true;
         }
@@ -204,11 +205,12 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
     if (typeof checkExecutableFn === 'function' && game.installPath) {
       try {
         const check = await checkExecutableFn(Number(game.appId), game.installPath, game.title);
-        const dirExists = Boolean(check?.directory);
         const found = Boolean(check?.found);
 
-        // Crucial fix: Do NOT mark installed while actively downloading or errored in aria2
-        if (isComplete || (!match && dirExists)) {
+        // A game is ONLY marked installed if it genuinely finished downloading (isComplete)
+        // or if it was previously confirmed installed and still has its executable!
+        // An empty download folder does NOT mean the game is installed!
+        if (isComplete) {
           if (game.status !== 'installed') {
             game.status = 'installed';
             game.completedAt = game.completedAt || Date.now();
@@ -217,6 +219,18 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
           if (game.hasExecutable !== found) {
             game.hasExecutable = found;
             game.executablePath = check?.executable || null;
+            changed = true;
+          }
+        } else if (!match && game.status === 'installed') {
+          if (game.hasExecutable !== found) {
+            game.hasExecutable = found;
+            game.executablePath = check?.executable || null;
+            changed = true;
+          }
+        } else if (!match && (game.status === 'downloading' || game.status === 'error')) {
+          // Aria2 task is missing or connection was lost; preserve in error state so it shows in Downloads and can be retried!
+          if (game.status !== 'error') {
+            game.status = 'error';
             changed = true;
           }
         }
@@ -229,7 +243,6 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
       }
     } else if (isComplete && game.status !== 'installed') {
       game.status = 'installed';
-      game.hasExecutable = false;
       changed = true;
     }
 

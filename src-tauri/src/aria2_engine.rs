@@ -1201,6 +1201,57 @@ pub(crate) async fn aria2_shutdown(
     shutdown_result.map(|_| ())
 }
 
+fn parse_aria2_status_item(item: &Value) -> Option<Aria2DownloadStatus> {
+    if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
+        return Some(status);
+    }
+    let gid = match item.get("gid") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => return None,
+    };
+    let to_str = |k: &str| -> String {
+        match item.get(k) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Bool(b)) => b.to_string(),
+            _ => String::new(),
+        }
+    };
+    Some(Aria2DownloadStatus {
+        gid,
+        status: to_str("status"),
+        total_length: to_str("totalLength"),
+        completed_length: to_str("completedLength"),
+        download_speed: to_str("downloadSpeed"),
+        upload_speed: to_str("uploadSpeed"),
+        error_code: to_str("errorCode"),
+        error_message: to_str("errorMessage"),
+        dir: item.get("dir").and_then(Value::as_str).map(String::from),
+        files: Vec::new(),
+        bittorrent: item.get("bittorrent").cloned(),
+        followed_by: item.get("followedBy").and_then(|v| {
+            v.as_array().map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+        }),
+        following: item.get("following").and_then(Value::as_str).map(String::from),
+        num_seeders: item.get("numSeeders").map(|v| match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        }),
+        connections: item.get("connections").map(|v| match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        }),
+        info_hash: item.get("infoHash").and_then(Value::as_str).map(String::from),
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn aria2_list_downloads(
     app: AppHandle,
@@ -1227,14 +1278,21 @@ pub(crate) async fn aria2_list_downloads(
     ]);
 
     let mut all = Vec::new();
+    let mut seen = std::collections::HashSet::new();
 
-    if let Ok(active) = connection.call("aria2.tellActive", vec![keys.clone()]).await {
-        if let Some(list) = active.as_array() {
-            for item in list {
-                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
+    let mut add_items = |list: &[Value]| {
+        for item in list {
+            if let Some(status) = parse_aria2_status_item(item) {
+                if seen.insert(status.gid.clone()) {
                     all.push(status);
                 }
             }
+        }
+    };
+
+    if let Ok(active) = connection.call("aria2.tellActive", vec![keys.clone()]).await {
+        if let Some(list) = active.as_array() {
+            add_items(list);
         }
     }
 
@@ -1243,24 +1301,25 @@ pub(crate) async fn aria2_list_downloads(
         .await
     {
         if let Some(list) = waiting.as_array() {
-            for item in list {
-                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
-                    all.push(status);
-                }
-            }
+            add_items(list);
         }
     }
 
     if let Ok(stopped) = connection
-        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
+        .call("aria2.tellStopped", vec![json!(0), json!(100), keys.clone()])
         .await
     {
         if let Some(list) = stopped.as_array() {
-            for item in list {
-                if let Ok(status) = serde_json::from_value::<Aria2DownloadStatus>(item.clone()) {
-                    all.push(status);
-                }
-            }
+            add_items(list);
+        }
+    }
+
+    if let Ok(recent_stopped) = connection
+        .call("aria2.tellStopped", vec![json!(-1), json!(100), keys])
+        .await
+    {
+        if let Some(list) = recent_stopped.as_array() {
+            add_items(list);
         }
     }
 

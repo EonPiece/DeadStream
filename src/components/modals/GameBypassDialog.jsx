@@ -68,7 +68,7 @@ export const GameBypassDialog = ({
     >
       {/* Dialogue Card */}
       <div
-        className="bg-[#18191a] rounded-xl p-7 w-full max-w-lg shadow-2xl transform transition-all border border-white/10 relative overflow-hidden"
+        className="bg-[#2F3030] rounded-xl p-7 w-full max-w-lg shadow-2xl transform transition-all border border-white/10 relative overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="bypass-dialog-title"
@@ -77,12 +77,9 @@ export const GameBypassDialog = ({
         <div id="bypass-view" className="flex flex-col h-full animate-fade-in">
           {/* Header */}
           <div className="mb-5">
-            <div className="flex items-center gap-2 mb-1.5">
-              <span className="inline-block w-2 h-2 rounded-full bg-sky-400" />
-              <h2 id="bypass-dialog-title" className="text-xl font-semibold text-white tracking-tight">
-                Available Game Bypass
-              </h2>
-            </div>
+            <h2 id="bypass-dialog-title" className="text-xl font-semibold text-white tracking-tight mb-1.5">
+              Available Game Bypass
+            </h2>
             <p className="text-gray-300 text-sm leading-relaxed">
               A game bypass is available for <span className="text-white font-medium">{game?.name || game?.title || 'this game'}</span>. Would you like to download and deploy it now?
             </p>

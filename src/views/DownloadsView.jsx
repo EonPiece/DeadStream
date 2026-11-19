@@ -31,7 +31,7 @@ import {
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { typeClass } from '../components/ui/Button';
 import { aria2Engine } from '../lib/aria2';
-import { getDirectGames, removeDirectGame } from '../lib/directGames';
+import { getDirectGames, removeDirectGame, saveDirectGame } from '../lib/directGames';
 
 const chartConfig = {
   network: {
@@ -112,11 +112,15 @@ function isJunkName(name) {
 }
 
 function getDownloadName(item, directGames = []) {
+  if (item.title && typeof item.title === 'string' && !isJunkName(item.title)) {
+    return item.title;
+  }
   if (item.bittorrent?.info?.name && !isJunkName(item.bittorrent.info.name)) {
     return item.bittorrent.info.name;
   }
   if (Array.isArray(directGames) && directGames.length > 0) {
     const directMatch = directGames.find((g) => {
+      if (item.appId && Number(g.appId) === Number(item.appId)) return true;
       if (g.gid && String(g.gid) === String(item.gid)) return true;
       if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
       if (g.gid && Array.isArray(item.followedBy) && item.followedBy.includes(String(g.gid))) return true;
@@ -174,6 +178,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     if (!window.__TAURI_INTERNALS__) return;
     try {
       const list = await aria2Engine.listDownloads();
+      const currentDirect = getDirectGames();
+      setDirectGames(currentDirect);
+
       if (Array.isArray(list)) {
         // Merge with pending user action overrides to ensure instant response without UI jitter
         const merged = list
@@ -193,6 +200,43 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
             }
             return d;
           });
+
+        // Ensure every active or interrupted 3rd party game is ALWAYS displayed, never cleared!
+        for (const dg of currentDirect) {
+          if (dg.status === 'downloading' || dg.status === 'error') {
+            const isRepresented = merged.some((d) => {
+              if (dg.gid && String(d.gid) === String(dg.gid)) return true;
+              if (dg.gid && d.following && String(d.following) === String(dg.gid)) return true;
+              if (dg.gid && Array.isArray(d.followedBy) && d.followedBy.map(String).includes(String(dg.gid))) return true;
+              const gPathNorm = (dg.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
+              const dDirNorm = (d.dir || '').replace(/\\/g, '/').toLowerCase().trim();
+              if (gPathNorm && dDirNorm && (gPathNorm === dDirNorm || gPathNorm.startsWith(dDirNorm) || dDirNorm.startsWith(gPathNorm))) return true;
+              return false;
+            });
+
+            if (!isRepresented) {
+              const pending = pendingOverridesRef.current.get(String(dg.gid || dg.appId));
+              if (pending?.status !== 'removed') {
+                merged.push({
+                  gid: String(dg.gid || `direct-${dg.appId}`),
+                  status: pending?.status || 'error',
+                  totalLength: '0',
+                  completedLength: '0',
+                  downloadSpeed: '0',
+                  uploadSpeed: '0',
+                  errorCode: '6',
+                  errorMessage: 'Download interrupted or connection lost.',
+                  dir: dg.installPath || '',
+                  appId: dg.appId,
+                  title: dg.title,
+                  downloadUrl: dg.downloadUrl || null,
+                  files: [],
+                  isDirectSync: true,
+                });
+              }
+            }
+          }
+        }
 
         setDownloads(merged);
 
@@ -334,6 +378,76 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     }
   };
 
+  const handleRetryDownload = async (item) => {
+    const gid = item.gid;
+    const gidStr = String(gid);
+    setActionPending((prev) => new Set(prev).add(gid));
+    pendingOverridesRef.current.set(gidStr, { status: 'active' });
+    setDownloads((prev) =>
+      prev.map((d) => (String(d.gid) === gidStr ? { ...d, status: 'active', errorMessage: '' } : d))
+    );
+
+    try {
+      let recovered = false;
+      // 1. If not direct-only, try aria2 native retry first
+      if (!item.isDirectSync) {
+        try {
+          const retriedGid = await aria2Engine.retry(gid);
+          if (retriedGid) {
+            recovered = true;
+            pendingOverridesRef.current.delete(gidStr);
+            pendingOverridesRef.current.set(String(retriedGid), { status: 'active' });
+          }
+        } catch (e) {
+          console.warn('Aria2 retry returned error, attempting fallback:', e);
+        }
+      }
+
+      // 2. If aria2 retry did not recover it, check directGames for source URL to re-add
+      if (!recovered) {
+        const games = getDirectGames();
+        const match = games.find((g) => {
+          if (item.appId && Number(g.appId) === Number(item.appId)) return true;
+          if (g.gid && String(g.gid) === gidStr) return true;
+          return false;
+        });
+
+        if (match?.downloadUrl) {
+          const newGid = await aria2Engine.addDownload({
+            urls: [match.downloadUrl],
+            destination: match.installPath || item.dir || null,
+            fileName: null,
+          });
+          if (newGid) {
+            recovered = true;
+            saveDirectGame({
+              appId: Number(match.appId),
+              gid: newGid,
+              status: 'downloading',
+            });
+            pendingOverridesRef.current.delete(gidStr);
+            pendingOverridesRef.current.set(String(newGid), { status: 'active' });
+          }
+        } else if (!item.isDirectSync) {
+          await aria2Engine.resume(gid);
+          recovered = true;
+        }
+      }
+
+      await fetchDownloads();
+    } catch (err) {
+      console.error('All retry attempts failed for download:', err);
+      pendingOverridesRef.current.delete(gidStr);
+      await fetchDownloads();
+    } finally {
+      setActionPending((prev) => {
+        const next = new Set(prev);
+        next.delete(gid);
+        return next;
+      });
+    }
+  };
+
   const handleCancelOrRemove = async (item) => {
     const gid = item.gid;
     const gidStr = String(gid);
@@ -359,6 +473,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     try {
       const games = getDirectGames();
       const match = games.find((g) => {
+        if (item.appId && Number(g.appId) === Number(item.appId)) return true;
         if (g.gid && String(g.gid) === gidStr) return true;
         if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
         if (g.gid && Array.isArray(item.followedBy) && item.followedBy.map(String).includes(String(g.gid))) return true;
@@ -372,8 +487,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     }
 
     try {
-      await aria2Engine.cancel(gid, true);
-      await aria2Engine.removeResult(gid);
+      if (!item.isDirectSync) {
+        await aria2Engine.cancel(gid, true);
+        await aria2Engine.removeResult(gid);
+      }
       await fetchDownloads();
     } catch (err) {
       console.error('Failed to cancel or remove download:', err);
@@ -665,7 +782,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             ) : activeItem.status === 'error' ? (
                               <button
                                 type="button"
-                                onClick={() => handlePrioritize(activeItem.gid)}
+                                onClick={() => handleRetryDownload(activeItem)}
                                 disabled={isPending}
                                 className="h-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all disabled:opacity-50"
                               >
@@ -807,7 +924,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             {item.status === 'error' ? (
                               <button
                                 type="button"
-                                onClick={() => handleResume(item.gid)}
+                                onClick={() => handleRetryDownload(item)}
                                 disabled={isPending}
                                 className="h-8 px-2.5 rounded-lg border border-red-500/20 bg-red-500/10 text-red-200 hover:bg-red-500/20 flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-50"
                                 title="Retry download"
