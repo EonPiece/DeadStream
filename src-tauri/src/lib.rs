@@ -1857,15 +1857,11 @@ fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> R
     #[cfg(target_os = "windows")]
     {
         if enabled {
-            // Prefer hardware-accelerated Mica on Windows 11 (zero drag/resize lag)
-            // Fall back to Acrylic/Blur on Windows 10
-            if window_vibrancy::apply_mica(&window, Some(true)).is_err() {
-                if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
-                    let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
-                }
+            // Real frosted glass: Windows Acrylic blur revealing desktop and windows behind DeadSteam
+            if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
+                let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
             }
         } else {
-            let _ = window_vibrancy::clear_mica(&window);
             let _ = window_vibrancy::clear_acrylic(&window);
             let _ = window_vibrancy::clear_blur(&window);
         }

@@ -88,7 +88,10 @@ button:focus:not(:focus-visible) { outline: none; }
 
 .app-sidebar-glass {
   background-color: rgba(18, 18, 20, 0.45) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.2) !important;
+  backdrop-filter: blur(16px) saturate(1.2) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 2px 0 16px rgba(0, 0, 0, 0.25) !important;
 }
 
 .app-root {
