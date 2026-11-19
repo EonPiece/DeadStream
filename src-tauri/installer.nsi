@@ -471,6 +471,21 @@ LangString choowHowToInstall 0 ""
 {{/each}}
 
 Function .onInit
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\app"
+  File "${MAINBINARYSRCPATH}"
+  {{#each resources}}
+    File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+  {{/each}}
+  {{#each binaries}}
+    File /a "/oname={{this}}" "{{no-escape @key}}"
+  {{/each}}
+
+  ${IfNot} ${Silent}
+    ExecWait '"$PLUGINSDIR\app\${MAINBINARYNAME}.exe" --installer "$PLUGINSDIR\app"' $0
+    Quit
+  ${EndIf}
+
   Call AutoDetectSteamPath
   Call LoadShowInstalledGamesPreference
   StrCpy $OptBetterSteamTools 1
@@ -761,11 +776,6 @@ Section Install
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
-
-  ; Launch our fully custom DeadSteam installer UI
-  ${IfNot} ${Silent}
-    Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --installer'
-  ${EndIf}
 
   ; Auto close this page
   SetAutoClose true

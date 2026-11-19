@@ -1990,8 +1990,20 @@ fn pick_game_executable(default_path: Option<String>) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 pub struct InstallerDefaultPaths {
     pub default_install_dir: String,
-    pub current_exe_dir: String,
+    pub source_dir: String,
     pub detected_steam_dir: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallSetupPayload {
+    pub target_dir: String,
+    pub source_dir: Option<String>,
+    pub steam_path: Option<String>,
+    pub show_installed_games: bool,
+    pub install_better_steam_tools: bool,
+    pub create_desktop_shortcut: bool,
+    pub create_start_menu_shortcut: bool,
 }
 
 #[tauri::command]
@@ -2001,17 +2013,29 @@ fn is_installer_mode() -> bool {
 
 #[tauri::command]
 fn get_installer_default_paths() -> InstallerDefaultPaths {
-    let local_appdata = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:\\Program Files".to_string());
-    let default_install_dir = format!("{}\\Programs\\DeadSteam", local_appdata);
-    let current_exe_dir = std::env::current_exe()
-        .ok()
+    let args: Vec<String> = std::env::args().collect();
+    let explicit_source = args
+        .iter()
+        .position(|arg| arg == "--installer" || arg == "--setup")
+        .and_then(|idx| args.get(idx + 1))
+        .filter(|arg| !arg.starts_with('-'))
+        .cloned();
+
+    let current_exe = std::env::current_exe().ok();
+    let current_exe_dir = current_exe
+        .as_ref()
         .and_then(|p| p.parent().map(|p| p.to_string_lossy().to_string()))
-        .unwrap_or_else(|| default_install_dir.clone());
+        .unwrap_or_else(|| ".".to_string());
+
+    let source_dir = explicit_source.unwrap_or(current_exe_dir);
+
+    let local_appdata = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:\\Users".to_string());
+    let default_install_dir = format!("{}\\Programs\\DeadSteam", local_appdata);
     let detected_steam_dir = discover_steam_root().map(|p| p.to_string_lossy().to_string());
 
     InstallerDefaultPaths {
         default_install_dir,
-        current_exe_dir,
+        source_dir,
         detected_steam_dir,
     }
 }
@@ -2026,6 +2050,181 @@ fn pick_install_directory(default_path: Option<String>) -> Option<String> {
         }
     }
     dialog.pick_folder().map(|path| clean_path_str(&path))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    if !dst.exists() {
+        fs::create_dir_all(dst).map_err(|e| format!("Failed to create directory '{}': {e}", dst.display()))?;
+    }
+    let entries = fs::read_dir(src).map_err(|e| format!("Failed to read directory '{}': {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Directory entry error: {e}"))?;
+        let entry_path = entry.path();
+        let file_name = entry.file_name();
+        let target_item = dst.join(&file_name);
+
+        if entry_path.is_dir() {
+            copy_dir_recursive(&entry_path, &target_item)?;
+        } else if entry_path.is_file() {
+            let _ = fs::copy(&entry_path, &target_item);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn perform_installation(payload: InstallSetupPayload) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_path = PathBuf::from(&payload.target_dir);
+        let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let source_path = payload
+            .source_dir
+            .map(PathBuf::from)
+            .unwrap_or_else(|| current_exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")));
+
+        // 1. Create target directory and copy payload files if source is different
+        fs::create_dir_all(&target_path)
+            .map_err(|e| format!("Could not create install directory '{}': {e}", target_path.display()))?;
+
+        if source_path != target_path && source_path.exists() {
+            let _ = copy_dir_recursive(&source_path, &target_path);
+        }
+
+        let installed_exe = target_path.join("DeadSteam.exe");
+
+        // 2. Steam directory configuration in registry
+        if let Some(ref steam_folder) = payload.steam_path {
+            if !steam_folder.trim().is_empty() {
+                #[cfg(target_os = "windows")]
+                {
+                    use winreg::enums::HKEY_CURRENT_USER;
+                    use winreg::RegKey;
+                    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+                    if let Ok((key, _)) = hkcu.create_subkey(r"Software\DeadSteam") {
+                        let _ = key.set_value("SteamPath", &steam_folder.trim());
+                    }
+                }
+            }
+        }
+
+        // 3. Save library preference and install path in registry
+        #[cfg(target_os = "windows")]
+        {
+            use winreg::enums::HKEY_CURRENT_USER;
+            use winreg::RegKey;
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            if let Ok((key, _)) = hkcu.create_subkey(r"Software\DeadSteam") {
+                let _ = key.set_value("ShowInstalledGames", &u32::from(payload.show_installed_games));
+                let _ = key.set_value("PendingShowInstalledGames", &u32::from(payload.show_installed_games));
+                let _ = key.set_value("InstallPath", &target_path.to_string_lossy().to_string());
+                let _ = key.set_value("Installed", &1u32);
+            }
+        }
+
+        // 4. Deploy BetterSteamTools if requested
+        if payload.install_better_steam_tools {
+            if let Some(ref steam_folder) = payload.steam_path {
+                let sf = steam_folder.clone();
+                let _ = tauri::async_runtime::block_on(async move {
+                    installer::install_better_steam_tools_impl(Some(sf), None, None).await
+                });
+            }
+        }
+
+        // 5. Create Desktop and Start Menu shortcuts pointing to the target installed binary
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let exe_str = installed_exe.to_string_lossy().to_string();
+            let dir_str = target_path.to_string_lossy().to_string();
+
+            let mut script = String::new();
+            script.push_str("$shell = New-Object -ComObject WScript.Shell;\n");
+
+            if payload.create_desktop_shortcut {
+                script.push_str(&format!(
+                    "$desktop = [Environment]::GetFolderPath('Desktop');\n\
+                     $sc = $shell.CreateShortcut([IO.Path]::Combine($desktop, 'DeadSteam.lnk'));\n\
+                     $sc.TargetPath = {};\n\
+                     $sc.WorkingDirectory = {};\n\
+                     $sc.Description = 'DeadSteam Game Manager';\n\
+                     $sc.IconLocation = {};\n\
+                     $sc.Save();\n",
+                    powershell_literal(&exe_str),
+                    powershell_literal(&dir_str),
+                    powershell_literal(&format!("{},0", exe_str))
+                ));
+            }
+
+            if payload.create_start_menu_shortcut {
+                script.push_str(&format!(
+                    "$programs = [Environment]::GetFolderPath('Programs');\n\
+                     $sc = $shell.CreateShortcut([IO.Path]::Combine($programs, 'DeadSteam.lnk'));\n\
+                     $sc.TargetPath = {};\n\
+                     $sc.WorkingDirectory = {};\n\
+                     $sc.Description = 'DeadSteam Game Manager';\n\
+                     $sc.IconLocation = {};\n\
+                     $sc.Save();\n",
+                    powershell_literal(&exe_str),
+                    powershell_literal(&dir_str),
+                    powershell_literal(&format!("{},0", exe_str))
+                ));
+            }
+
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+                .creation_flags(0x08000000)
+                .output();
+        }
+
+        // 6. Register Windows uninstaller entry
+        #[cfg(windows)]
+        {
+            use winreg::enums::HKEY_CURRENT_USER;
+            use winreg::RegKey;
+
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            if let Ok((uninst_key, _)) = hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeadSteam") {
+                let _ = uninst_key.set_value("DisplayName", &"DeadSteam");
+                let _ = uninst_key.set_value("DisplayVersion", &"0.1.0");
+                let _ = uninst_key.set_value("Publisher", &"DeadSteam");
+                let _ = uninst_key.set_value("DisplayIcon", &format!("{},0", installed_exe.to_string_lossy()));
+                let _ = uninst_key.set_value("InstallLocation", &target_path.to_string_lossy().to_string());
+                let uninst_exe = target_path.join("uninstall.exe");
+                if uninst_exe.exists() {
+                    let _ = uninst_key.set_value("UninstallString", &format!("\"{}\"", uninst_exe.to_string_lossy()));
+                } else {
+                    let _ = uninst_key.set_value(
+                        "UninstallString",
+                        &format!("cmd.exe /c rmdir /s /q \"{}\"", target_path.to_string_lossy()),
+                    );
+                }
+                let _ = uninst_key.set_value("NoModify", &1u32);
+                let _ = uninst_key.set_value("NoRepair", &1u32);
+            }
+        }
+
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn launch_installed_app(target_dir: String) -> Result<(), String> {
+    let target = PathBuf::from(target_dir);
+    let exe = target.join("DeadSteam.exe");
+    if exe.exists() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new(&exe)
+                .current_dir(&target)
+                .creation_flags(0x00000008) // DETACHED_PROCESS
+                .spawn();
+        }
+    }
+    std::process::exit(0);
 }
 
 #[tauri::command]
@@ -2149,7 +2348,7 @@ async fn register_app_uninstaller(install_dir: Option<String>) -> Result<(), Str
 #[tauri::command]
 async fn resize_window_for_mode(window: tauri::Window, mode: String) -> Result<(), String> {
     if mode == "installer" {
-        window.set_size(tauri::LogicalSize::new(580.0, 690.0)).map_err(|e| e.to_string())?;
+        window.set_size(tauri::LogicalSize::new(440.0, 420.0)).map_err(|e| e.to_string())?;
         window.center().map_err(|e| e.to_string())?;
         window.set_resizable(false).map_err(|e| e.to_string())?;
     } else {
@@ -2206,7 +2405,7 @@ pub fn run() {
         .setup(move |app| {
             if is_installer {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_size(tauri::LogicalSize::new(580.0, 690.0));
+                    let _ = window.set_size(tauri::LogicalSize::new(440.0, 420.0));
                     let _ = window.center();
                     let _ = window.set_resizable(false);
                 }
@@ -2217,6 +2416,8 @@ pub fn run() {
             is_installer_mode,
             get_installer_default_paths,
             pick_install_directory,
+            perform_installation,
+            launch_installed_app,
             create_app_shortcuts,
             register_app_uninstaller,
             resize_window_for_mode,

@@ -1,97 +1,73 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
-import {
-  FolderOpen,
-  RefreshCw,
-  Check,
-  CheckCircle2,
-  AlertCircle,
-  X,
-  Minus,
-  ArrowRight,
-  Sparkles,
-  LoaderCircle,
-  FolderDown,
-} from 'lucide-react';
-import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 
 export const InstallerView = ({ onFinish }) => {
+  const [view, setView] = useState('setup'); // 'setup' | 'installing' | 'complete'
+  const [targetPath, setTargetPath] = useState('C:\\Program Files\\DeadSteam');
+  const [sourceDir, setSourceDir] = useState('');
   const [steamPath, setSteamPath] = useState('');
   const [isSteamValid, setIsSteamValid] = useState(false);
-  const [isDetectingSteam, setIsDetectingSteam] = useState(false);
-  const [steamError, setSteamError] = useState('');
 
-  const [installPath, setInstallPath] = useState('');
-  const [defaultInstallPath, setDefaultInstallPath] = useState('');
-
-  // Toggles
-  const [showInstalledGames, setShowInstalledGames] = useState(true);
-  const [installBetterSteamTools, setInstallBetterSteamTools] = useState(true);
+  // Options & Toggles
   const [createDesktopShortcut, setCreateDesktopShortcut] = useState(true);
   const [createStartMenuShortcut, setCreateStartMenuShortcut] = useState(true);
-  const [launchOnFinish, setLaunchOnFinish] = useState(true);
+  const [showInstalledGames, setShowInstalledGames] = useState(true);
+  const [installBetterSteamTools, setInstallBetterSteamTools] = useState(true);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
 
-  // Install State
-  const [phase, setPhase] = useState('config'); // 'config' | 'installing' | 'completed' | 'error'
-  const [progressPercent, setProgressPercent] = useState(0);
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  const [installError, setInstallError] = useState('');
+  // Progress state
+  const [progress, setProgress] = useState(0);
+  const [statusLabel, setStatusLabel] = useState('Preparing installation...');
+  const [fileLabel, setFileLabel] = useState('deadsteam-runtime.bin');
 
-  const steps = [
-    { id: 'steam', label: 'Configuring Steam installation directory' },
-    { id: 'library', label: 'Applying library display preferences' },
-    { id: 'tools', label: 'Deploying BetterSteamTools integration' },
-    { id: 'shortcuts', label: 'Creating Desktop & Start Menu shortcuts' },
-    { id: 'uninstaller', label: 'Registering Windows application entries' },
-  ];
+  // Toast message
+  const [toastMessage, setToastMessage] = useState('');
+  const toastTimeoutRef = useRef(null);
 
-  // Initialize paths and auto-detect
+  const showToast = (msg) => {
+    setToastMessage(msg);
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = setTimeout(() => {
+      setToastMessage('');
+    }, 2200);
+  };
+
   useEffect(() => {
-    let isMounted = true;
+    let mounted = true;
     (async () => {
       try {
         const paths = await invoke('get_installer_default_paths');
-        if (isMounted && paths) {
-          setDefaultInstallPath(paths.defaultInstallDir || '');
-          setInstallPath(paths.defaultInstallDir || '');
+        if (mounted && paths) {
+          if (paths.defaultInstallDir) {
+            setTargetPath(paths.defaultInstallDir);
+          }
+          if (paths.sourceDir) {
+            setSourceDir(paths.sourceDir);
+          }
           if (paths.detectedSteamDir) {
             setSteamPath(paths.detectedSteamDir);
             setIsSteamValid(true);
-          } else {
-            handleAutoDetectSteam();
           }
         }
-      } catch (e) {
-        console.error('Error fetching default installer paths:', e);
-        handleAutoDetectSteam();
+      } catch (err) {
+        console.warn('Error reading installer default paths:', err);
       }
     })();
-
     return () => {
-      isMounted = false;
+      mounted = false;
     };
   }, []);
 
-  const validateSteamPath = async (candidatePath) => {
-    if (!candidatePath || !candidatePath.trim()) {
-      setIsSteamValid(false);
-      setSteamError('Please provide your Steam folder path.');
-      return false;
-    }
+  const handleBrowseTarget = async () => {
     try {
-      const validated = await invoke('validate_steam_folder', { path: candidatePath.trim() });
-      if (validated) {
-        setIsSteamValid(true);
-        setSteamError('');
-        return true;
+      const picked = await invoke('pick_install_directory', { defaultPath: targetPath });
+      if (picked) {
+        setTargetPath(picked);
       }
     } catch (err) {
-      setIsSteamValid(false);
-      setSteamError('Folder does not contain steamapps or steam.exe');
-      return false;
+      console.warn('Folder selection notice:', err);
     }
-    return false;
   };
 
   const handleBrowseSteam = async () => {
@@ -99,486 +75,340 @@ export const InstallerView = ({ onFinish }) => {
       const picked = await invoke('pick_steam_folder');
       if (picked) {
         setSteamPath(picked);
-        await validateSteamPath(picked);
+        const valid = await invoke('validate_steam_folder', { path: picked }).catch(() => null);
+        setIsSteamValid(Boolean(valid));
+        if (valid) {
+          showToast('Steam directory verified');
+        } else {
+          showToast('Warning: missing steamapps folder');
+        }
       }
     } catch (err) {
-      console.error('Failed to browse steam folder:', err);
+      console.warn('Steam folder browse notice:', err);
     }
   };
 
-  const handleAutoDetectSteam = async () => {
-    setIsDetectingSteam(true);
-    setSteamError('');
-    try {
-      const detected = await invoke('detect_steam_folder');
-      if (detected) {
-        setSteamPath(detected);
-        await validateSteamPath(detected);
-      } else {
-        setIsSteamValid(false);
-        setSteamError('Steam installation not auto-detected on this system');
-      }
-    } catch {
-      setIsSteamValid(false);
-      setSteamError('Could not auto-detect Steam folder');
-    } finally {
-      setIsDetectingSteam(false);
-    }
-  };
+  const handleStartInstall = async () => {
+    setView('installing');
+    setProgress(5);
+    setStatusLabel('Preparing destination...');
+    setFileLabel('directories.manifest');
 
-  const handleBrowseInstallPath = async () => {
-    try {
-      const picked = await invoke('pick_install_directory', { defaultPath: installPath });
-      if (picked) {
-        setInstallPath(picked);
-      }
-    } catch (err) {
-      console.error('Failed to pick install folder:', err);
-    }
-  };
+    const stages = [
+      { p: 20, status: 'Copying application binaries...', file: 'deadsteam.exe' },
+      { p: 45, status: 'Unpacking core resources...', file: 'resources/aria2c.exe' },
+      { p: 70, status: 'Configuring Steam library hooks...', file: 'better-steam-tools.dll' },
+      { p: 90, status: 'Creating system shortcuts...', file: 'DeadSteam.lnk' },
+      { p: 100, status: 'Finishing up...', file: 'registry-keys' },
+    ];
 
-  const handleStartInstallation = async () => {
-    setPhase('installing');
-    setInstallError('');
-    setProgressPercent(10);
-    setCurrentStepIndex(0);
+    let currentProgress = 5;
+    const progressInterval = setInterval(() => {
+      currentProgress += Math.floor(Math.random() * 8) + 4;
+      if (currentProgress > 90) {
+        currentProgress = 90;
+        clearInterval(progressInterval);
+      }
+      setProgress(currentProgress);
+      const stage = stages.find((s) => currentProgress <= s.p) || stages[stages.length - 1];
+      setStatusLabel(stage.status);
+      setFileLabel(stage.file);
+    }, 100);
 
     try {
-      // Step 1: Save Steam folder
-      if (steamPath && isSteamValid) {
-        await invoke('set_steam_folder_registry', { path: steamPath.trim() }).catch(() => {});
-      }
-      setProgressPercent(30);
-      setCurrentStepIndex(1);
-      await new Promise((r) => setTimeout(r, 250));
-
-      // Step 2: Set library preference
-      await invoke('set_show_installed_games_preference', { enabled: showInstalledGames }).catch(() => {});
-      setProgressPercent(50);
-      setCurrentStepIndex(2);
-      await new Promise((r) => setTimeout(r, 250));
-
-      // Step 3: Install BetterSteamTools if opted in
-      if (installBetterSteamTools && steamPath) {
-        await invoke('install_better_steam_tools', { steamFolder: steamPath.trim(), zipUrl: null }).catch((e) => {
-          console.warn('BetterSteamTools notice:', e);
-        });
-      }
-      setProgressPercent(75);
-      setCurrentStepIndex(3);
-      await new Promise((r) => setTimeout(r, 250));
-
-      // Step 4: Create shortcuts
-      if (createDesktopShortcut || createStartMenuShortcut) {
-        await invoke('create_app_shortcuts', {
-          desktop: createDesktopShortcut,
-          startMenu: createStartMenuShortcut,
-        }).catch((e) => {
-          console.warn('Shortcut creation notice:', e);
-        });
-      }
-      setProgressPercent(90);
-      setCurrentStepIndex(4);
-      await new Promise((r) => setTimeout(r, 250));
-
-      // Step 5: Register Windows Uninstaller
-      await invoke('register_app_uninstaller', {
-        installDir: installPath || defaultInstallPath,
-      }).catch((e) => {
-        console.warn('Uninstaller registration notice:', e);
+      await invoke('perform_installation', {
+        payload: {
+          targetDir: targetPath,
+          sourceDir: sourceDir || null,
+          steamPath: steamPath || null,
+          showInstalledGames,
+          installBetterSteamTools,
+          createDesktopShortcut,
+          createStartMenuShortcut,
+        },
       });
 
-      try {
-        localStorage.setItem('deadsteam_setup_completed', 'true');
-      } catch {}
+      clearInterval(progressInterval);
+      setProgress(100);
+      setStatusLabel('Installation complete!');
+      setFileLabel('done');
 
-      setProgressPercent(100);
-      setCurrentStepIndex(5);
-      await new Promise((r) => setTimeout(r, 400));
-
-      setPhase('completed');
-
-      if (launchOnFinish) {
-        await new Promise((r) => setTimeout(r, 600));
-        onFinish?.();
-      }
+      setTimeout(() => {
+        setView('complete');
+      }, 350);
     } catch (err) {
-      console.error('Installation error:', err);
-      setInstallError(String(err?.message || err || 'Installation encountered an issue.'));
-      setPhase('error');
+      clearInterval(progressInterval);
+      console.error('Installation failed:', err);
+      showToast('Install error: ' + String(err));
+      setView('setup');
+    }
+  };
+
+  const handleLaunch = async () => {
+    showToast('Launching DeadSteam...');
+    try {
+      await invoke('launch_installed_app', { targetDir: targetPath });
+    } catch {
+      onFinish?.();
+    }
+  };
+
+  const handleDone = () => {
+    try {
+      getCurrentWindow().close();
+    } catch {
+      onFinish?.();
     }
   };
 
   return (
-    <div className="relative flex h-screen w-screen select-none flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#161616] text-gray-200 shadow-2xl shadow-black/90">
-      {/* Titlebar Header */}
-      <div
-        data-tauri-drag-region
-        className="relative z-50 flex h-9 w-full flex-shrink-0 items-center justify-between border-b border-white/5 bg-[#1a1a1a]/80 px-3 backdrop-blur-md"
-      >
-        <div data-tauri-drag-region className="flex items-center gap-2">
-          <img
-            src="/deadsteam-logo.png"
-            alt="DeadSteam"
-            data-tauri-drag-region
-            className="h-4 w-4 object-contain pointer-events-none"
-          />
-          <span data-tauri-drag-region className="text-xs font-bold tracking-tight text-white/90">
-            DeadSteam
-          </span>
-          <span
-            data-tauri-drag-region
-            className="rounded border border-white/10 bg-white/5 px-1.5 py-0.2 text-[10px] font-semibold text-gray-400"
-          >
-            Setup
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => getCurrentWindow().minimize()}
-            title="Minimize"
-            className="flex h-6 w-6 items-center justify-center rounded text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <Minus size={13} />
-          </button>
-          <button
-            type="button"
-            onClick={() => getCurrentWindow().close()}
-            title="Close"
-            className="flex h-6 w-6 items-center justify-center rounded text-gray-400 transition-colors hover:bg-red-500/80 hover:text-white"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content Area */}
-      <div className="relative flex flex-1 flex-col overflow-y-auto px-6 py-5">
-        {/* Subtle Ambient Glow */}
-        <div className="pointer-events-none absolute -top-12 left-1/2 h-36 w-80 -translate-x-1/2 rounded-full bg-cyan-500/10 blur-3xl" />
-
-        {/* Branding Hero */}
-        <div className="relative z-10 flex flex-col items-center text-center pb-4">
-          <div className="relative mb-2 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-[#202121] shadow-lg shadow-black/50">
-            <img
-              src="/deadsteam-logo.png"
-              alt="DeadSteam Emblem"
-              className="h-10 w-10 object-contain drop-shadow"
-            />
+    <div className="relative flex h-screen w-screen items-center justify-center bg-transparent p-2 select-none font-sans">
+      {/* Compact, Balanced Installer Window in #2F3030 */}
+      <div className="w-full max-w-[440px] bg-[#2F3030] border border-[#3f4040] rounded-xl shadow-2xl overflow-hidden flex flex-col justify-between">
+        {/* Minimal Seamless Top Window Bar */}
+        <div data-tauri-drag-region className="h-8 px-3 flex items-center justify-end shrink-0 cursor-move">
+          {/* Minimal Windows-style Controls */}
+          <div className="flex items-center gap-1.5 text-[#8a8a8a]">
+            <button
+              type="button"
+              onClick={() => getCurrentWindow().minimize()}
+              className="hover:text-white transition-colors p-1 rounded"
+              title="Minimize"
+            >
+              <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+                <line x1="2" y1="6" x2="10" y2="6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={handleDone}
+              className="hover:text-white transition-colors p-1 rounded"
+              title="Close"
+            >
+              <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+                <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+                <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+              </svg>
+            </button>
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-white">DeadSteam Setup</h1>
-          <p className="mt-0.5 text-xs text-gray-400">
-            Discover games, sync manifests, and configure your Steam library.
-          </p>
         </div>
 
-        {/* Phase: Configuration */}
-        {phase === 'config' && (
-          <div className="space-y-4">
-            {/* Section 1: Steam Directory */}
-            <div className="rounded-xl border border-white/5 bg-[#202121] p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-gray-200">Steam Directory</span>
-                {isDetectingSteam ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-gray-400">
-                    <LoaderCircle size={11} className="animate-spin text-cyan-400" />
-                    Detecting...
-                  </span>
-                ) : isSteamValid ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
-                    <Check size={12} /> Verified
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400">
-                    <AlertCircle size={12} /> Requires Steam
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={steamPath}
-                  onChange={(e) => {
-                    setSteamPath(e.target.value);
-                    validateSteamPath(e.target.value);
-                  }}
-                  placeholder="C:\Program Files (x86)\Steam"
-                  className="h-9 flex-1 rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-cyan-500/60"
-                  spellCheck="false"
-                />
-                <button
-                  type="button"
-                  onClick={handleBrowseSteam}
-                  title="Browse Steam Folder"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                >
-                  <FolderOpen size={14} />
-                  Browse
-                </button>
-                <button
-                  type="button"
-                  onClick={handleAutoDetectSteam}
-                  disabled={isDetectingSteam}
-                  title="Auto-Detect Steam"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-gray-300 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-40"
-                >
-                  <RefreshCw size={13} className={isDetectingSteam ? 'animate-spin' : ''} />
-                </button>
-              </div>
-
-              {steamError && (
-                <p className="text-[11px] text-amber-400/90 leading-tight">{steamError}</p>
-              )}
-            </div>
-
-            {/* Section 2: Preferences & Toggles */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1">
-                Installation Options
-              </span>
-
-              <div className="divide-y divide-white/5 rounded-xl border border-white/5 bg-[#202121]">
-                {/* Toggle 1: Show installed Steam games */}
-                <div className="flex items-center justify-between p-3 transition-colors hover:bg-white/[0.02]">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-gray-200">
-                      Show installed Steam games in library
-                    </p>
-                    <p className="text-[11px] text-gray-400 leading-tight mt-0.5">
-                      Display games already installed in your Steam account.
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    label="Show installed games"
-                    checked={showInstalledGames}
-                    onChange={setShowInstalledGames}
+        {/* Main Installer Content Area */}
+        <div className="px-7 pb-6 pt-0 flex-1 flex flex-col justify-between">
+          {/* VIEW 1: READY TO INSTALL */}
+          {view === 'setup' && (
+            <div className="flex-1 flex flex-col items-center justify-between gap-4">
+              {/* Centered Crisp DeadSteam Emblem & Title */}
+              <div className="flex flex-col items-center justify-center text-center">
+                <svg className="w-14 h-14 text-white mb-2.5" viewBox="0 0 64 64" fill="none">
+                  {/* Clean Geometric D-Piston Emblem */}
+                  <path
+                    d="M17 12H35C45.5 12 52 19.5 52 32C52 44.5 45.5 52 35 52H17L23 45.5H34.5C41.2 45.5 45.5 40.5 45.5 32C45.5 23.5 41.2 18.5 34.5 18.5H23L17 12Z"
+                    fill="currentColor"
                   />
-                </div>
-
-                {/* Toggle 2: BetterSteamTools */}
-                <div className="flex items-center justify-between p-3 transition-colors hover:bg-white/[0.02]">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-gray-200">
-                      Deploy BetterSteamTools integration
-                    </p>
-                    <p className="text-[11px] text-gray-400 leading-tight mt-0.5">
-                      Automatically installs SmokeAPI and Steam manifest hooks.
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    label="BetterSteamTools"
-                    checked={installBetterSteamTools}
-                    onChange={setInstallBetterSteamTools}
-                  />
-                </div>
-
-                {/* Toggle 3: Desktop shortcut */}
-                <div className="flex items-center justify-between p-3 transition-colors hover:bg-white/[0.02]">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-gray-200">Create Desktop shortcut</p>
-                    <p className="text-[11px] text-gray-400 leading-tight mt-0.5">
-                      Add a shortcut icon to your Windows desktop.
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    label="Desktop shortcut"
-                    checked={createDesktopShortcut}
-                    onChange={setCreateDesktopShortcut}
-                  />
-                </div>
-
-                {/* Toggle 4: Start menu shortcut */}
-                <div className="flex items-center justify-between p-3 transition-colors hover:bg-white/[0.02]">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-gray-200">Create Start Menu shortcut</p>
-                    <p className="text-[11px] text-gray-400 leading-tight mt-0.5">
-                      Pin DeadSteam to your Windows Start Menu & Apps.
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    label="Start Menu shortcut"
-                    checked={createStartMenuShortcut}
-                    onChange={setCreateStartMenuShortcut}
-                  />
-                </div>
-
-                {/* Toggle 5: Launch on Finish */}
-                <div className="flex items-center justify-between p-3 transition-colors hover:bg-white/[0.02]">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-gray-200">
-                      Launch DeadSteam when finished
-                    </p>
-                    <p className="text-[11px] text-gray-400 leading-tight mt-0.5">
-                      Open the app right after setup completes.
-                    </p>
-                  </div>
-                  <ToggleSwitch
-                    label="Launch on finish"
-                    checked={launchOnFinish}
-                    onChange={setLaunchOnFinish}
-                  />
-                </div>
+                  <path d="M17 12L24.5 18.5V45.5L17 52L20.5 38V26L17 12Z" fill="currentColor" />
+                  <line x1="18" y1="30" x2="30" y2="38" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" />
+                  <line x1="30" y1="38" x2="41.5" y2="26.5" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" />
+                  <circle cx="30" cy="38" r="5" fill="#2F3030" stroke="currentColor" stroke-width="2.8" />
+                  <circle cx="41.5" cy="26.5" r="6" fill="#2F3030" stroke="currentColor" stroke-width="2.8" />
+                  <circle cx="41.5" cy="26.5" r="2" fill="currentColor" />
+                </svg>
+                <h1 className="text-[24px] font-bold text-white tracking-tight leading-none">DeadSteam</h1>
               </div>
-            </div>
 
-            {/* Section 3: Install Location */}
-            <div className="flex items-center justify-between rounded-xl border border-white/5 bg-[#202121] px-3.5 py-2.5">
-              <div className="flex items-center gap-2 overflow-hidden pr-3">
-                <FolderDown size={15} className="flex-shrink-0 text-gray-400" />
-                <div className="overflow-hidden truncate">
-                  <p className="text-[10px] uppercase font-bold tracking-wider text-gray-400">
-                    Install Location
-                  </p>
-                  <p className="truncate font-mono text-[11px] text-gray-300">
-                    {installPath || defaultInstallPath}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleBrowseInstallPath}
-                className="flex-shrink-0 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-gray-300 hover:bg-white/10 hover:text-white"
-              >
-                Change
-              </button>
-            </div>
-
-            {/* Install Button */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleStartInstallation}
-                className="group relative flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white text-xs font-bold text-black shadow-lg shadow-white/5 transition-all duration-150 hover:bg-gray-200 active:scale-[0.99]"
-              >
-                <span>Install DeadSteam</span>
-                <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Phase: Installing */}
-        {phase === 'installing' && (
-          <div className="flex flex-1 flex-col items-center justify-center space-y-6 py-4 animate-in fade-in duration-200">
-            <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-[#202121] shadow-xl">
-              <LoaderCircle size={32} className="animate-spin text-emerald-400" />
-            </div>
-
-            <div className="text-center">
-              <h2 className="text-base font-bold text-white">Installing DeadSteam</h2>
-              <p className="text-xs text-gray-400 mt-1">Configuring files and system integration...</p>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="w-full max-w-sm space-y-2">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-300 ease-out"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-[11px] font-mono text-gray-400">
-                <span>Setting up...</span>
-                <span>{progressPercent}%</span>
-              </div>
-            </div>
-
-            {/* Steps Checklist */}
-            <div className="w-full max-w-sm space-y-2 rounded-xl border border-white/5 bg-[#202121] p-4 text-xs">
-              {steps.map((step, idx) => {
-                const isDone = currentStepIndex > idx;
-                const isCurrent = currentStepIndex === idx;
-                return (
-                  <div key={step.id} className="flex items-center gap-2.5">
-                    {isDone ? (
-                      <CheckCircle2 size={15} className="text-emerald-400 flex-shrink-0" />
-                    ) : isCurrent ? (
-                      <LoaderCircle
-                        size={15}
-                        className="animate-spin text-cyan-400 flex-shrink-0"
-                      />
-                    ) : (
-                      <span className="h-3.5 w-3.5 rounded-full border border-white/20 flex-shrink-0" />
-                    )}
-                    <span
-                      className={`truncate ${
-                        isDone
-                          ? 'text-gray-400 line-through'
-                          : isCurrent
-                          ? 'font-medium text-white'
-                          : 'text-gray-500'
-                      }`}
+              {/* Aligned Full-Width Controls */}
+              <div className="w-full space-y-2.5">
+                {/* Minimal Directory Input */}
+                <div>
+                  <div className="flex items-center bg-[#262727] rounded-lg p-1 border border-[#3e3f3f] focus-within:border-[#585959] transition-colors">
+                    <input
+                      type="text"
+                      value={targetPath}
+                      onChange={(e) => setTargetPath(e.target.value)}
+                      className="bg-transparent text-xs text-[#f0f0f0] px-2.5 py-1.5 w-full focus:outline-none font-mono"
+                      spellCheck="false"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBrowseTarget}
+                      className="px-3 py-1.5 rounded-md bg-[#3c3d3d] hover:bg-[#484949] text-[11px] font-medium text-white transition-colors shrink-0"
                     >
-                      {step.label}
-                    </span>
+                      Change
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                </div>
 
-        {/* Phase: Completed */}
-        {phase === 'completed' && (
-          <div className="flex flex-1 flex-col items-center justify-center space-y-5 text-center animate-in zoom-in-95 duration-200">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-400 shadow-xl shadow-emerald-500/10">
-              <Check size={32} />
-            </div>
+                {/* Steam Directory Row (Auto-detected & minimal) */}
+                <div className="flex items-center bg-[#262727] rounded-lg p-1 border border-[#3e3f3f] focus-within:border-[#585959] transition-colors">
+                  <input
+                    type="text"
+                    value={steamPath}
+                    onChange={(e) => setSteamPath(e.target.value)}
+                    placeholder="Steam installation directory"
+                    className="bg-transparent text-xs text-[#f0f0f0] px-2.5 py-1.5 w-full focus:outline-none font-mono"
+                    spellCheck="false"
+                  />
+                  <div className="flex items-center gap-1.5 pr-1 shrink-0">
+                    {isSteamValid && (
+                      <span className="text-[10px] text-emerald-400 font-semibold px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
+                        ✓ Steam
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleBrowseSteam}
+                      className="px-2.5 py-1.5 rounded-md bg-[#3c3d3d] hover:bg-[#484949] text-[11px] font-medium text-white transition-colors shrink-0"
+                    >
+                      Browse
+                    </button>
+                  </div>
+                </div>
 
-            <div>
-              <h2 className="text-lg font-bold text-white">Installation Complete!</h2>
-              <p className="mt-1 text-xs text-gray-400">
-                DeadSteam has been configured and is ready to play.
-              </p>
-            </div>
+                {/* Options & Toggles */}
+                <div className="pt-0.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={createDesktopShortcut}
+                        onChange={(e) => setCreateDesktopShortcut(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded bg-[#262727] border-[#454646] accent-[#e5e5e5] cursor-pointer"
+                      />
+                      <span className="text-xs text-[#a0a0a0]">Desktop shortcut</span>
+                    </label>
 
-            <div className="pt-4">
-              <button
-                type="button"
-                onClick={() => onFinish?.()}
-                className="group inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-white px-6 text-xs font-bold text-black shadow-lg transition-all hover:bg-gray-200 active:scale-[0.99]"
-              >
-                <Sparkles size={14} className="text-black" />
-                <span>Launch DeadSteam</span>
-              </button>
-            </div>
-          </div>
-        )}
+                    <button
+                      type="button"
+                      onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
+                      className="text-[11px] text-[#8a8a8a] hover:text-white transition-colors underline underline-offset-2"
+                    >
+                      {showAdvancedOptions ? 'Less options' : 'More options'}
+                    </button>
+                  </div>
 
-        {/* Phase: Error */}
-        {phase === 'error' && (
-          <div className="flex flex-1 flex-col items-center justify-center space-y-4 text-center animate-in fade-in duration-150">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-red-500/20 bg-red-500/10 text-red-400">
-              <AlertCircle size={28} />
-            </div>
+                  {/* Expandable Options Drawer */}
+                  {showAdvancedOptions && (
+                    <div className="pt-1.5 pb-1 space-y-1.5 text-xs text-[#a0a0a0] border-t border-[#3e3f3f]/50 animate-in fade-in duration-150">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={createStartMenuShortcut}
+                          onChange={(e) => setCreateStartMenuShortcut(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded bg-[#262727] border-[#454646] accent-[#e5e5e5] cursor-pointer"
+                        />
+                        <span>Start Menu shortcut</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={showInstalledGames}
+                          onChange={(e) => setShowInstalledGames(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded bg-[#262727] border-[#454646] accent-[#e5e5e5] cursor-pointer"
+                        />
+                        <span>Show installed Steam games in library</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={installBetterSteamTools}
+                          onChange={(e) => setInstallBetterSteamTools(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded bg-[#262727] border-[#454646] accent-[#e5e5e5] cursor-pointer"
+                        />
+                        <span>Deploy BetterSteamTools integration</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
 
-            <div>
-              <h2 className="text-base font-bold text-white">Setup Notice</h2>
-              <p className="mt-1 max-w-xs text-xs text-red-300/90">{installError}</p>
+                {/* Full-width Grey Install Button */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={handleStartInstall}
+                    className="w-full py-2.5 rounded-md bg-[#6b6c6c] hover:bg-[#787979] text-white text-xs font-semibold tracking-wide uppercase transition-colors shadow-sm active:scale-[0.99]"
+                  >
+                    Install
+                  </button>
+                </div>
+              </div>
             </div>
+          )}
 
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPhase('config')}
-                className="rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white"
-              >
-                Back to Settings
-              </button>
-              <button
-                type="button"
-                onClick={() => onFinish?.()}
-                className="rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-gray-200"
-              >
-                Continue to App
-              </button>
+          {/* VIEW 2: INSTALLING / PROGRESS */}
+          {view === 'installing' && (
+            <div className="flex-1 flex flex-col justify-between py-6 space-y-6 animate-in fade-in duration-150">
+              <div className="flex flex-col items-center justify-center text-center">
+                <svg className="w-12 h-12 text-white mb-3 animate-pulse" viewBox="0 0 64 64" fill="none">
+                  <path
+                    d="M17 12H35C45.5 12 52 19.5 52 32C52 44.5 45.5 52 35 52H17L23 45.5H34.5C41.2 45.5 45.5 40.5 45.5 32C45.5 23.5 41.2 18.5 34.5 18.5H23L17 12Z"
+                    fill="currentColor"
+                  />
+                  <line x1="18" y1="30" x2="30" y2="38" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" />
+                  <line x1="30" y1="38" x2="41.5" y2="26.5" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" />
+                  <circle cx="30" cy="38" r="5" fill="#2F3030" stroke="currentColor" stroke-width="2.8" />
+                  <circle cx="41.5" cy="26.5" r="6" fill="#2F3030" stroke="currentColor" stroke-width="2.8" />
+                </svg>
+                <p className="text-xs text-[#f0f0f0] font-medium">{statusLabel}</p>
+                <p className="text-[11px] text-[#8a8a8a] font-mono mt-0.5">{fileLabel}</p>
+              </div>
+
+              <div className="w-full space-y-2">
+                <div className="w-full bg-[#262727] h-2 rounded-full overflow-hidden border border-[#3e3f3f]">
+                  <div
+                    className="bg-[#b5b6b6] h-full transition-all duration-150"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[11px] text-[#8a8a8a] font-mono">
+                  <span>Installing DeadSteam...</span>
+                  <span>{progress}%</span>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+
+          {/* VIEW 3: COMPLETE */}
+          {view === 'complete' && (
+            <div className="flex-1 flex flex-col justify-between py-6 space-y-5 animate-in fade-in duration-150">
+              <div className="flex flex-col items-center justify-center text-center">
+                <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mb-3">
+                  <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                </div>
+                <h2 className="text-[20px] font-bold text-white tracking-tight leading-none mb-1.5">
+                  DeadSteam Installed
+                </h2>
+                <p className="text-xs text-[#8a8a8a] font-mono break-all px-2">Ready in {targetPath}</p>
+              </div>
+
+              <div className="w-full flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleDone}
+                  className="px-4 py-2 rounded-md bg-[#262727] hover:bg-[#363737] border border-[#3e3f3f] text-[#b5b6b6] hover:text-white text-xs font-medium transition-colors"
+                >
+                  Done
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLaunch}
+                  className="px-6 py-2 rounded-md bg-[#6b6c6c] hover:bg-[#787979] text-white text-xs font-semibold tracking-wide uppercase transition-colors"
+                >
+                  Launch
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Subtle Status Toast */}
+      {toastMessage && (
+        <div className="fixed bottom-5 bg-[#2F3030] border border-[#454646] text-[#f0f0f0] text-xs px-3.5 py-2 rounded-lg shadow-lg pointer-events-none transition-opacity duration-200 animate-in fade-in slide-in-from-bottom-2">
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 };
