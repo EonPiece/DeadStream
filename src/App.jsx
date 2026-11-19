@@ -1,10 +1,12 @@
-import { Component } from 'react';
+import { Component, useState, useEffect } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
 import MainApp from './app/MainApp';
 import { toGame } from './data/gameCatalog';
 import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
 import { getDirectGame } from './lib/directGames';
 import { ManageGameWindow } from './views/ManageGameWindow';
+import { InstallerView } from './views/InstallerView';
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -74,9 +76,37 @@ const ManageGameWindowRoute = () => {
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
+  const isDirectInstallerQuery = params.get('window') === 'installer' || params.get('installer') === 'true';
+  const [isInstallerMode, setIsInstallerMode] = useState(isDirectInstallerQuery);
+
+  useEffect(() => {
+    if (!isDirectInstallerQuery) {
+      invoke('is_installer_mode')
+        .then((res) => {
+          if (res) setIsInstallerMode(true);
+        })
+        .catch(() => {});
+    }
+  }, [isDirectInstallerQuery]);
+
+  const handleFinishInstaller = async () => {
+    try {
+      await invoke('resize_window_for_mode', { mode: 'main' });
+    } catch (e) {
+      console.warn('Failed to resize window to main mode:', e);
+    }
+    setIsInstallerMode(false);
+  };
+
   return (
     <ErrorBoundary>
-      {params.get('window') === 'manage' ? <ManageGameWindowRoute /> : <MainApp />}
+      {isInstallerMode ? (
+        <InstallerView onFinish={handleFinishInstaller} />
+      ) : params.get('window') === 'manage' ? (
+        <ManageGameWindowRoute />
+      ) : (
+        <MainApp />
+      )}
     </ErrorBoundary>
   );
 }

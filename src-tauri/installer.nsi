@@ -176,25 +176,11 @@ Var FontHeading
 Var FontRegular
 Var FontSmall
 
-Var DialogSteam
-Var TxtSteamDir
-Var BtnSteamBrowse
 Var SteamDir
-Var LblSteamStatus
-
-Var ShowInstalledGamesCheckbox
 Var ShowInstalledGames
-
-Var BetterSteamToolsCheckbox
 Var OptBetterSteamTools
-
-Var DesktopShortcutCheckbox
 Var OptDesktopShortcut
-
-Var StartMenuShortcutCheckbox
 Var OptStartMenuShortcut
-
-Var LaunchAppCheckbox
 Var OptLaunchApp
 
 !define MUI_CUSTOMFUNCTION_GUIINIT CustomGUIInit
@@ -282,26 +268,27 @@ Function StyleFinishPageDark
 FunctionEnd
 
 ; Installer pages, must be ordered as they appear
-; 1. Welcome Page
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StylePageDark
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+Function SkipPagePre
+  Abort
+FunctionEnd
+
+; 1. Welcome Page (Handled by custom UI)
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
 !insertmacro MUI_PAGE_WELCOME
 
 ; 2. License Page (if defined)
 !if "${LICENSE}" != ""
-  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
   !insertmacro MUI_PAGE_LICENSE "${LICENSE}"
 !endif
 
 ; 3. Install mode (if it is set to `both`)
 !if "${INSTALLMODE}" == "both"
-  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
   !insertmacro MULTIUSER_PAGE_INSTALLMODE
 !endif
 
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
-;    only if a previous installation was detected
-Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 
 ; Find a previous WiX installation and set $R6 to its uninstall registry key, or to "" if none.
@@ -334,206 +321,15 @@ Function FindWixInstall
 FunctionEnd
 
 Function PageReinstall
-  ; Uninstall previous WiX installation if exists.
-  Call FindWixInstall
-  ${If} $R6 != ""
-    StrCpy $WixMode 1
-    Goto compare_version
-  ${EndIf}
-
-  ; Check if there is an existing installation, if not, abort the reinstall page
-  ReadRegStr $R0 SHCTX "${UNINSTKEY}" ""
-  ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-  ${IfThen} "$R0$R1" == "" ${|} Abort ${|}
-
-  ; Compare this installar version with the existing installation
-  ; and modify the messages presented to the user accordingly
-  compare_version:
-  StrCpy $R4 "$(older)"
-  ${If} $WixMode = 1
-    ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
-  ${Else}
-    ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-  ${EndIf}
-  ${IfThen} $R0 == "" ${|} StrCpy $R4 "$(unknown)" ${|}
-
-  nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-  Pop $R0
-
-  ; Read the install choice header through $R5 so a custom language file that only
-  ; defines the misspelled `choowHowToInstall` still shows its own text
-  ; TODO: remove the `choowHowToInstall` fallback in a future major version
-  StrCpy $R5 "$(chooseHowToInstall)"
-  ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
-
-  ; Reinstalling the same version
-  ${If} $R0 = 0
-    StrCpy $R1 "$(alreadyInstalledLong)"
-    StrCpy $R2 "$(addOrReinstall)"
-    StrCpy $R3 "$(uninstallApp)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
-  ; Upgrading
-  ${ElseIf} $R0 = 1
-    StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$R5"
-  ; Downgrading
-  ${ElseIf} $R0 = -1
-    StrCpy $R1 "$(newerVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    !if "${ALLOWDOWNGRADES}" == "true"
-      StrCpy $R3 "$(dontUninstall)"
-    !else
-      StrCpy $R3 "$(dontUninstallDowngrade)"
-    !endif
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$R5"
-  ${Else}
-    Abort
-  ${EndIf}
-
-  ; Skip showing the page if passive
-  ;
-  ; Note that we don't call this earlier at the beginning
-  ; of this function because we need to populate some variables
-  ; related to current installed version if detected and whether
-  ; we are downgrading or not.
-  ${If} $PassiveMode = 1
-    Call PageLeaveReinstall
-  ${Else}
-    nsDialogs::Create 1018
-    Pop $R4
-    ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
-
-    ${NSD_CreateLabel} 0 0 100% 24u $R1
-    Pop $R1
-
-    ${NSD_CreateRadioButton} 30u 50u -30u 8u $R2
-    Pop $R2
-    ${NSD_OnClick} $R2 PageReinstallUpdateSelection
-
-    ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
-    Pop $R3
-    ; Disable this radio button if downgrading and downgrades are disabled
-    !if "${ALLOWDOWNGRADES}" == "false"
-      ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
-    !endif
-    ${NSD_OnClick} $R3 PageReinstallUpdateSelection
-
-    ; Check the first radio button if this the first time
-    ; we enter this page or if the second button wasn't
-    ; selected the last time we were on this page
-    ${If} $ReinstallPageCheck <> 2
-      SendMessage $R2 ${BM_SETCHECK} ${BST_CHECKED} 0
-    ${Else}
-      SendMessage $R3 ${BM_SETCHECK} ${BST_CHECKED} 0
-    ${EndIf}
-
-    ${NSD_SetFocus} $R2
-    nsDialogs::Show
-  ${EndIf}
+  Abort
 FunctionEnd
-Function PageReinstallUpdateSelection
-  ${NSD_GetState} $R2 $R1
-  ${If} $R1 == ${BST_CHECKED}
-    StrCpy $ReinstallPageCheck 1
-  ${Else}
-    StrCpy $ReinstallPageCheck 2
-  ${EndIf}
-FunctionEnd
+
 Function PageLeaveReinstall
-  ${NSD_GetState} $R2 $R1
-
-  ; If migrating from Wix, always uninstall
-  ${If} $WixMode = 1
-    Goto reinst_uninstall
-  ${EndIf}
-
-  ; In update mode, always proceeds without uninstalling
-  ${If} $UpdateMode = 1
-    Goto reinst_done
-  ${EndIf}
-
-  ; $R0 holds whether same(0)/upgrading(1)/downgrading(-1) version
-  ; $R1 holds the radio buttons state:
-  ;   1 => first choice was selected
-  ;   0 => second choice was selected
-  ${If} $R0 = 0 ; Same version, proceed
-    ${If} $R1 = 1              ; User chose to add/reinstall
-      Goto reinst_done
-    ${Else}                    ; User chose to uninstall
-      Goto reinst_uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = 1 ; Upgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${ElseIf} $R0 = -1 ; Downgrading
-    ${If} $R1 = 1              ; User chose to uninstall
-      Goto reinst_uninstall
-    ${Else}
-      Goto reinst_done         ; User chose NOT to uninstall
-    ${EndIf}
-  ${EndIf}
-
-  reinst_uninstall:
-    HideWindow
-    ClearErrors
-
-    ${If} $WixMode = 1
-      ReadRegStr $R1 HKLM "$R6" "UninstallString"
-      ExecWait '$R1' $0
-    ${Else}
-      ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-      ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
-      ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
-      StrCpy $R1 "$R1 _?=$4" ; append uninstall directory
-      ExecWait '$R1' $0
-    ${EndIf}
-
-    BringToFront
-
-    ${IfThen} ${Errors} ${|} StrCpy $0 2 ${|} ; ExecWait failed, set fake exit code
-
-    ${If} $0 <> 0
-    ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ; User cancelled wix uninstaller? return to select un/reinstall page
-      ${If} $WixMode = 1
-      ${AndIf} $0 = 1602
-        Abort
-      ${EndIf}
-
-      ; User cancelled NSIS uninstaller? return to select un/reinstall page
-      ${If} $0 = 1
-        Abort
-      ${EndIf}
-
-      ; Other errors? show generic error message and return to select un/reinstall page
-      MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
-      Abort
-    ${EndIf}
-
-    ; The NSIS uninstaller was run in place (`_?=`), so it cannot delete itself
-    ; and the install directory, clean them up here once the uninstall succeeded
-    ; https://nsis.sourceforge.io/Docs/Chapter3.html#:~:text=path%20contains%20spaces.-,3.2.3%20Examples,-installer.exe%20/NCRC
-    ${If} $WixMode = 0
-    ${AndIf} $4 != ""
-      Delete "$4\uninstall.exe"
-      RMDir "$4"
-    ${EndIf}
-  reinst_done:
 FunctionEnd
 
-; 5. Choose install directory page
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleDirectoryPageDark
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+; 5. Choose install directory page (Handled by custom UI)
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
 !insertmacro MUI_PAGE_DIRECTORY
-
-; 5b. Choose Steam Directory & Options Page
-Page custom PageSteamDirectory PageLeaveSteamDirectory
 
 Function AutoDetectSteamPath
   ${If} $SteamDir == ""
@@ -589,148 +385,6 @@ Function AutoDetectSteamPath
   ${EndIf}
 FunctionEnd
 
-Function PageSteamDirectory
-  Call LoadShowInstalledGamesPreference
-
-  ; In passive or silent mode, auto-detect and proceed without showing dialog
-  ${If} $PassiveMode = 1
-  ${OrIf} ${Silent}
-    Call AutoDetectSteamPath
-    Abort
-  ${EndIf}
-
-  Call AutoDetectSteamPath
-  ${If} $SteamDir == ""
-    StrCpy $SteamDir "C:\Program Files (x86)\Steam"
-  ${EndIf}
-
-  ${If} $OptBetterSteamTools == ""
-    StrCpy $OptBetterSteamTools 1
-  ${EndIf}
-  ${If} $OptDesktopShortcut == ""
-    StrCpy $OptDesktopShortcut 1
-  ${EndIf}
-  ${If} $OptStartMenuShortcut == ""
-    StrCpy $OptStartMenuShortcut 1
-  ${EndIf}
-  ${If} $OptLaunchApp == ""
-    StrCpy $OptLaunchApp 1
-  ${EndIf}
-
-  !insertmacro MUI_HEADER_TEXT "Configuration & Preferences" "Configure your Steam directory and DeadSteam setup preferences."
-
-  nsDialogs::Create 1018
-  Pop $DialogSteam
-  ${If} $DialogSteam == error
-    Abort
-  ${EndIf}
-
-  SetCtlColors $DialogSteam 0xEDEDED 0x1E1F20
-
-  ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
-
-  ; Section 1: Steam Directory
-  ${NSD_CreateLabel} 0 0 100% 10u "Steam Installation Directory:"
-  Pop $0
-  SetCtlColors $0 0xFFFFFF 0x1E1F20
-  SendMessage $0 ${WM_SETFONT} $FontHeading 1
-
-  ; Steam detection status badge
-  ${If} ${FileExists} "$SteamDir\steamapps\*.*"
-    ${NSD_CreateLabel} 0 11u 100% 9u "✓ Steam installation verified at selected path"
-    Pop $LblSteamStatus
-    SetCtlColors $LblSteamStatus 0x60D880 0x1E1F20
-  ${Else}
-    ${NSD_CreateLabel} 0 11u 100% 9u "Select your Steam folder (must contain the 'steamapps' folder)"
-    Pop $LblSteamStatus
-    SetCtlColors $LblSteamStatus 0x9095A0 0x1E1F20
-  ${EndIf}
-  SendMessage $LblSteamStatus ${WM_SETFONT} $FontSmall 1
-
-  ; Path text field
-  ${NSD_CreateText} 0 22u 235u 14u "$SteamDir"
-  Pop $TxtSteamDir
-  SetCtlColors $TxtSteamDir 0xFFFFFF 0x2A2B2C
-  System::Call 'uxtheme::SetWindowTheme(p $TxtSteamDir, w "DarkMode_CFD", w NULL)'
-  SendMessage $TxtSteamDir ${WM_SETFONT} $FontRegular 1
-
-  ; Browse button
-  ${NSD_CreateButton} 242u 21u 58u 16u "Browse..."
-  Pop $BtnSteamBrowse
-  System::Call 'uxtheme::SetWindowTheme(p $BtnSteamBrowse, w "DarkMode_Explorer", w NULL)'
-  SendMessage $BtnSteamBrowse ${WM_SETFONT} $FontRegular 1
-  ${NSD_OnClick} $BtnSteamBrowse OnBrowseSteamDir
-
-  ; Section 2: Setup Preferences & Toggles
-  ${NSD_CreateLabel} 0 43u 100% 10u "Setup Preferences:"
-  Pop $0
-  SetCtlColors $0 0xFFFFFF 0x1E1F20
-  SendMessage $0 ${WM_SETFONT} $FontHeading 1
-
-  ; Checkbox 1: Show installed games
-  ${NSD_CreateCheckbox} 0 55u 100% 12u "Show games already installed through Steam in library"
-  Pop $ShowInstalledGamesCheckbox
-  SetCtlColors $ShowInstalledGamesCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $ShowInstalledGamesCheckbox, w "DarkMode_Explorer", w NULL)'
-  SendMessage $ShowInstalledGamesCheckbox ${WM_SETFONT} $FontRegular 1
-  ${If} $ShowInstalledGames = 1
-    ${NSD_SetState} $ShowInstalledGamesCheckbox ${BST_CHECKED}
-  ${Else}
-    ${NSD_SetState} $ShowInstalledGamesCheckbox ${BST_UNCHECKED}
-  ${EndIf}
-
-  ; Checkbox 2: BetterSteamTools integration
-  ${NSD_CreateCheckbox} 0 69u 100% 12u "Automatically configure BetterSteamTools integration in Steam"
-  Pop $BetterSteamToolsCheckbox
-  SetCtlColors $BetterSteamToolsCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $BetterSteamToolsCheckbox, w "DarkMode_Explorer", w NULL)'
-  SendMessage $BetterSteamToolsCheckbox ${WM_SETFONT} $FontRegular 1
-  ${If} $OptBetterSteamTools = 1
-    ${NSD_SetState} $BetterSteamToolsCheckbox ${BST_CHECKED}
-  ${Else}
-    ${NSD_SetState} $BetterSteamToolsCheckbox ${BST_UNCHECKED}
-  ${EndIf}
-
-  ; Checkbox 3: Desktop shortcut
-  ${NSD_CreateCheckbox} 0 83u 100% 12u "Create Desktop shortcut"
-  Pop $DesktopShortcutCheckbox
-  SetCtlColors $DesktopShortcutCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $DesktopShortcutCheckbox, w "DarkMode_Explorer", w NULL)'
-  SendMessage $DesktopShortcutCheckbox ${WM_SETFONT} $FontRegular 1
-  ${If} $OptDesktopShortcut = 1
-    ${NSD_SetState} $DesktopShortcutCheckbox ${BST_CHECKED}
-  ${Else}
-    ${NSD_SetState} $DesktopShortcutCheckbox ${BST_UNCHECKED}
-  ${EndIf}
-
-  ; Checkbox 4: Start menu shortcut
-  ${NSD_CreateCheckbox} 0 97u 100% 12u "Create Start Menu shortcut"
-  Pop $StartMenuShortcutCheckbox
-  SetCtlColors $StartMenuShortcutCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $StartMenuShortcutCheckbox, w "DarkMode_Explorer", w NULL)'
-  SendMessage $StartMenuShortcutCheckbox ${WM_SETFONT} $FontRegular 1
-  ${If} $OptStartMenuShortcut = 1
-    ${NSD_SetState} $StartMenuShortcutCheckbox ${BST_CHECKED}
-  ${Else}
-    ${NSD_SetState} $StartMenuShortcutCheckbox ${BST_UNCHECKED}
-  ${EndIf}
-
-  ; Checkbox 5: Launch DeadSteam
-  ${NSD_CreateCheckbox} 0 111u 100% 12u "Launch DeadSteam after installation completes"
-  Pop $LaunchAppCheckbox
-  SetCtlColors $LaunchAppCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $LaunchAppCheckbox, w "DarkMode_Explorer", w NULL)'
-  SendMessage $LaunchAppCheckbox ${WM_SETFONT} $FontRegular 1
-  ${If} $OptLaunchApp = 1
-    ${NSD_SetState} $LaunchAppCheckbox ${BST_CHECKED}
-  ${Else}
-    ${NSD_SetState} $LaunchAppCheckbox ${BST_UNCHECKED}
-  ${EndIf}
-
-  ${NSD_SetFocus} $TxtSteamDir
-  nsDialogs::Show
-FunctionEnd
-
 Function LoadShowInstalledGamesPreference
   ReadRegDWORD $ShowInstalledGames HKCU "Software\DeadSteam" "ShowInstalledGames"
   ${If} $ShowInstalledGames == ""
@@ -738,64 +392,17 @@ Function LoadShowInstalledGamesPreference
   ${EndIf}
 FunctionEnd
 
-Function OnBrowseSteamDir
-  ${NSD_GetText} $TxtSteamDir $SteamDir
-  nsDialogs::SelectFolderDialog "Select Steam Installation Directory" "$SteamDir"
-  Pop $0
-  ${If} $0 != "error"
-  ${AndIf} $0 != ""
-    StrCpy $SteamDir $0
-    ${NSD_SetText} $TxtSteamDir $SteamDir
-    ${If} ${FileExists} "$SteamDir\steamapps\*.*"
-      ${NSD_SetText} $LblSteamStatus "✓ Steam installation verified at selected path"
-      SetCtlColors $LblSteamStatus 0x60D880 0x1E1F20
-    ${Else}
-      ${NSD_SetText} $LblSteamStatus "⚠️ Selected folder is missing 'steamapps' directory"
-      SetCtlColors $LblSteamStatus 0xFFB060 0x1E1F20
-    ${EndIf}
-  ${EndIf}
-FunctionEnd
-
-Function PageLeaveSteamDirectory
-  ${NSD_GetText} $TxtSteamDir $SteamDir
-  ${NSD_GetState} $ShowInstalledGamesCheckbox $ShowInstalledGames
-  ${NSD_GetState} $BetterSteamToolsCheckbox $OptBetterSteamTools
-  ${NSD_GetState} $DesktopShortcutCheckbox $OptDesktopShortcut
-  ${NSD_GetState} $StartMenuShortcutCheckbox $OptStartMenuShortcut
-  ${NSD_GetState} $LaunchAppCheckbox $OptLaunchApp
-
-  ${If} $SteamDir == ""
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Please specify your Steam directory before continuing."
-    Abort
-  ${EndIf}
-
-  ${IfNot} ${FileExists} "$SteamDir\steamapps\*.*"
-    MessageBox MB_ICONQUESTION|MB_YESNO "The selected folder does not appear to contain a valid Steam installation (missing steamapps folder).$\r$\n$\r$\nAre you sure you want to use this directory?" IDYES continue_choice
-    Abort
-    continue_choice:
-  ${EndIf}
-FunctionEnd
-
-; 6. Start menu shortcut page
+; 6. Start menu shortcut page (Handled by custom UI)
 Var AppStartMenuFolder
-!if "${STARTMENUFOLDER}" != ""
-  !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-  !define MUI_STARTMENUPAGE_DEFAULTFOLDER "${STARTMENUFOLDER}"
-!else
-  !define MUI_PAGE_CUSTOMFUNCTION_PRE Skip
-!endif
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleInstFilesPageDark
 !insertmacro MUI_PAGE_INSTFILES
 
-; 8. Finish page
-!define MUI_FINISHPAGE_NOAUTOCLOSE
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleFinishPageDark
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+; 8. Finish page (Handled by custom UI)
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipPagePre
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
@@ -864,8 +471,8 @@ LangString choowHowToInstall 0 ""
 {{/each}}
 
 Function .onInit
-  StrCpy $SteamDir ""
-  StrCpy $ShowInstalledGames 1
+  Call AutoDetectSteamPath
+  Call LoadShowInstalledGamesPreference
   StrCpy $OptBetterSteamTools 1
   StrCpy $OptDesktopShortcut 1
   StrCpy $OptStartMenuShortcut 1
@@ -1155,10 +762,13 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  ; Auto close this page for passive mode
-  ${If} $PassiveMode = 1
-    SetAutoClose true
+  ; Launch our fully custom DeadSteam installer UI
+  ${IfNot} ${Silent}
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --installer'
   ${EndIf}
+
+  ; Auto close this page
+  SetAutoClose true
 SectionEnd
 
 Function .onInstSuccess
