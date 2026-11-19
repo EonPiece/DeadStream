@@ -14,12 +14,13 @@
       {
         "title": "DeadSteam",
         "transparent": true,
-        "width": 1625,
-        "height": 923,
+        "width": 1280,
+        "height": 760,
         "minWidth": 560,
         "minHeight": 420,
         "resizable": true,
-        "decorations": false
+        "decorations": false,
+        "center": true
       }
     ],
     "security": {
