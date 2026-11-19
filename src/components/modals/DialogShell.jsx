@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+
 export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, className, children }) => {
   if (!open) return null;
 
@@ -24,8 +26,15 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150">
+  const dialogElement = (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && onDismiss) {
+          onDismiss();
+        }
+      }}
+    >
       <section
         role="dialog"
         aria-modal="true"
@@ -38,4 +47,6 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
       </section>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(dialogElement, document.body) : dialogElement;
 };

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 
 export const GameBypassDialog = ({
@@ -54,7 +55,7 @@ export const GameBypassDialog = ({
 
   if (!open) return null;
 
-  return (
+  const dialogContent = (
     /* Modal Backdrop */
     <div
       className="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-150"
@@ -199,4 +200,6 @@ export const GameBypassDialog = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(dialogContent, document.body) : dialogContent;
 };

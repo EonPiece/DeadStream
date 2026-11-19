@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, LoaderCircle, FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -50,8 +51,15 @@ export const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150">
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose && !isValidating) {
+          onClose();
+        }
+      }}
+    >
       <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#1e1e1e] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -126,4 +134,6 @@ export const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
