@@ -44,7 +44,7 @@ export const useOverlayScrollbar = (scrollRef) => {
     };
     const scheduleResizeMeasure = () => {
       window.clearTimeout(resizeMeasureTimer);
-      resizeMeasureTimer = window.setTimeout(scheduleMeasure, 100);
+      resizeMeasureTimer = window.setTimeout(scheduleMeasure, 160);
     };
     const onScroll = () => {
       scheduleMeasure();
@@ -61,7 +61,6 @@ export const useOverlayScrollbar = (scrollRef) => {
     window.addEventListener("resize", scheduleResizeMeasure, { passive: true });
     const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
     resizeObserver.observe(element);
-    if (element.firstElementChild) resizeObserver.observe(element.firstElementChild);
     scheduleMeasure();
 
     return () => {

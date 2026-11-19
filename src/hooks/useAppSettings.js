@@ -163,85 +163,67 @@ export function useAppSettings() {
     setStorageItem('deadsteam:startup-page', startupPage);
   }, [startupPage]);
 
-  // Window compact size observer
+  // Window compact size observer - zero layout thrashing
+  const isCompactRef = useRef(isCompactWindow);
+  isCompactRef.current = isCompactWindow;
+
   useEffect(() => {
     const root = appRootRef.current;
     if (!root) return undefined;
     let measureFrame = 0;
-    let resizeEndTimer = 0;
-    let hasInitialObservation = false;
 
-    const scheduleCompactCheck = () => {
+    const observer = new ResizeObserver((entries) => {
       if (measureFrame) return;
+      const entry = entries[0];
+      if (!entry) return;
+      const width = entry.contentRect.width;
+
       measureFrame = window.requestAnimationFrame(() => {
         measureFrame = 0;
-        setIsCompactWindow((current) => {
-          const compact = current ? root.clientWidth < 980 : root.clientWidth < 920;
-          return current === compact ? current : compact;
-        });
+        const currentCompact = isCompactRef.current;
+        const nextCompact = currentCompact ? width < 980 : width < 920;
+        if (nextCompact !== currentCompact) {
+          isCompactRef.current = nextCompact;
+          setIsCompactWindow(nextCompact);
+        }
       });
-    };
+    });
 
-    const measureWindow = () => {
-      if (!hasInitialObservation) {
-        hasInitialObservation = true;
-        scheduleCompactCheck();
-        return;
-      }
-      if (root.dataset.windowResizing !== 'true') root.setAttribute('data-window-resizing', 'true');
-      window.clearTimeout(resizeEndTimer);
-      resizeEndTimer = window.setTimeout(() => {
-        root.removeAttribute('data-window-resizing');
-      }, 360);
-      scheduleCompactCheck();
-    };
-
-    const observer = new ResizeObserver(measureWindow);
     observer.observe(root);
-    scheduleCompactCheck();
 
     return () => {
       observer.disconnect();
-      window.cancelAnimationFrame(measureFrame);
-      window.clearTimeout(resizeEndTimer);
-      root.removeAttribute('data-window-resizing');
+      if (measureFrame) window.cancelAnimationFrame(measureFrame);
     };
   }, []);
 
-  // Track window maximized state
+  // Track window maximized state with debounced native listener
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;
     let active = true;
-    let unlisten;
+    let debounceTimer = null;
     const appWindow = getCurrentWindow();
 
     appWindow.isMaximized().then((maximized) => {
       if (active) setIsMaximized(maximized);
-    });
+    }).catch(() => {});
 
-    appWindow
-      .onResized(() => {
-        window.clearTimeout(resizeStatusTimer.current);
-        resizeStatusTimer.current = window.setTimeout(() => {
-          appWindow
-            .isMaximized()
-            .then((maximized) => {
-              if (active) setIsMaximized(maximized);
-            })
-            .catch((error) => {
-              console.error('Unable to read window state:', error);
-            });
-        }, 160);
-      })
-      .then((dispose) => {
-        if (active) unlisten = dispose;
-        else dispose();
-      });
+    const handleResize = () => {
+      window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        if (!active) return;
+        appWindow.isMaximized().then((maximized) => {
+          if (active) setIsMaximized(maximized);
+        }).catch(() => {});
+      }, 200);
+    };
+
+    window.addEventListener('resize', handleResize, { passive: true });
 
     return () => {
       active = false;
-      unlisten?.();
-      clearTimeout(resizeStatusTimer.current);
+      window.removeEventListener('resize', handleResize);
+      window.clearTimeout(debounceTimer);
     };
   }, []);
 

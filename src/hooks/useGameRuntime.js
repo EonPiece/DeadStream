@@ -366,7 +366,7 @@ export function useGameRuntime({
     };
 
     runChecks();
-    const interval = setInterval(runChecks, 3500);
+    const interval = setInterval(runChecks, 12000);
     return () => {
       active = false;
       clearInterval(interval);

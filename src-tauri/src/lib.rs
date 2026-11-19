@@ -1857,10 +1857,15 @@ fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> R
     #[cfg(target_os = "windows")]
     {
         if enabled {
-            if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
-                let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
+            // Prefer hardware-accelerated Mica on Windows 11 (zero drag/resize lag)
+            // Fall back to Acrylic/Blur on Windows 10
+            if window_vibrancy::apply_mica(&window, Some(true)).is_err() {
+                if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
+                    let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
+                }
             }
         } else {
+            let _ = window_vibrancy::clear_mica(&window);
             let _ = window_vibrancy::clear_acrylic(&window);
             let _ = window_vibrancy::clear_blur(&window);
         }
@@ -2010,6 +2015,16 @@ pub fn run_headless_better_steam_tools_install() {
 }
 
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--disable-features=CalculateNativeWinOcclusion --enable-gpu-rasterization --enable-zero-copy",
+            );
+        }
+    }
+
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
         .invoke_handler(tauri::generate_handler![

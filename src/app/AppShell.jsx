@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
 import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
@@ -135,19 +136,38 @@ export default function AppShell({
     // Background colors inverted: Main is #161616, Sidebar is #2F3030
     <div ref={appRootRef} style={{ '--sidebar-width': sidebarCollapsed ? '72px' : '256px' }} className={`app-root relative flex h-screen w-full min-w-0 overflow-hidden text-gray-300 font-sans ${frostedSidebar ? 'bg-transparent has-frosted-sidebar' : 'bg-[#161616]'}`}>
       <ApiOfflineDialog open={isApiOffline} onDismiss={() => setIsApiOffline(false)} />
+      {/* Main titlebar drag region */}
       <div
         data-tauri-drag-region
+        onPointerDown={(event) => {
+          if (event.button === 0 && window.__TAURI_INTERNALS__) {
+            getCurrentWindow().startDragging().catch(() => {});
+          }
+        }}
         onDoubleClick={toggleMaximize}
         aria-hidden="true"
         style={{ left: sidebarCollapsed ? "72px" : "256px" }}
-        className="absolute right-[144px] top-0 z-40 h-10 cursor-move"
+        className="absolute right-[144px] top-0 z-40 h-10 cursor-move select-none"
+      />
+      {/* Top edge drag handle for sidebar */}
+      <div
+        data-tauri-drag-region
+        onPointerDown={(event) => {
+          if (event.button === 0 && window.__TAURI_INTERNALS__) {
+            getCurrentWindow().startDragging().catch(() => {});
+          }
+        }}
+        onDoubleClick={toggleMaximize}
+        aria-hidden="true"
+        style={{ width: sidebarCollapsed ? "72px" : "256px" }}
+        className="absolute left-0 top-0 z-40 h-3 cursor-move select-none"
       />
 
       {/* Sidebar - Now collapsible */}
       <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'app-sidebar-glass' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
 
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
-        <div data-tauri-drag-region className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
+        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1 animate-in fade-in duration-150">
               <button
