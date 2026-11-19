@@ -1050,6 +1050,11 @@ pub(crate) async fn aria2_resume_download(
         }
     }
 
+    // Move resumed download to top of waiting queue so aria2 activates it immediately
+    let _ = connection
+        .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
+        .await;
+
     let _ = connection.call("aria2.saveSession", vec![]).await;
     Ok(())
 }
@@ -1230,7 +1235,27 @@ fn parse_aria2_status_item(item: &Value) -> Option<Aria2DownloadStatus> {
         error_code: to_str("errorCode"),
         error_message: to_str("errorMessage"),
         dir: item.get("dir").and_then(Value::as_str).map(String::from),
-        files: Vec::new(),
+        files: item
+            .get("files")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|f| {
+                        let path = f.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+                        if path.is_empty() {
+                            None
+                        } else {
+                            Some(Aria2DownloadFile {
+                                path,
+                                length: f.get("length").and_then(Value::as_str).map(String::from),
+                                completed_length: f.get("completedLength").and_then(Value::as_str).map(String::from),
+                                uris: f.get("uris").and_then(Value::as_array).cloned().unwrap_or_default(),
+                            })
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         bittorrent: item.get("bittorrent").cloned(),
         followed_by: item.get("followedBy").and_then(|v| {
             v.as_array().map(|arr| {
@@ -1308,19 +1333,10 @@ pub(crate) async fn aria2_list_downloads(
     }
 
     if let Ok(stopped) = connection
-        .call("aria2.tellStopped", vec![json!(0), json!(100), keys.clone()])
+        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
         .await
     {
         if let Some(list) = stopped.as_array() {
-            add_items(list);
-        }
-    }
-
-    if let Ok(recent_stopped) = connection
-        .call("aria2.tellStopped", vec![json!(-1), json!(100), keys])
-        .await
-    {
-        if let Some(list) = recent_stopped.as_array() {
             add_items(list);
         }
     }

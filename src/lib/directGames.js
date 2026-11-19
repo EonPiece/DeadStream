@@ -227,12 +227,6 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
             game.executablePath = check?.executable || null;
             changed = true;
           }
-        } else if (!match && (game.status === 'downloading' || game.status === 'error')) {
-          // Aria2 task is missing or connection was lost; preserve in error state so it shows in Downloads and can be retried!
-          if (game.status !== 'error') {
-            game.status = 'error';
-            changed = true;
-          }
         }
       } catch {
         if (isComplete && game.status !== 'installed') {

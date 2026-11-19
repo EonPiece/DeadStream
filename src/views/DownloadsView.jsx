@@ -191,7 +191,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
           .map((d) => {
             const pending = pendingOverridesRef.current.get(String(d.gid));
             if (pending) {
-              if (d.status === pending.status) {
+              if (
+                d.status === pending.status ||
+                (pending.status === 'active' && (d.status === 'active' || d.status === 'waiting')) ||
+                (pending.status === 'paused' && (d.status === 'paused' || d.status === 'waiting'))
+              ) {
                 // aria2 engine confirmed the new state, clear override
                 pendingOverridesRef.current.delete(String(d.gid));
                 return d;
@@ -200,43 +204,6 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
             }
             return d;
           });
-
-        // Ensure every active or interrupted 3rd party game is ALWAYS displayed, never cleared!
-        for (const dg of currentDirect) {
-          if (dg.status === 'downloading' || dg.status === 'error') {
-            const isRepresented = merged.some((d) => {
-              if (dg.gid && String(d.gid) === String(dg.gid)) return true;
-              if (dg.gid && d.following && String(d.following) === String(dg.gid)) return true;
-              if (dg.gid && Array.isArray(d.followedBy) && d.followedBy.map(String).includes(String(dg.gid))) return true;
-              const gPathNorm = (dg.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
-              const dDirNorm = (d.dir || '').replace(/\\/g, '/').toLowerCase().trim();
-              if (gPathNorm && dDirNorm && (gPathNorm === dDirNorm || gPathNorm.startsWith(dDirNorm) || dDirNorm.startsWith(gPathNorm))) return true;
-              return false;
-            });
-
-            if (!isRepresented) {
-              const pending = pendingOverridesRef.current.get(String(dg.gid || dg.appId));
-              if (pending?.status !== 'removed') {
-                merged.push({
-                  gid: String(dg.gid || `direct-${dg.appId}`),
-                  status: pending?.status || 'error',
-                  totalLength: '0',
-                  completedLength: '0',
-                  downloadSpeed: '0',
-                  uploadSpeed: '0',
-                  errorCode: '6',
-                  errorMessage: 'Download interrupted or connection lost.',
-                  dir: dg.installPath || '',
-                  appId: dg.appId,
-                  title: dg.title,
-                  downloadUrl: dg.downloadUrl || null,
-                  files: [],
-                  isDirectSync: true,
-                });
-              }
-            }
-          }
-        }
 
         setDownloads(merged);
 
@@ -509,14 +476,20 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
   // Separate downloads into Active (Hero), Queued, and Completed
   const { activeItem, queuedItems, completedItems, visibleDownloadsCount } = useMemo(() => {
-    // Filter out finished 0-byte or metadata placeholder downloads that are not real completed games
+    // 1. Filter out parent metadata tasks that spawned a child download,
+    // and finished 0-byte or metadata placeholder downloads that are not real completed games
     const visibleDownloads = downloads.filter((d) => {
+      // If this task spawned a followed child task, the child task is the real download;
+      // hide the parent to avoid showing duplicate cards for the same game!
+      const hasFollowedBy = Array.isArray(d.followedBy) && d.followedBy.length > 0;
+      if (hasFollowedBy) {
+        return false;
+      }
+
       if (d.status === 'complete') {
         const total = Number(d.totalLength || 0);
         const completed = Number(d.completedLength || 0);
-        const hasFollowedBy = Array.isArray(d.followedBy) && d.followedBy.length > 0;
-        // Suppress if it spawned a followed download, or if it finished with 0 bytes/empty
-        if (hasFollowedBy || total === 0 || completed === 0) {
+        if (total === 0 || completed === 0) {
           return false;
         }
         const name = d.bittorrent?.info?.name || '';
@@ -527,14 +500,25 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       return true;
     });
 
+    // 2. Prevent duplicate entries: Deduplicate by GID
+    const uniqueDownloads = [];
+    const seenGids = new Set();
+    for (const d of visibleDownloads) {
+      const gidStr = String(d.gid);
+      if (!seenGids.has(gidStr)) {
+        seenGids.add(gidStr);
+        uniqueDownloads.push(d);
+      }
+    }
+
     // Pick Hero:
     // 1. Prefer active download that has real payload size (>0)
     // 2. Next prefer any active download (e.g. resolving metadata)
     // 3. Next prefer first waiting or paused or error item
     let hero = null;
-    const activeWithPayload = visibleDownloads.find((d) => d.status === 'active' && Number(d.totalLength || 0) > 0);
-    const activeAny = visibleDownloads.find((d) => d.status === 'active');
-    const waitingOrPaused = visibleDownloads.find(
+    const activeWithPayload = uniqueDownloads.find((d) => d.status === 'active' && Number(d.totalLength || 0) > 0);
+    const activeAny = uniqueDownloads.find((d) => d.status === 'active');
+    const waitingOrPaused = uniqueDownloads.find(
       (d) => d.status === 'waiting' || d.status === 'paused' || d.status === 'error'
     );
 
@@ -543,8 +527,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     const queued = [];
     const completed = [];
 
-    for (const d of visibleDownloads) {
-      if (hero && d.gid === hero.gid) continue;
+    for (const d of uniqueDownloads) {
+      if (hero && String(d.gid) === String(hero.gid)) continue;
       if (d.status === 'complete') {
         completed.push(d);
       } else if (
@@ -561,7 +545,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       activeItem: hero,
       queuedItems: queued,
       completedItems: completed,
-      visibleDownloadsCount: visibleDownloads.length,
+      visibleDownloadsCount: uniqueDownloads.length,
     };
   }, [downloads]);
 
@@ -730,7 +714,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 Interrupted
                               </span>
                             ) : activeItem.status === 'paused' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-gray-400 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 tracking-wider uppercase">
                                 <Pause size={11} />
                                 Paused
                               </span>
@@ -833,7 +817,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 activeItem.status === 'error'
                                   ? 'bg-red-500'
                                   : activeItem.status === 'paused'
-                                  ? 'bg-gray-500'
+                                  ? 'bg-amber-400/70'
                                   : isResolvingMetadata
                                   ? 'bg-white/30 animate-pulse'
                                   : 'bg-white'
@@ -899,7 +883,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               ) : item.status === 'error' ? (
                                 <span className="text-red-400 font-medium">Interrupted</span>
                               ) : item.status === 'paused' ? (
-                                <span className="text-gray-400">Paused</span>
+                                <span className="text-amber-300/90 font-medium">Paused</span>
                               ) : (
                                 <span className="text-gray-400">Queued</span>
                               )}

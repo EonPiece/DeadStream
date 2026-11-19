@@ -60,7 +60,7 @@ export const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
         }
       }}
     >
-      <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#1e1e1e] p-6 shadow-2xl">
+      <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-[#2F3030] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-white">Set Steam Directory</h2>
