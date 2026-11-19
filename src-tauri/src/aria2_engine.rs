@@ -814,36 +814,37 @@ pub(crate) async fn aria2_pause_download(
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
 
-    let mut related_gids = vec![gid.clone()];
+    let mut gids_to_pause = vec![gid.clone()];
     if let Ok(status) = connection
         .call(
             "aria2.tellStatus",
-            vec![json!(gid), json!(["followedBy", "following"])],
+            vec![json!(gid), json!(["status", "followedBy"])],
         )
         .await
     {
-        if let Some(following) = status.get("following").and_then(Value::as_str) {
-            let s = following.trim();
-            if !s.is_empty() {
-                related_gids.push(s.to_string());
-            }
-        }
         if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
             for f in followed_by {
                 if let Some(s) = f.as_str() {
                     let st = s.trim();
                     if !st.is_empty() {
-                        related_gids.push(st.to_string());
+                        gids_to_pause.push(st.to_string());
                     }
                 }
             }
         }
     }
 
-    for target_gid in related_gids {
-        // Use forcePause first so it halts immediately without waiting for piece completion
-        if connection.call("aria2.forcePause", vec![json!(target_gid)]).await.is_err() {
-            let _ = connection.call("aria2.pause", vec![json!(target_gid)]).await;
+    for target_gid in gids_to_pause {
+        if let Ok(st) = connection
+            .call("aria2.tellStatus", vec![json!(target_gid), json!(["status"])])
+            .await
+        {
+            let current_status = st.get("status").and_then(Value::as_str).unwrap_or("");
+            if current_status == "active" || current_status == "waiting" {
+                if connection.call("aria2.pause", vec![json!(target_gid)]).await.is_err() {
+                    let _ = connection.call("aria2.forcePause", vec![json!(target_gid)]).await;
+                }
+            }
         }
     }
 
@@ -986,20 +987,21 @@ pub(crate) async fn aria2_prioritize_download(
         }
     }
 
-    // 2. Unpause target download (or retry if stopped/error) so it becomes waiting/active
-    let mut target_ready = true;
-    if connection.call("aria2.unpause", vec![json!(gid)]).await.is_err() {
-        if retry_download_impl(&app, &service, &gid).await.is_err() {
-            target_ready = false;
+    // 2. Unpause target download if it is paused
+    if let Ok(st) = connection
+        .call("aria2.tellStatus", vec![json!(gid), json!(["status"])])
+        .await
+    {
+        let status = st.get("status").and_then(Value::as_str).unwrap_or("");
+        if status == "paused" {
+            let _ = connection.call("aria2.unpause", vec![json!(gid)]).await;
         }
     }
 
     // 3. Move target download to position 0 in the waiting queue
-    if target_ready {
-        let _ = connection
-            .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
-            .await;
-    }
+    let _ = connection
+        .call("aria2.changePosition", vec![json!(gid), json!(0), json!("POS_SET")])
+        .await;
 
     // 4. Immediately persist session
     let _ = connection.call("aria2.saveSession", vec![]).await;
@@ -1016,35 +1018,35 @@ pub(crate) async fn aria2_resume_download(
     validate_gid(&gid)?;
     let connection = service.connection(&app)?;
 
-    let mut related_gids = vec![gid.clone()];
+    let mut gids_to_resume = vec![gid.clone()];
     if let Ok(status) = connection
         .call(
             "aria2.tellStatus",
-            vec![json!(gid), json!(["followedBy", "following"])],
+            vec![json!(gid), json!(["status", "followedBy"])],
         )
         .await
     {
-        if let Some(following) = status.get("following").and_then(Value::as_str) {
-            let s = following.trim();
-            if !s.is_empty() {
-                related_gids.push(s.to_string());
-            }
-        }
         if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
             for f in followed_by {
                 if let Some(s) = f.as_str() {
                     let st = s.trim();
                     if !st.is_empty() {
-                        related_gids.push(st.to_string());
+                        gids_to_resume.push(st.to_string());
                     }
                 }
             }
         }
     }
 
-    for target_gid in &related_gids {
-        if connection.call("aria2.unpause", vec![json!(target_gid)]).await.is_err() {
-            let _ = retry_download_impl(&app, &service, target_gid).await;
+    for target_gid in &gids_to_resume {
+        if let Ok(st) = connection
+            .call("aria2.tellStatus", vec![json!(target_gid), json!(["status"])])
+            .await
+        {
+            let current_status = st.get("status").and_then(Value::as_str).unwrap_or("");
+            if current_status == "paused" {
+                let _ = connection.call("aria2.unpause", vec![json!(target_gid)]).await;
+            }
         }
     }
 

@@ -324,14 +324,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await aria2Engine.resume(gid);
       await fetchDownloads();
     } catch (err) {
-      console.warn('Resume via unpause failed, attempting retry recovery:', err);
-      try {
-        await aria2Engine.retry(gid);
-        await fetchDownloads();
-      } catch (retryErr) {
-        console.error('Failed to retry download:', retryErr);
-        pendingOverridesRef.current.delete(gidStr);
-      }
+      console.warn('Resume via unpause failed:', err);
+      pendingOverridesRef.current.delete(gidStr);
       await fetchDownloads();
     } finally {
       setActionPending((prev) => {
@@ -792,7 +786,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handlePrioritize(activeItem.gid)}
+                                onClick={() => handleResume(activeItem.gid)}
                                 disabled={isPending}
                                 className="h-8 bg-white text-black hover:bg-gray-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all disabled:opacity-50 shadow-sm"
                               >
