@@ -4,7 +4,6 @@ import { loadFavoriteGameIds, loadHiddenLuaAppIds, loadLibraryGameIds } from '..
 
 const PROFILES_KEY = 'deadsteam:profiles-v1';
 const ACTIVE_PROFILE_KEY = 'deadsteam:active-profile-v1';
-const ONBOARDING_KEY = 'deadsteam:onboarding-completed-v1';
 const AVATAR_THEMES = ['blue-purple', 'emerald-teal', 'orange-red', 'indigo-cyan'];
 
 const normalizeIdList = (value) => Array.isArray(value)
@@ -29,17 +28,10 @@ const normalizeProfile = (profile) => {
 
 const loadProfileState = () => {
   let profiles = [];
-  let hasExistingProfiles = false;
   try {
     const saved = JSON.parse(window.localStorage.getItem(PROFILES_KEY) || 'null');
-    if (Array.isArray(saved) && saved.length > 0) {
-      profiles = saved.map(normalizeProfile).filter(Boolean);
-      if (profiles.length > 0) hasExistingProfiles = true;
-    }
+    if (Array.isArray(saved)) profiles = saved.map(normalizeProfile).filter(Boolean);
   } catch { /* Migrate the existing local library below. */ }
-
-  const onboardingDone = window.localStorage.getItem(ONBOARDING_KEY) === 'true';
-  const needsOnboarding = !hasExistingProfiles && !onboardingDone;
 
   if (!profiles.length) {
     let showInstalledGames = true;
@@ -65,7 +57,7 @@ const loadProfileState = () => {
     if (profiles.some((profile) => profile.id === savedId)) activeProfileId = savedId;
   } catch { /* Select the first saved profile. */ }
 
-  return { profiles, activeProfileId, needsOnboarding };
+  return { profiles, activeProfileId };
 };
 
 const updateProfileValue = (state, field, update) => {
@@ -158,38 +150,7 @@ export const useProfiles = () => {
     return profile;
   }, [profileState.profiles.length]);
 
-  const finishOnboarding = useCallback(({ name, showInstalledGames, avatar }) => {
-    const cleanName = String(name || '').trim().slice(0, 32) || 'Default';
-    const defaultProfile = {
-      id: 'default',
-      name: cleanName,
-      avatar: typeof avatar === 'string' && avatar.startsWith('data:image/') && avatar.length <= 100_000 ? avatar : null,
-      avatarTheme: 'blue-purple',
-      libraryGameIds: [...loadLibraryGameIds()],
-      favoriteGameIds: [...loadFavoriteGameIds()],
-      hiddenGameIds: [...loadHiddenLuaAppIds()],
-      showInstalledGames: Boolean(showInstalledGames),
-    };
-
-    setProfileState((state) => ({
-      ...state,
-      profiles: [defaultProfile],
-      activeProfileId: 'default',
-      needsOnboarding: false,
-    }));
-
-    try {
-      window.localStorage.setItem(PROFILES_KEY, JSON.stringify([defaultProfile]));
-      window.localStorage.setItem(ACTIVE_PROFILE_KEY, 'default');
-      window.localStorage.setItem(ONBOARDING_KEY, 'true');
-      window.localStorage.setItem('deadsteam:show-installed-games', String(showInstalledGames));
-    } catch (e) {
-      console.warn('Could not save onboarding profile:', e);
-    }
-  }, []);
-
   useEffect(() => {
-    if (profileState.needsOnboarding) return;
     const currentProfile = profileState.profiles.find((profile) => profile.id === profileState.activeProfileId);
     try {
       window.localStorage.setItem(PROFILES_KEY, JSON.stringify(profileState.profiles));
@@ -208,8 +169,6 @@ export const useProfiles = () => {
     profiles: profileState.profiles,
     activeProfile,
     activeProfileId: profileState.activeProfileId,
-    needsOnboarding: Boolean(profileState.needsOnboarding),
-    finishOnboarding,
     createProfile,
     deleteActiveProfile,
     favoriteGameIds,
