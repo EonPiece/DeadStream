@@ -28,6 +28,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
 
   const dialogElement = (
     <div
+      data-tauri-drag-region
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={(event) => {
         if (event.target === event.currentTarget && onDismiss) {

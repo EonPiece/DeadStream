@@ -10,6 +10,7 @@ import { useAppSettings } from '../hooks/useAppSettings';
 import { useNewsFeed } from '../hooks/useNewsFeed';
 import { useSteamManagement } from '../hooks/useSteamManagement';
 import { useGameRuntime } from '../hooks/useGameRuntime';
+import { OnboardingProfileDialog } from '../components/profile/OnboardingProfileDialog';
 import AppShell from './AppShell';
 
 export default function MainApp() {
@@ -26,8 +27,10 @@ export default function MainApp() {
     createProfile,
     deleteActiveProfile,
     favoriteGameIds,
+    finishOnboarding,
     hiddenGameIds,
     libraryGameIds,
+    needsOnboarding,
     profiles,
     selectProfile,
     setFavoriteGameIds,
@@ -258,7 +261,8 @@ export default function MainApp() {
   }, []);
 
   return (
-    <AppShell
+    <>
+      <AppShell
       {...{
         activeTab,
         appRootRef,
@@ -358,5 +362,12 @@ export default function MainApp() {
         toggleRunning,
       }}
     />
+    {needsOnboarding && (
+      <OnboardingProfileDialog
+        open={needsOnboarding}
+        onFinish={finishOnboarding}
+      />
+    )}
+  </>
   );
 }
