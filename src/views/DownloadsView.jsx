@@ -869,12 +869,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               {queuedItems.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs uppercase tracking-wider font-medium text-gray-400 flex items-center gap-2">
-                      <span>Queue & Transfers</span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 text-gray-400 font-normal">
-                        {queuedItems.length}
-                      </span>
+                    <h3 className="text-xs font-medium text-gray-300">
+                      Queue & Transfers
                     </h3>
+                    <span className="text-xs text-gray-400 font-normal tabular-nums">
+                      {queuedItems.length} {queuedItems.length === 1 ? 'item' : 'items'}
+                    </span>
                   </div>
 
                   <div className="flex flex-col gap-2">
@@ -974,12 +974,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               {completedItems.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs uppercase tracking-wider font-medium text-gray-400 flex items-center gap-2">
-                      <span>Completed</span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 text-gray-400 font-normal">
-                        {completedItems.length}
-                      </span>
+                    <h3 className="text-xs font-medium text-gray-300">
+                      Completed
                     </h3>
+                    <span className="text-xs text-gray-400 font-normal tabular-nums">
+                      {completedItems.length} {completedItems.length === 1 ? 'item' : 'items'}
+                    </span>
                   </div>
 
                   <div className="flex flex-col gap-2">
