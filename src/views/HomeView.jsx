@@ -12,7 +12,13 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
   const [activeRecentGame, setActiveRecentGame] = useState(null);
-  const [heroManifest, setHeroManifest] = useState([]);
+  const [heroManifest, setHeroManifest] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('deadsteam:home-hero-manifest') || 'null');
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {}
+    return [];
+  });
   const pageScrollRef = useRef(null);
   const carouselRef = useRef(null);
   const isActiveRef = useRef(isActive);
@@ -48,14 +54,12 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   useEffect(() => {
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
     let requestController = null;
-    try { window.localStorage.removeItem('deadsteam:home-hero-manifest'); } catch { /* Hero content stays API-only. */ }
     const loadHeroes = () => {
       requestController?.abort();
       const controller = new AbortController();
       requestController = controller;
       fetch(`${baseUrl}/api/media/hero`, {
         signal: controller.signal,
-        cache: 'no-store',
         headers: { Accept: 'application/json' },
       })
         .then((response) => {
@@ -68,11 +72,12 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
           if (!heroes.length) throw new Error('Hero endpoint did not return usable games');
           if (!controller.signal.aborted) {
             setHeroManifest(heroes);
+            try {
+              window.localStorage.setItem('deadsteam:home-hero-manifest', JSON.stringify(heroes));
+            } catch {}
           }
         })
-        .catch(() => {
-          // Keep rotating hero content API-only; don't restore a stale local manifest.
-        });
+        .catch(() => {});
     };
     const refreshWhenVisible = () => {
       if (isActiveRef.current && document.visibilityState !== 'hidden') {

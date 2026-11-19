@@ -992,7 +992,7 @@ async fn cache_artwork_image(
     kind: String,
     source_url: String,
 ) -> Result<String, String> {
-    if app_id == 0 || !matches!(kind.as_str(), "cover" | "header") {
+    if app_id == 0 || !matches!(kind.as_str(), "cover" | "header" | "hero") {
         return Err("A valid game artwork request is required.".to_owned());
     }
 
