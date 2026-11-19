@@ -474,12 +474,16 @@ Function .onInit
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\app"
   File "${MAINBINARYSRCPATH}"
+  {{#each resources_dirs}}
+    CreateDirectory "$PLUGINSDIR\app\\{{this}}"
+  {{/each}}
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+  WriteUninstaller "$PLUGINSDIR\app\uninstall.exe"
 
   ${IfNot} ${Silent}
     ExecWait '"$PLUGINSDIR\app\${MAINBINARYNAME}.exe" --installer "$PLUGINSDIR\app"' $0

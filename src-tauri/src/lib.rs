@@ -2090,7 +2090,11 @@ async fn perform_installation(payload: InstallSetupPayload) -> Result<(), String
             let _ = copy_dir_recursive(&source_path, &target_path);
         }
 
-        let installed_exe = target_path.join("DeadSteam.exe");
+        let installed_exe = if target_path.join("DeadSteam.exe").exists() {
+            target_path.join("DeadSteam.exe")
+        } else {
+            target_path.join("deadsteam.exe")
+        };
 
         // 2. Steam directory configuration in registry
         if let Some(ref steam_folder) = payload.steam_path {
@@ -2213,7 +2217,11 @@ async fn perform_installation(payload: InstallSetupPayload) -> Result<(), String
 #[tauri::command]
 fn launch_installed_app(target_dir: String) -> Result<(), String> {
     let target = PathBuf::from(target_dir);
-    let exe = target.join("DeadSteam.exe");
+    let exe = if target.join("DeadSteam.exe").exists() {
+        target.join("DeadSteam.exe")
+    } else {
+        target.join("deadsteam.exe")
+    };
     if exe.exists() {
         #[cfg(windows)]
         {
