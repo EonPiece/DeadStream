@@ -486,6 +486,17 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         return false;
       }
 
+      // Detect if an HTTP direct download completed with an error HTML page or tiny invalid response
+      if (d.status === 'complete' && !d.bittorrent) {
+        const total = Number(d.totalLength || 0);
+        const filePath = d.files?.[0]?.path ? d.files[0].path.toLowerCase() : '';
+        if (total < 10 * 1024 * 1024 && (filePath.endsWith('/error') || filePath.endsWith('\\error') || filePath.endsWith('.html') || filePath.endsWith('.htm') || total < 100 * 1024)) {
+          d.status = 'error';
+          d.errorCode = d.errorCode || '28';
+          d.errorMessage = d.errorMessage || 'Mirror link expired or blocked (Referrer required). Try another mirror or torrent.';
+        }
+      }
+
       if (d.status === 'complete') {
         const total = Number(d.totalLength || 0);
         const completed = Number(d.completedLength || 0);

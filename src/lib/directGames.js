@@ -1,3 +1,5 @@
+import { setStorageItem } from './storage';
+
 const DIRECT_GAMES_KEY = 'deadsteam:direct-games';
 
 export function getDirectGames() {
@@ -94,7 +96,7 @@ export function saveDirectGame(gameData) {
   }
 
   try {
-    window.localStorage.setItem(DIRECT_GAMES_KEY, JSON.stringify(nextGames));
+    setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(nextGames));
   } catch (err) {
     console.error('Failed to save direct game:', err);
   }
@@ -110,7 +112,7 @@ export function removeDirectGame(appId) {
   const nextGames = games.filter((g) => Number(g.appId) !== numId);
 
   try {
-    window.localStorage.setItem(DIRECT_GAMES_KEY, JSON.stringify(nextGames));
+    setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(nextGames));
   } catch (err) {
     console.error('Failed to remove direct game:', err);
   }
@@ -184,9 +186,20 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
       const completed = Number(match.completedLength || 0);
       const hasFollowedBy = Array.isArray(match.followedBy) && match.followedBy.length > 0;
 
-      // Only mark complete if it's genuinely completed with actual bytes downloaded (not a 0-byte metadata task)
-      if (!hasFollowedBy && match.status === 'complete' && total > 0 && completed >= total) {
+      const isTinyHtmlError = !match.bittorrent && total < 10 * 1024 * 1024 && (
+        match.files?.[0]?.path?.toLowerCase().endsWith('error') ||
+        match.files?.[0]?.path?.toLowerCase().endsWith('.html') ||
+        total < 100 * 1024
+      );
+
+      // Only mark complete if it's genuinely completed with actual bytes downloaded (not a 0-byte metadata task or tiny HTML error page)
+      if (!hasFollowedBy && match.status === 'complete' && total > 0 && completed >= total && !isTinyHtmlError) {
         isComplete = true;
+      } else if (isTinyHtmlError) {
+        if (game.status !== 'error') {
+          game.status = 'error';
+          changed = true;
+        }
       } else if (match.status === 'active' || match.status === 'waiting' || match.status === 'paused' || hasFollowedBy) {
         isDownloading = true;
         if (game.status !== 'downloading' && game.status !== 'installed') {
@@ -245,7 +258,7 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
 
   if (changed) {
     try {
-      window.localStorage.setItem(DIRECT_GAMES_KEY, JSON.stringify(updatedGames));
+      setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(updatedGames));
     } catch {}
     window.dispatchEvent(new CustomEvent('deadsteam:direct-games-updated', { detail: updatedGames }));
   }

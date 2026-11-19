@@ -220,6 +220,8 @@ impl Aria2Service {
                             let trimmed = line.trim();
                             if trimmed.starts_with("check-integrity=")
                                 || trimmed.starts_with("conditional-get=")
+                                || trimmed.starts_with("file-allocation=")
+                                || trimmed.starts_with("force-save=")
                             {
                                 None
                             } else if trimmed == "bt-save-metadata=false" {
@@ -260,11 +262,10 @@ impl Aria2Service {
             .arg("--auto-save-interval=5")
             .arg(format!("--save-session={}", session_file.to_string_lossy()))
             .arg("--save-session-interval=5")
-            .arg("--force-save=true")
             .arg(format!("--input-file={}", session_file.to_string_lossy()))
             .arg("--allow-overwrite=true")
             .arg("--auto-file-renaming=false")
-            .arg("--file-allocation=falloc")
+            .arg("--file-allocation=none")
             .arg("--disk-cache=64M")
             .arg("--socket-recv-buffer-size=1M")
             .arg("--async-dns=true")
@@ -638,6 +639,7 @@ pub(crate) async fn aria2_add_download(
     options.insert("http-accept-gzip".to_owned(), json!("true"));
     options.insert("remote-time".to_owned(), json!("true"));
     options.insert("reuse-uri".to_owned(), json!("true"));
+    options.insert("file-allocation".to_owned(), json!("none"));
     options.insert(
         "user-agent".to_owned(),
         json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -662,6 +664,14 @@ pub(crate) async fn aria2_add_download(
         );
     } else {
         options.insert("check-integrity".to_owned(), json!("false"));
+        if let Some(first_url) = urls.first() {
+            if let Ok(parsed) = reqwest::Url::parse(first_url) {
+                if let Some(host) = parsed.host_str() {
+                    let referer = format!("{}://{}/", parsed.scheme(), host);
+                    options.insert("referer".to_owned(), json!(referer));
+                }
+            }
+        }
     }
 
     if let Some(file_name) = request.file_name.as_deref() {
@@ -924,6 +934,7 @@ async fn retry_download_impl(
     options.insert("http-accept-gzip".to_owned(), json!("true"));
     options.insert("remote-time".to_owned(), json!("true"));
     options.insert("reuse-uri".to_owned(), json!("true"));
+    options.insert("file-allocation".to_owned(), json!("none"));
     options.insert(
         "user-agent".to_owned(),
         json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -948,6 +959,14 @@ async fn retry_download_impl(
         );
     } else {
         options.insert("check-integrity".to_owned(), json!("false"));
+        if let Some(first_url) = urls.first() {
+            if let Ok(parsed) = reqwest::Url::parse(first_url) {
+                if let Some(host) = parsed.host_str() {
+                    let referer = format!("{}://{}/", parsed.scheme(), host);
+                    options.insert("referer".to_owned(), json!(referer));
+                }
+            }
+        }
     }
 
     let result = connection
