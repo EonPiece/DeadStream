@@ -180,7 +180,7 @@ export const GameBypassDialog = ({
                 type="button"
                 onClick={() => onApply?.(preferByDefault)}
                 disabled={applying}
-                className="bg-white text-black hover:bg-gray-100 active:scale-95 text-sm font-semibold py-1.5 px-5 rounded-lg transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-w-[90px]"
+                className="bg-white text-black hover:bg-gray-100 active:scale-95 text-sm font-normal py-1.5 px-5 rounded-lg transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-w-[90px]"
               >
                 {applying ? (
                   <>

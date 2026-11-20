@@ -558,8 +558,8 @@ export const InstallMethodDialog = ({
                     onClick={() => setActiveSourceFilter(s)}
                     className={
                       isSelected
-                        ? 'bg-white text-black px-3 py-1 rounded-md text-xs font-semibold shadow-sm transition-transform active:scale-95'
-                        : 'bg-transparent border border-white/10 text-gray-400 hover:text-white hover:border-white/30 px-3 py-1 rounded-md text-xs font-medium transition-all active:scale-95'
+                        ? 'bg-white text-black px-3 py-1 rounded-md text-xs font-normal shadow-sm transition-transform active:scale-95'
+                        : 'bg-transparent border border-white/10 text-gray-400 hover:text-white hover:border-white/30 px-3 py-1 rounded-md text-xs font-normal transition-all active:scale-95'
                     }
                   >
                     {label}
@@ -617,7 +617,7 @@ export const InstallMethodDialog = ({
                       <button
                         type="button"
                         onClick={() => handleSelectRelease(release)}
-                        className="w-full sm:w-auto bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-4 py-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                        className="w-full sm:w-auto bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-4 py-2 rounded-md text-xs font-normal flex items-center justify-center gap-1.5 shadow-sm shrink-0"
                       >
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -795,7 +795,7 @@ export const InstallMethodDialog = ({
               type="button"
               onClick={handleStartAria2Download}
               disabled={startingAria2}
-              className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2.5 shadow-sm disabled:opacity-60"
+              className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-normal flex items-center justify-center gap-2.5 shadow-sm disabled:opacity-60"
             >
               {startingAria2 ? (
                 <>
@@ -852,7 +852,7 @@ export const InstallMethodDialog = ({
                   onNavigateToDownloads();
                   onCancel();
                 }}
-                className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2.5 shadow-sm"
+                className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-normal flex items-center justify-center gap-2.5 shadow-sm"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>

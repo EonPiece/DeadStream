@@ -46,8 +46,8 @@ export const Button = React.forwardRef(({
   };
 
   const sizes = {
-    default: "h-9 px-4 rounded-md text-[14px] font-medium",
-    compact: "h-7 px-3 rounded-md text-[13px] font-medium",
+    default: "h-9 px-4 rounded-md text-[14px] font-normal",
+    compact: "h-7 px-3 rounded-md text-[13px] font-normal",
     icon: "h-9 w-9 rounded-md",
     "icon-compact": "h-7 w-7 rounded-md",
   };

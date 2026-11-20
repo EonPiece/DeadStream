@@ -165,7 +165,7 @@ export const SettingsView = ({
                     type="button"
                     disabled={!profileNameDraft.trim() || profileNameDraft.trim() === activeProfile?.name}
                     onClick={() => onUpdateActiveProfile?.({ name: profileNameDraft })}
-                    className="h-8 flex-shrink-0 rounded-lg bg-white px-3.5 text-xs font-medium text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="h-8 flex-shrink-0 rounded-lg bg-white px-3.5 text-xs font-normal text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Save
                   </button>

@@ -29,7 +29,7 @@ class ErrorBoundary extends Component {
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg bg-white text-black font-semibold px-5 py-2 text-xs hover:bg-gray-200 transition-colors shadow-sm"
+              className="rounded-lg bg-white text-black font-normal px-5 py-2 text-xs hover:bg-gray-200 transition-colors shadow-sm"
             >
               Reload Application
             </button>

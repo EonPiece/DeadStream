@@ -115,6 +115,7 @@ function isJunkName(name) {
 }
 
 function getDownloadName(item, directGames = []) {
+  if (!item) return 'Download';
   if (item.title && typeof item.title === 'string' && !isJunkName(item.title)) {
     return item.title;
   }
@@ -667,7 +668,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                 <button
                   type="button"
                   onClick={handleResumeAll}
-                  className="h-8 px-3 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center gap-1.5 text-xs font-medium transition-all active:scale-95 shadow-sm"
+                  className="h-8 px-3 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center gap-1.5 text-xs font-normal transition-all active:scale-95 shadow-sm"
                   title="Resume all downloads"
                 >
                   <Play size={13} fill="currentColor" />
@@ -679,7 +680,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                 <button
                   type="button"
                   onClick={handleClearCompleted}
-                  className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-400 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
+                  className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-400 hover:text-white flex items-center gap-1.5 text-xs font-normal transition-colors"
                   title="Clear completed downloads from list"
                 >
                   <CheckCheck size={13} />
@@ -873,7 +874,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 disabled
-                                className="h-8 bg-white/[0.08] border border-white/10 text-white/80 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait"
+                                className="h-8 bg-white/[0.08] border border-white/10 text-white/80 px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 cursor-wait"
                               >
                                 <Loader2 size={13} className="animate-spin text-white" />
                                 <span>Pausing…</span>
@@ -882,7 +883,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 disabled
-                                className="h-8 bg-white text-black px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait shadow-sm"
+                                className="h-8 bg-white text-black px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 cursor-wait shadow-sm"
                               >
                                 <Loader2 size={13} className="animate-spin text-black" />
                                 <span>Resuming…</span>
@@ -891,7 +892,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 disabled
-                                className="h-8 bg-red-500/20 border border-red-500/30 text-red-200 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait"
+                                className="h-8 bg-red-500/20 border border-red-500/30 text-red-200 px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 cursor-wait"
                               >
                                 <Loader2 size={13} className="animate-spin text-red-300" />
                                 <span>Retrying…</span>
@@ -901,7 +902,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handlePause(activeItem.gid)}
                                 disabled={isPending}
-                                className="h-8 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/90 hover:text-white px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors active:scale-95"
+                                className="h-8 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/90 hover:text-white px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 transition-colors active:scale-95"
                               >
                                 <Pause size={13} />
                                 <span>Pause</span>
@@ -911,7 +912,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handleRetryDownload(activeItem)}
                                 disabled={isPending}
-                                className="h-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shadow-sm"
+                                className="h-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 transition-all shadow-sm"
                               >
                                 <RotateCcw size={13} />
                                 <span>Retry</span>
@@ -921,7 +922,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handleResume(activeItem.gid)}
                                 disabled={isPending}
-                                className="h-8 bg-white text-black hover:bg-gray-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shadow-sm"
+                                className="h-8 bg-white text-black hover:bg-gray-200 active:scale-95 px-3 rounded-lg text-xs font-normal flex items-center gap-1.5 transition-all shadow-sm"
                               >
                                 <Play size={13} fill="currentColor" />
                                 <span>Resume</span>
@@ -1244,7 +1245,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <button
                                 type="button"
                                 onClick={() => handleOpenFolder(item.dir)}
-                                className="h-8 px-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
+                                className="h-8 px-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-normal transition-colors"
                                 title="Open containing folder in Explorer"
                               >
                                 <FolderOpen size={13} />
@@ -1289,61 +1290,63 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       />
 
       {/* Delete Confirmation Dialog */}
-      <DialogShell
-        open={Boolean(itemToDelete)}
-        onDismiss={() => setItemToDelete(null)}
-        labelledBy="confirm-delete-title"
-        describedBy="confirm-delete-description"
-      >
-        <h2 id="confirm-delete-title" className="text-lg font-semibold leading-snug tracking-tight text-white">
-          {itemToDelete?.status === 'complete' ? 'Remove completed download?' : 'Cancel and delete download?'}
-        </h2>
-        <p id="confirm-delete-description" className="mt-2 text-xs leading-relaxed text-gray-300">
-          {itemToDelete?.status === 'complete'
-            ? `Remove “${getDownloadName(itemToDelete, directGames)}” from your download history?`
-            : `Are you sure you want to stop and delete “${getDownloadName(itemToDelete, directGames)}”?`}
-        </p>
-
-        <label className="mt-4 flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={deleteFilesOnDisk}
-            onChange={(e) => setDeleteFilesOnDisk(e.target.checked)}
-            className="rounded border-white/20 bg-white/5 text-red-500 focus:ring-0 focus:ring-offset-0"
-          />
-          <span>
+      {Boolean(itemToDelete) && (
+        <DialogShell
+          open={Boolean(itemToDelete)}
+          onDismiss={() => setItemToDelete(null)}
+          labelledBy="confirm-delete-title"
+          describedBy="confirm-delete-description"
+        >
+          <h2 id="confirm-delete-title" className="text-lg font-semibold leading-snug tracking-tight text-white">
+            {itemToDelete?.status === 'complete' ? 'Remove completed download?' : 'Cancel and delete download?'}
+          </h2>
+          <p id="confirm-delete-description" className="mt-2 text-xs leading-relaxed text-gray-300">
             {itemToDelete?.status === 'complete'
-              ? 'Also delete game files from disk'
-              : 'Also delete downloaded files from disk'}
-          </span>
-        </label>
+              ? `Remove “${getDownloadName(itemToDelete, directGames)}” from your download history?`
+              : `Are you sure you want to stop and delete “${getDownloadName(itemToDelete, directGames)}”?`}
+          </p>
 
-        <div className="mt-6 flex justify-end gap-2.5">
-          <button
-            type="button"
-            autoFocus
-            onClick={() => setItemToDelete(null)}
-            className="h-8 rounded-md px-3 text-xs font-semibold text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const target = itemToDelete;
-              const shouldDelete = deleteFilesOnDisk;
-              setItemToDelete(null);
-              if (target) {
-                await handleCancelOrRemove(target, shouldDelete);
-              }
-            }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/15 px-3.5 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/25"
-          >
-            <Trash2 size={13} />
-            <span>Delete</span>
-          </button>
-        </div>
-      </DialogShell>
+          <label className="mt-4 flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={deleteFilesOnDisk}
+              onChange={(e) => setDeleteFilesOnDisk(e.target.checked)}
+              className="rounded border-white/20 bg-white/5 text-red-500 focus:ring-0 focus:ring-offset-0"
+            />
+            <span>
+              {itemToDelete?.status === 'complete'
+                ? 'Also delete game files from disk'
+                : 'Also delete downloaded files from disk'}
+            </span>
+          </label>
+
+          <div className="mt-6 flex justify-end gap-2.5">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setItemToDelete(null)}
+              className="h-8 rounded-md px-3 text-xs font-normal text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const target = itemToDelete;
+                const shouldDelete = deleteFilesOnDisk;
+                setItemToDelete(null);
+                if (target) {
+                  await handleCancelOrRemove(target, shouldDelete);
+                }
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/15 px-3.5 text-xs font-normal text-red-300 transition-colors hover:bg-red-500/25"
+            >
+              <Trash2 size={13} />
+              <span>Delete</span>
+            </button>
+          </div>
+        </DialogShell>
+      )}
     </div>
   );
 };
