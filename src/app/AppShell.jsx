@@ -395,7 +395,6 @@ export default function AppShell({
             <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
               <DownloadsView
                 isActive={activeTab === 'downloads'}
-                onNavigate={(tab) => navigateToTab(tab)}
               />
             </div>
           )}

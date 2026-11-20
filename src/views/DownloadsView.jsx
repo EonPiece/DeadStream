@@ -14,12 +14,7 @@ import {
   RotateCcw,
   Radio,
   Loader2,
-  Compass,
   CheckCheck,
-  HardDrive,
-  Activity,
-  Layers,
-  Sparkles,
 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
 import {
@@ -43,11 +38,11 @@ import { getDirectGames, removeDirectGame, saveDirectGame } from '../lib/directG
 const chartConfig = {
   network: {
     label: "Network",
-    color: "#3b82f6",
+    color: "#ffffff",
   },
   disk: {
     label: "Disk",
-    color: "#22c55e",
+    color: "#888888",
   },
 };
 
@@ -158,7 +153,7 @@ function getDownloadName(item, directGames = []) {
   return `Game Download #${item.gid}`;
 }
 
-export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigate }) => {
+export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
 
@@ -641,18 +636,18 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
               <div className="flex items-center gap-3 flex-wrap">
                 <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
                 {downloads.filter((d) => d.status === 'active').length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-medium text-cyan-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                     {downloads.filter((d) => d.status === 'active').length} active
                   </span>
                 )}
                 {queuedItems.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-gray-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-gray-300">
                     {queuedItems.length} queued
                   </span>
                 )}
                 {completedItems.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-xs font-medium text-gray-400">
                     {completedItems.length} finished
                   </span>
                 )}
@@ -725,18 +720,18 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
-                  {/* Network legend (Cyan/Blue) */}
+                  {/* Network legend */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-white/80" />
                     <span className="text-gray-400 font-normal">Network:</span>
                     <span className="font-semibold text-white tabular-nums">
                       {formatSpeed(totalDownloadSpeed)}
                     </span>
                   </div>
 
-                  {/* Disk legend (Green) */}
+                  {/* Disk legend */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
                     <span className="text-gray-400 font-normal">Disk:</span>
                     <span className="font-semibold text-gray-300 tabular-nums">
                       {formatSpeed(currentDiskSpeed)}
@@ -780,19 +775,19 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                     />
                     <defs>
                       <linearGradient id="fillNetwork" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#ffffff" stopOpacity={0.25} />
+                        <stop offset="95%" stopColor="#ffffff" stopOpacity={0.0} />
                       </linearGradient>
                       <linearGradient id="fillDisk" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#888888" stopOpacity={0.2} />
+                        <stop offset="95%" stopColor="#888888" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
                     <Area
                       dataKey="disk"
                       type="natural"
                       fill="url(#fillDisk)"
-                      stroke="#10b981"
+                      stroke="#888888"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
@@ -800,7 +795,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                       dataKey="network"
                       type="natural"
                       fill="url(#fillNetwork)"
-                      stroke="#38bdf8"
+                      stroke="#ffffff"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
@@ -837,13 +832,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                             {isResolvingMetadata ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 tracking-wider uppercase">
-                                <Radio size={11} className="text-cyan-400 animate-pulse" />
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-gray-300 tracking-wider uppercase">
+                                <Radio size={11} className="text-gray-400 animate-pulse" />
                                 Resolving Metadata
                               </span>
                             ) : activeItem.status === 'active' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 tracking-wider uppercase">
-                                <ArrowDownCircle size={11} className="text-cyan-300 animate-bounce" />
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-white tracking-wider uppercase">
+                                <ArrowDownCircle size={11} className="text-gray-300" />
                                 Downloading
                               </span>
                             ) : activeItem.status === 'error' ? (
@@ -852,8 +847,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                                 Interrupted
                               </span>
                             ) : activeItem.status === 'paused' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/20 bg-amber-400/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tracking-wider uppercase">
-                                <Pause size={11} />
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-gray-300 tracking-wider uppercase">
+                                <Pause size={11} className="text-gray-400" />
                                 Paused
                               </span>
                             ) : (
@@ -864,8 +859,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                             )}
 
                             {/* Protocol Badge */}
-                            <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-gray-400 uppercase tracking-wider">
-                              {isTorrent ? '⚡ BitTorrent P2P' : '🚀 Direct CDN'}
+                            <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] font-medium text-gray-400 uppercase tracking-wider">
+                              {isTorrent ? 'BitTorrent' : 'Direct CDN'}
                             </span>
 
                             {/* Speed readout */}
@@ -898,7 +893,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                                 disabled
                                 className="h-8 bg-white/[0.08] border border-white/10 text-white/80 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-wait"
                               >
-                                <Loader2 size={13} className="animate-spin text-amber-300" />
+                                <Loader2 size={13} className="animate-spin text-white" />
                                 <span>Pausing…</span>
                               </button>
                             ) : pendingAction === 'resuming' ? (
@@ -989,11 +984,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                             <button
                               type="button"
                               onClick={() => handleOpenFolder(activeItem.dir)}
-                              className="text-xs text-gray-400 hover:text-cyan-300 transition-colors flex items-center gap-1.5 truncate text-left group w-fit"
+                              className="text-xs text-gray-400 hover:text-white transition-colors flex items-center gap-1.5 truncate text-left group w-fit"
                               title="Click to reveal in Windows Explorer"
                             >
-                              <FolderOpen size={12} className="shrink-0 text-gray-500 group-hover:text-cyan-400" />
-                              <span className="truncate underline decoration-white/20 underline-offset-2 group-hover:decoration-cyan-400">{activeItem.dir}</span>
+                              <FolderOpen size={12} className="shrink-0 text-gray-500 group-hover:text-gray-300" />
+                              <span className="truncate underline decoration-white/20 underline-offset-2 group-hover:decoration-white">{activeItem.dir}</span>
                             </button>
                           )}
                           {activeItem.status === 'error' && (
@@ -1022,7 +1017,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                             </div>
                             <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
                               <span className="text-[11px] text-gray-500 font-normal">Progress</span>
-                              <span className="text-cyan-300 font-semibold tabular-nums">
+                              <span className="text-white font-medium tabular-nums">
                                 {isResolvingMetadata ? 'Handshake' : `${percent}%`}
                               </span>
                             </div>
@@ -1035,16 +1030,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                           </div>
 
                           {/* Progress Bar */}
-                          <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/50 border border-white/10 p-0.5">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                             <div
                               className={`h-full transition-all duration-300 rounded-full ${
                                 activeItem.status === 'error'
                                   ? 'bg-red-500'
                                   : activeItem.status === 'paused'
-                                  ? 'bg-amber-400'
+                                  ? 'bg-white/40'
                                   : isResolvingMetadata
-                                  ? 'bg-gradient-to-r from-cyan-500/50 via-cyan-400 to-cyan-500/50 animate-pulse'
-                                  : 'bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-500 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                                  ? 'bg-white/30 animate-pulse'
+                                  : 'bg-white'
                               }`}
                               style={{ width: isResolvingMetadata ? '100%' : `${percent}%` }}
                             />
@@ -1093,15 +1088,15 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                               <span>{total > 0 ? formatBytes(total) : 'Unknown size'}</span>
                               <span>•</span>
                               {item.status === 'active' ? (
-                                <span className="text-cyan-300 font-medium flex items-center gap-1.5">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                                <span className="text-white font-medium flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                                   <span>Active</span>
                                   {speed > 0 && <span className="text-gray-400 font-normal tabular-nums">({formatSpeed(speed)})</span>}
                                 </span>
                               ) : item.status === 'error' ? (
                                 <span className="text-red-400 font-medium">Interrupted</span>
                               ) : item.status === 'paused' ? (
-                                <span className="text-amber-300 font-medium">Paused</span>
+                                <span className="text-gray-300 font-medium">Paused</span>
                               ) : (
                                 <span className="text-gray-400">Queued</span>
                               )}
@@ -1122,7 +1117,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                             </div>
                             {Number(percent) > 0 && Number(percent) < 100 && (
                               <div className="h-1 w-full max-w-md bg-white/10 rounded-full overflow-hidden mt-1">
-                                <div className="h-full bg-cyan-400 rounded-full" style={{ width: `${percent}%` }} />
+                                <div className="h-full bg-white/70 rounded-full" style={{ width: `${percent}%` }} />
                               </div>
                             )}
                           </div>
@@ -1251,7 +1246,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
                           className="border border-white/10 rounded-xl p-3 sm:p-3.5 bg-[#1f2021]/40 hover:bg-[#252627] transition-colors flex items-center justify-between gap-4"
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <div className="w-8 h-8 rounded-lg border border-emerald-500/20 bg-emerald-500/10 flex items-center justify-center shrink-0 text-emerald-400">
+                            <div className="w-8 h-8 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center shrink-0 text-white">
                               <CheckCircle2 size={15} strokeWidth={2} />
                             </div>
                             <div className="flex flex-col min-w-0 flex-1">
@@ -1295,32 +1290,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigat
             </div>
           ) : (
             /* EMPTY STATE */
-            <div className="flex min-h-[55vh] flex-col items-center justify-center text-center py-16 px-4 select-none">
-              <div className="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center mb-5 text-gray-400 shadow-xl">
-                <Download size={32} strokeWidth={1.5} className="text-cyan-400" />
-              </div>
+            <div className="flex min-h-[50vh] flex-col items-center justify-center text-center py-16 px-4 select-none">
+              <Download size={60} strokeWidth={1.25} className="text-gray-500 mb-4" />
               <h3 className="text-lg font-semibold text-white tracking-tight">No active downloads</h3>
-              <p className="text-xs text-gray-400 mt-1.5 max-w-sm leading-relaxed">
-                Games and repacks you download from the catalog or direct mirrors will appear and be managed here.
+              <p className="text-sm text-gray-400 mt-1.5 max-w-sm leading-relaxed">
+                Games you download directly or through repacks will appear here.
               </p>
-              <div className="flex items-center gap-3 mt-6">
-                <button
-                  type="button"
-                  onClick={() => onNavigate?.('catalog')}
-                  className="h-9 px-4 rounded-lg bg-white text-black hover:bg-gray-200 font-semibold text-xs transition-all active:scale-95 shadow-sm flex items-center gap-2"
-                >
-                  <Compass size={14} />
-                  <span>Discover Games</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenFolder()}
-                  className="h-9 px-4 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white font-medium text-xs transition-colors flex items-center gap-2"
-                >
-                  <FolderOpen size={14} />
-                  <span>Open Downloads Folder</span>
-                </button>
-              </div>
             </div>
           )}
 

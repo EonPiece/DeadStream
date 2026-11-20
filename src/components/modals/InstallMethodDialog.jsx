@@ -159,9 +159,9 @@ function formatUriInfo(uri = '', index = 0) {
     const name = dnMatch ? decodeURIComponent(dnMatch[1].replace(/\+/g, ' ')) : '';
     return {
       type: 'torrent',
-      badge: 'BitTorrent P2P',
+      badge: 'Torrent',
       name: name ? name.slice(0, 36) : `Magnet #${index + 1}`,
-      badgeColor: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300',
+      badgeColor: 'border-white/20 bg-white/[0.08] text-white',
     };
   }
   if (type === 'locker') {
@@ -171,14 +171,14 @@ function formatUriInfo(uri = '', index = 0) {
         type: 'locker',
         badge: 'Web Locker',
         name: `${parsed.hostname} (Browser Required)`,
-        badgeColor: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+        badgeColor: 'border-white/10 bg-white/[0.03] text-gray-400',
       };
     } catch {
       return {
         type: 'locker',
         badge: 'Web Locker',
         name: `Web Host #${index + 1}`,
-        badgeColor: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+        badgeColor: 'border-white/10 bg-white/[0.03] text-gray-400',
       };
     }
   }
@@ -189,14 +189,14 @@ function formatUriInfo(uri = '', index = 0) {
       type: 'direct',
       badge: 'Direct CDN',
       name: filename && filename.length < 32 ? `${parsed.hostname} (${filename})` : `${parsed.hostname} (Direct)`,
-      badgeColor: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+      badgeColor: 'border-white/10 bg-white/[0.04] text-gray-300',
     };
   } catch {
     return {
       type: 'direct',
       badge: 'Direct CDN',
       name: `Direct Mirror #${index + 1}`,
-      badgeColor: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+      badgeColor: 'border-white/10 bg-white/[0.04] text-gray-300',
     };
   }
 }
@@ -758,7 +758,7 @@ export const InstallMethodDialog = ({
               const currentChosen = selectedRelease?.uris?.[selectedUriIndex] || selectedRelease?.uris?.[0];
               if (isLinkProtector(currentChosen)) {
                 return (
-                  <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-amber-500/25 bg-amber-500/10 text-amber-200 text-xs">
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-white/15 bg-white/[0.04] text-gray-300 text-xs">
                     <span className="truncate">This host requires browser verification / captcha.</span>
                     <button
                       type="button"
@@ -769,7 +769,7 @@ export const InstallMethodDialog = ({
                           window.open(currentChosen, '_blank');
                         }
                       }}
-                      className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 rounded font-medium transition-colors shrink-0"
+                      className="px-2.5 py-1 bg-white/[0.08] hover:bg-white/[0.14] border border-white/20 text-white rounded font-medium transition-colors shrink-0"
                     >
                       Open in Browser
                     </button>
