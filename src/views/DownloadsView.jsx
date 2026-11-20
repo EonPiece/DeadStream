@@ -38,11 +38,11 @@ import { getDirectGames, removeDirectGame, saveDirectGame } from '../lib/directG
 const chartConfig = {
   network: {
     label: "Network",
-    color: "#ffffff",
+    color: "#38bdf8",
   },
   disk: {
     label: "Disk",
-    color: "#888888",
+    color: "#10b981",
   },
 };
 
@@ -632,43 +632,28 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         <div className="mx-auto max-w-[1200px] flex flex-col gap-6 pb-36 sm:pb-44">
           {/* Top Header - High-end control bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-3 flex-wrap">
-                <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
-                {downloads.filter((d) => d.status === 'active').length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-white">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                    {downloads.filter((d) => d.status === 'active').length} active
-                  </span>
-                )}
-                {queuedItems.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-gray-300">
-                    {queuedItems.length} queued
-                  </span>
-                )}
-                {completedItems.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-xs font-medium text-gray-400">
-                    {completedItems.length} finished
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-gray-400 font-normal">
-                High-performance manager for BitTorrent repacks, direct game streams, and storage writes.
-              </p>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
+              {downloads.filter((d) => d.status === 'active').length > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-white">
+                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                  {downloads.filter((d) => d.status === 'active').length} active
+                </span>
+              )}
+              {queuedItems.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-gray-300">
+                  {queuedItems.length} queued
+                </span>
+              )}
+              {completedItems.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-xs font-medium text-gray-400">
+                  {completedItems.length} finished
+                </span>
+              )}
             </div>
 
             {/* Quick Action Toolbar */}
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <button
-                type="button"
-                onClick={() => handleOpenFolder()}
-                className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
-                title="Open Downloads Directory in File Explorer"
-              >
-                <FolderOpen size={13} />
-                <span>Folder</span>
-              </button>
-
               {downloads.some((d) => d.status === 'active') && (
                 <button
                   type="button"
@@ -720,18 +705,18 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
-                  {/* Network legend */}
+                  {/* Network legend (Cyan/Blue) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-white/80" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]" />
                     <span className="text-gray-400 font-normal">Network:</span>
                     <span className="font-semibold text-white tabular-nums">
                       {formatSpeed(totalDownloadSpeed)}
                     </span>
                   </div>
 
-                  {/* Disk legend */}
+                  {/* Disk legend (Green) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
                     <span className="text-gray-400 font-normal">Disk:</span>
                     <span className="font-semibold text-gray-300 tabular-nums">
                       {formatSpeed(currentDiskSpeed)}
@@ -749,9 +734,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                 </div>
               </CardHeader>
               <CardContent className="pt-2">
-                <ChartContainer config={chartConfig} className="h-[130px] w-full">
+                <ChartContainer config={chartConfig} className="h-[130px] w-full outline-none focus:outline-none select-none [&_.recharts-tooltip-cursor]:hidden [&_svg]:outline-none [&_*]:outline-none">
                   <AreaChart
-                    accessibilityLayer
                     data={chartData}
                     margin={{
                       left: 0,
@@ -770,24 +754,24 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       interval={5}
                     />
                     <ChartTooltip
-                      cursor={{ stroke: 'rgba(255, 255, 255, 0.15)', strokeDasharray: '3 3' }}
+                      cursor={false}
                       content={<ChartTooltipContent formatter={(val) => formatSpeed(val)} />}
                     />
                     <defs>
                       <linearGradient id="fillNetwork" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#ffffff" stopOpacity={0.25} />
-                        <stop offset="95%" stopColor="#ffffff" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
                       </linearGradient>
                       <linearGradient id="fillDisk" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#888888" stopOpacity={0.2} />
-                        <stop offset="95%" stopColor="#888888" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
                     <Area
                       dataKey="disk"
                       type="natural"
                       fill="url(#fillDisk)"
-                      stroke="#888888"
+                      stroke="#10b981"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
@@ -795,7 +779,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       dataKey="network"
                       type="natural"
                       fill="url(#fillNetwork)"
-                      stroke="#ffffff"
+                      stroke="#38bdf8"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
