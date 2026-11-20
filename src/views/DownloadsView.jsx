@@ -640,26 +640,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         className="h-full overflow-y-auto overscroll-y-none px-4 pt-12 sm:px-8 sm:pt-14 lg:px-12"
       >
         <div className="mx-auto max-w-[1200px] flex flex-col gap-6 pb-36 sm:pb-44">
-          {/* Top Header - High-end control bar */}
+          {/* Top Header - Clean and minimal */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
-            <div className="flex items-center gap-3 flex-wrap">
+            <div>
               <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
-              {downloads.filter((d) => d.status === 'active').length > 0 && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">
-                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                  {downloads.filter((d) => d.status === 'active').length} active
-                </span>
-              )}
-              {queuedItems.length > 0 && (
-                <span className="text-xs font-normal text-gray-400">
-                  • {queuedItems.length} queued
-                </span>
-              )}
-              {completedItems.length > 0 && (
-                <span className="text-xs font-normal text-gray-400">
-                  • {completedItems.length} finished
-                </span>
-              )}
             </div>
 
             {/* Quick Action Toolbar */}
@@ -814,36 +798,34 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                             {isResolvingMetadata ? (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-300 tracking-wider uppercase">
-                                <Radio size={11} className="text-gray-400 animate-pulse" />
-                                <span>Resolving Metadata</span>
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-300">
+                                <Radio size={12} className="text-gray-400 animate-pulse" />
+                                <span>Resolving metadata</span>
                               </span>
                             ) : activeItem.status === 'active' ? (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white tracking-wider uppercase">
-                                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                                <span>Downloading</span>
+                              <span className="text-xs font-medium text-white">
+                                Downloading
                               </span>
                             ) : activeItem.status === 'error' ? (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-300 tracking-wider uppercase">
-                                <AlertCircle size={11} />
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-300">
+                                <AlertCircle size={12} />
                                 <span>Interrupted</span>
                               </span>
                             ) : activeItem.status === 'paused' ? (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-300 tracking-wider uppercase">
-                                <Pause size={11} className="text-gray-400" />
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-300">
+                                <Pause size={12} className="text-gray-400" />
                                 <span>Paused</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-400 tracking-wider uppercase">
-                                <Clock size={11} />
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-400">
+                                <Clock size={12} />
                                 <span>Queued</span>
                               </span>
                             )}
 
                             {/* Protocol */}
-                            <span className="text-gray-600 select-none">•</span>
-                            <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wider">
-                              {isTorrent ? 'BitTorrent' : 'Direct CDN'}
+                            <span className="text-xs font-normal text-gray-400">
+                              ({isTorrent ? 'BitTorrent' : 'Direct CDN'})
                             </span>
 
                             {/* Speed readout */}
