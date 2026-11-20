@@ -325,6 +325,12 @@ impl Aria2Service {
             return Err(error);
         }
         let connection = running.connection.clone();
+        // Purge any stale completed/stopped results from previous sessions so dead tasks never recreate folders
+        let startup_conn = connection.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = startup_conn.call("aria2.purgeDownloadResult", vec![]).await;
+            let _ = startup_conn.call("aria2.saveSession", vec![]).await;
+        });
         *process_guard = Some(running);
         Ok(connection)
     }
@@ -1172,6 +1178,9 @@ pub(crate) async fn aria2_cancel_download(
     // 1. Forcibly remove from aria2
     for target_gid in &related_gids {
         let _ = connection.call("aria2.forceRemove", vec![json!(target_gid)]).await;
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    for target_gid in &related_gids {
         let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
     }
 
@@ -1376,6 +1385,67 @@ pub(crate) fn aria2_pick_download_folder() -> Option<String> {
         .set_title("Select Download Destination Folder")
         .pick_folder()
         .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_pause_all(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<(), String> {
+    let connection = service.connection(&app)?;
+    if connection.call("aria2.forcePauseAll", vec![]).await.is_err() {
+        let _ = connection.call("aria2.pauseAll", vec![]).await;
+    }
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_resume_all(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<(), String> {
+    let connection = service.connection(&app)?;
+    let _ = connection.call("aria2.unpauseAll", vec![]).await;
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_purge_completed(
+    app: AppHandle,
+    service: tauri::State<'_, Aria2Service>,
+) -> Result<(), String> {
+    let connection = service.connection(&app)?;
+    let _ = connection.call("aria2.purgeDownloadResult", vec![]).await;
+    let _ = connection.call("aria2.saveSession", vec![]).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn aria2_open_download_directory(
+    app: AppHandle,
+) -> Result<(), String> {
+    let dir = resolve_default_download_directory(&app);
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .creation_flags(0x08000000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to open download folder: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to open download folder: {e}"))
+    }
 }
 
 #[cfg(test)]

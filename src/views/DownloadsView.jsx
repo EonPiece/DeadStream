@@ -14,6 +14,12 @@ import {
   RotateCcw,
   Radio,
   Loader2,
+  Compass,
+  CheckCheck,
+  HardDrive,
+  Activity,
+  Layers,
+  Sparkles,
 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
 import {
@@ -152,7 +158,7 @@ function getDownloadName(item, directGames = []) {
   return `Game Download #${item.gid}`;
 }
 
-export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
+export const DownloadsView = ({ sidebarInset = false, isActive = true, onNavigate }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
 
@@ -464,6 +470,50 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     }
   };
 
+  const handlePauseAll = async () => {
+    try {
+      await aria2Engine.pauseAll();
+      await fetchDownloads();
+    } catch (err) {
+      console.warn('Failed to pause all downloads:', err);
+    }
+  };
+
+  const handleResumeAll = async () => {
+    try {
+      await aria2Engine.resumeAll();
+      await fetchDownloads();
+    } catch (err) {
+      console.warn('Failed to resume all downloads:', err);
+    }
+  };
+
+  const handleClearCompleted = async () => {
+    try {
+      await aria2Engine.purgeCompleted();
+      await fetchDownloads();
+    } catch (err) {
+      console.warn('Failed to purge completed:', err);
+    }
+  };
+
+  const handleOpenFolder = async (customPath = null) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    try {
+      if (customPath) {
+        await invoke('open_game_folder', {
+          appId: 0,
+          steamFolder: null,
+          customPath,
+        });
+      } else {
+        await aria2Engine.openDownloadDirectory();
+      }
+    } catch (err) {
+      console.warn('Failed to open directory:', err);
+    }
+  };
+
   // Compute aggregate totals
   const totalDownloadSpeed = useMemo(() => {
     return downloads.reduce(
@@ -585,10 +635,80 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         className="h-full overflow-y-auto overscroll-y-none px-4 pt-12 sm:px-8 sm:pt-14 lg:px-12"
       >
         <div className="mx-auto max-w-[1200px] flex flex-col gap-6 pb-36 sm:pb-44">
-          {/* Top Header - Clean and minimal */}
-          <div className="flex items-center justify-between border-b border-white/10 pb-5">
-            <div>
-              <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
+          {/* Top Header - High-end control bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-3 flex-wrap">
+                <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
+                {downloads.filter((d) => d.status === 'active').length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-medium text-cyan-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                    {downloads.filter((d) => d.status === 'active').length} active
+                  </span>
+                )}
+                {queuedItems.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-gray-300">
+                    {queuedItems.length} queued
+                  </span>
+                )}
+                {completedItems.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                    {completedItems.length} finished
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-400 font-normal">
+                High-performance manager for BitTorrent repacks, direct game streams, and storage writes.
+              </p>
+            </div>
+
+            {/* Quick Action Toolbar */}
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handleOpenFolder()}
+                className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
+                title="Open Downloads Directory in File Explorer"
+              >
+                <FolderOpen size={13} />
+                <span>Folder</span>
+              </button>
+
+              {downloads.some((d) => d.status === 'active') && (
+                <button
+                  type="button"
+                  onClick={handlePauseAll}
+                  className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors active:scale-95"
+                  title="Pause all downloads"
+                >
+                  <Pause size={13} />
+                  <span>Pause All</span>
+                </button>
+              )}
+
+              {downloads.some((d) => d.status === 'paused' || d.status === 'waiting') && (
+                <button
+                  type="button"
+                  onClick={handleResumeAll}
+                  className="h-8 px-3 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center gap-1.5 text-xs font-medium transition-all active:scale-95 shadow-sm"
+                  title="Resume all downloads"
+                >
+                  <Play size={13} fill="currentColor" />
+                  <span>Resume All</span>
+                </button>
+              )}
+
+              {completedItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearCompleted}
+                  className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-400 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
+                  title="Clear completed downloads from list"
+                >
+                  <CheckCheck size={13} />
+                  <span>Clear Finished</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -605,9 +725,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
-                  {/* Network legend (Blue) */}
+                  {/* Network legend (Cyan/Blue) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]" />
                     <span className="text-gray-400 font-normal">Network:</span>
                     <span className="font-semibold text-white tabular-nums">
                       {formatSpeed(totalDownloadSpeed)}
@@ -616,7 +736,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                   {/* Disk legend (Green) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
                     <span className="text-gray-400 font-normal">Disk:</span>
                     <span className="font-semibold text-gray-300 tabular-nums">
                       {formatSpeed(currentDiskSpeed)}
@@ -660,19 +780,19 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                     />
                     <defs>
                       <linearGradient id="fillNetwork" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
                       </linearGradient>
                       <linearGradient id="fillDisk" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#22c55e" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#22c55e" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
                     <Area
                       dataKey="disk"
                       type="natural"
                       fill="url(#fillDisk)"
-                      stroke="#22c55e"
+                      stroke="#10b981"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
@@ -680,7 +800,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       dataKey="network"
                       type="natural"
                       fill="url(#fillNetwork)"
-                      stroke="#3b82f6"
+                      stroke="#38bdf8"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
@@ -695,7 +815,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
             <div className="flex flex-col gap-6">
               {/* 1. ACTIVE / HERO CARD (Currently Downloading on Top) */}
               {activeItem && (
-                <div className="border border-white/10 rounded-xl bg-[#1e1f20]/90 backdrop-blur-sm p-5 sm:p-6 shadow-xl flex flex-col gap-4">
+                <div className="border border-white/10 rounded-xl bg-[#1b1c1d]/90 backdrop-blur-md p-5 sm:p-6 shadow-2xl flex flex-col gap-5">
                   {(() => {
                     const name = getDownloadName(activeItem, directGames);
                     const total = Number(activeItem.totalLength || 0);
@@ -709,51 +829,59 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       activeItem.status === 'active' && Boolean(activeItem.bittorrent) && total === 0;
                     const etaText =
                       speed > 0 && total > completed ? formatETA((total - completed) / speed) : '';
+                    const isTorrent = Boolean(activeItem.bittorrent);
 
                     return (
                       <>
-                        {/* Row 1: Header Meta (Badge, Speed, Peers) & Action Buttons */}
+                        {/* Top Meta Row */}
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                             {isResolvingMetadata ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-gray-300 tracking-wider uppercase">
-                                <Radio size={11} className="text-gray-400 animate-pulse" />
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 tracking-wider uppercase">
+                                <Radio size={11} className="text-cyan-400 animate-pulse" />
                                 Resolving Metadata
                               </span>
                             ) : activeItem.status === 'active' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-white tracking-wider uppercase">
-                                <ArrowDownCircle size={11} className="text-gray-300" />
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 tracking-wider uppercase">
+                                <ArrowDownCircle size={11} className="text-cyan-300 animate-bounce" />
                                 Downloading
                               </span>
                             ) : activeItem.status === 'error' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-300 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-red-300 tracking-wider uppercase">
                                 <AlertCircle size={11} />
                                 Interrupted
                               </span>
                             ) : activeItem.status === 'paused' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/20 bg-amber-400/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tracking-wider uppercase">
                                 <Pause size={11} />
                                 Paused
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-gray-400 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-[11px] font-semibold text-gray-400 tracking-wider uppercase">
                                 <Clock size={11} />
                                 Queued
                               </span>
                             )}
 
+                            {/* Protocol Badge */}
+                            <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-gray-400 uppercase tracking-wider">
+                              {isTorrent ? '⚡ BitTorrent P2P' : '🚀 Direct CDN'}
+                            </span>
+
+                            {/* Speed readout */}
                             {speed > 0 && (
                               <>
-                                <span className="text-gray-500 select-none">•</span>
+                                <span className="text-gray-600 select-none">•</span>
                                 <span className="text-xs font-semibold tabular-nums text-white">
                                   {formatSpeed(speed)}
                                 </span>
                               </>
                             )}
 
+                            {/* Peers / Seeds */}
                             {Number(activeItem.connections || 0) > 0 && (
                               <>
-                                <span className="text-gray-500 select-none">•</span>
+                                <span className="text-gray-600 select-none">•</span>
                                 <span className="text-xs text-gray-400 font-normal">
                                   {activeItem.connections} {Number(activeItem.connections) === 1 ? 'peer' : 'peers'}
                                   {Number(activeItem.numSeeders || 0) > 0 ? ` (${activeItem.numSeeders} seed)` : ''}
@@ -762,7 +890,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             )}
                           </div>
 
-                          {/* Right: Action Buttons */}
+                          {/* Hero Action Buttons */}
                           <div className="flex items-center gap-2 shrink-0">
                             {pendingAction === 'pausing' ? (
                               <button
@@ -796,7 +924,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handlePause(activeItem.gid)}
                                 disabled={isPending}
-                                className="h-8 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/90 hover:text-white px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors active:scale-95 disabled:opacity-50"
+                                className="h-8 bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/90 hover:text-white px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors active:scale-95"
                               >
                                 <Pause size={13} />
                                 <span>Pause</span>
@@ -806,7 +934,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handleRetryDownload(activeItem)}
                                 disabled={isPending}
-                                className="h-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all disabled:opacity-50"
+                                className="h-8 bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shadow-sm"
                               >
                                 <RotateCcw size={13} />
                                 <span>Retry</span>
@@ -816,13 +944,26 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 type="button"
                                 onClick={() => handleResume(activeItem.gid)}
                                 disabled={isPending}
-                                className="h-8 bg-white text-black hover:bg-gray-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all disabled:opacity-50 shadow-sm"
+                                className="h-8 bg-white text-black hover:bg-gray-200 active:scale-95 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shadow-sm"
                               >
                                 <Play size={13} fill="currentColor" />
                                 <span>Resume</span>
                               </button>
                             )}
 
+                            {/* Open containing folder button */}
+                            {activeItem.dir && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenFolder(activeItem.dir)}
+                                className="h-8 w-8 border border-white/10 text-gray-400 hover:text-white hover:bg-white/[0.08] rounded-lg flex items-center justify-center transition-colors"
+                                title="Open Game Folder"
+                              >
+                                <FolderOpen size={13} />
+                              </button>
+                            )}
+
+                            {/* Cancel button */}
                             <button
                               type="button"
                               onClick={() => handleCancelOrRemove(activeItem)}
@@ -839,50 +980,74 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           </div>
                         </div>
 
-                        {/* Row 2: Title & Path */}
+                        {/* Title & Clickable Path */}
                         <div className="flex flex-col gap-1 min-w-0">
                           <h2 className="text-base sm:text-lg font-semibold text-white tracking-tight leading-snug truncate">
                             {name}
                           </h2>
                           {activeItem.dir && (
-                            <p className="text-xs text-gray-400 font-normal truncate">
-                              {activeItem.dir}
-                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenFolder(activeItem.dir)}
+                              className="text-xs text-gray-400 hover:text-cyan-300 transition-colors flex items-center gap-1.5 truncate text-left group w-fit"
+                              title="Click to reveal in Windows Explorer"
+                            >
+                              <FolderOpen size={12} className="shrink-0 text-gray-500 group-hover:text-cyan-400" />
+                              <span className="truncate underline decoration-white/20 underline-offset-2 group-hover:decoration-cyan-400">{activeItem.dir}</span>
+                            </button>
                           )}
                           {activeItem.status === 'error' && (
-                            <p className="text-xs text-red-300 font-normal flex items-center gap-1.5 mt-0.5">
-                              <AlertCircle size={12} className="shrink-0" />
-                              <span>{getDownloadErrorMessage(activeItem)}</span>
-                            </p>
+                            <div className="mt-1 flex items-center gap-2 p-2.5 rounded-lg border border-red-500/25 bg-red-500/10 text-red-200 text-xs">
+                              <AlertCircle size={14} className="shrink-0 text-red-400" />
+                              <span className="truncate">{getDownloadErrorMessage(activeItem)}</span>
+                            </div>
                           )}
                         </div>
 
-                        {/* Row 3: Progress Bar & Telemetry */}
-                        <div className="flex flex-col gap-2 pt-0.5">
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-black/40 border border-white/5">
+                        {/* Telemetry Bento Chips & Progress Bar */}
+                        <div className="flex flex-col gap-3 pt-1">
+                          {/* Bento Chips Grid */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
+                              <span className="text-[11px] text-gray-500 font-normal">Downloaded</span>
+                              <span className="text-white font-medium tabular-nums truncate">
+                                {isResolvingMetadata ? 'Resolving…' : `${formatBytes(completed)} / ${total > 0 ? formatBytes(total) : 'Unknown'}`}
+                              </span>
+                            </div>
+                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
+                              <span className="text-[11px] text-gray-500 font-normal">Remaining</span>
+                              <span className="text-gray-300 font-medium tabular-nums truncate">
+                                {isResolvingMetadata ? '—' : total > completed ? formatBytes(total - completed) : '0 B'}
+                              </span>
+                            </div>
+                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
+                              <span className="text-[11px] text-gray-500 font-normal">Progress</span>
+                              <span className="text-cyan-300 font-semibold tabular-nums">
+                                {isResolvingMetadata ? 'Handshake' : `${percent}%`}
+                              </span>
+                            </div>
+                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
+                              <span className="text-[11px] text-gray-500 font-normal">Time Left</span>
+                              <span className="text-gray-300 font-medium tabular-nums truncate">
+                                {isResolvingMetadata ? 'Resolving…' : etaText || 'Estimating…'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Progress Bar */}
+                          <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/50 border border-white/10 p-0.5">
                             <div
                               className={`h-full transition-all duration-300 rounded-full ${
                                 activeItem.status === 'error'
                                   ? 'bg-red-500'
                                   : activeItem.status === 'paused'
-                                  ? 'bg-amber-400/70'
+                                  ? 'bg-amber-400'
                                   : isResolvingMetadata
-                                  ? 'bg-white/30 animate-pulse'
-                                  : 'bg-white'
+                                  ? 'bg-gradient-to-r from-cyan-500/50 via-cyan-400 to-cyan-500/50 animate-pulse'
+                                  : 'bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-500 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
                               }`}
                               style={{ width: isResolvingMetadata ? '100%' : `${percent}%` }}
                             />
-                          </div>
-
-                          <div className="flex items-center justify-between text-xs text-gray-400 font-normal">
-                            <span>
-                              {isResolvingMetadata
-                                ? 'Connecting to peers & resolving metadata...'
-                                : `${formatBytes(completed)} of ${total > 0 ? formatBytes(total) : 'Unknown size'} (${percent}%)`}
-                            </span>
-                            {etaText && (
-                              <span className="tabular-nums text-gray-300 font-normal">{etaText}</span>
-                            )}
                           </div>
                         </div>
                       </>
@@ -895,18 +1060,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               {queuedItems.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-medium text-gray-300">
-                      Queue & Transfers
-                    </h3>
-                    <span className="text-xs text-gray-400 font-normal tabular-nums">
-                      {queuedItems.length} {queuedItems.length === 1 ? 'item' : 'items'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xs font-semibold text-gray-200 tracking-wide uppercase">
+                        Queue & Transfers
+                      </h3>
+                      <span className="text-xs font-normal text-gray-400">
+                        ({queuedItems.length})
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-2">
                     {queuedItems.map((item) => {
                       const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
+                      const completed = Number(item.completedLength || 0);
+                      const percent = total > 0 ? Math.min(100, (completed / total) * 100).toFixed(1) : '0';
                       const itemPendingAction = actionPending.get(String(item.gid));
                       const isItemPending = Boolean(itemPendingAction);
                       const speed = Number(item.downloadSpeed || 0);
@@ -924,17 +1093,23 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               <span>{total > 0 ? formatBytes(total) : 'Unknown size'}</span>
                               <span>•</span>
                               {item.status === 'active' ? (
-                                <span className="text-white font-medium flex items-center gap-1.5">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-white/80 animate-pulse" />
+                                <span className="text-cyan-300 font-medium flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
                                   <span>Active</span>
                                   {speed > 0 && <span className="text-gray-400 font-normal tabular-nums">({formatSpeed(speed)})</span>}
                                 </span>
                               ) : item.status === 'error' ? (
                                 <span className="text-red-400 font-medium">Interrupted</span>
                               ) : item.status === 'paused' ? (
-                                <span className="text-amber-300/90 font-medium">Paused</span>
+                                <span className="text-amber-300 font-medium">Paused</span>
                               ) : (
                                 <span className="text-gray-400">Queued</span>
+                              )}
+                              {Number(percent) > 0 && Number(percent) < 100 && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-gray-300 font-medium tabular-nums">{percent}%</span>
+                                </>
                               )}
                               {item.status === 'error' && (
                                 <>
@@ -945,6 +1120,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 </>
                               )}
                             </div>
+                            {Number(percent) > 0 && Number(percent) < 100 && (
+                              <div className="h-1 w-full max-w-md bg-white/10 rounded-full overflow-hidden mt-1">
+                                <div className="h-full bg-cyan-400 rounded-full" style={{ width: `${percent}%` }} />
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
@@ -1005,12 +1185,24 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                                 <Play size={13} fill="currentColor" />
                               </button>
                             )}
+
+                            {item.dir && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenFolder(item.dir)}
+                                className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center transition-colors"
+                                title="Open Game Folder"
+                              >
+                                <FolderOpen size={12} />
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={() => handleCancelOrRemove(item)}
                               disabled={isItemPending}
                               className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-40"
-                              title="Remove"
+                              title="Cancel / Remove"
                             >
                               {itemPendingAction === 'canceling' ? (
                                 <Loader2 size={12} className="animate-spin" />
@@ -1030,12 +1222,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               {completedItems.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-medium text-gray-300">
-                      Completed
-                    </h3>
-                    <span className="text-xs text-gray-400 font-normal tabular-nums">
-                      {completedItems.length} {completedItems.length === 1 ? 'item' : 'items'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xs font-semibold text-gray-200 tracking-wide uppercase">
+                        Completed Downloads
+                      </h3>
+                      <span className="text-xs font-normal text-gray-400">
+                        ({completedItems.length})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearCompleted}
+                      className="text-xs text-gray-400 hover:text-white transition-colors flex items-center gap-1"
+                    >
+                      <CheckCheck size={12} />
+                      <span>Clear All</span>
+                    </button>
                   </div>
 
                   <div className="flex flex-col gap-2">
@@ -1049,7 +1251,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           className="border border-white/10 rounded-xl p-3 sm:p-3.5 bg-[#1f2021]/40 hover:bg-[#252627] transition-colors flex items-center justify-between gap-4"
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <div className="w-8 h-8 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center shrink-0 text-white">
+                            <div className="w-8 h-8 rounded-lg border border-emerald-500/20 bg-emerald-500/10 flex items-center justify-center shrink-0 text-emerald-400">
                               <CheckCircle2 size={15} strokeWidth={2} />
                             </div>
                             <div className="flex flex-col min-w-0 flex-1">
@@ -1067,17 +1269,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             {item.dir && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (window.__TAURI_INTERNALS__) {
-                                    invoke('open_game_folder', {
-                                      appId: 0,
-                                      steamFolder: null,
-                                      customPath: item.dir,
-                                    }).catch(console.error);
-                                  }
-                                }}
+                                onClick={() => handleOpenFolder(item.dir)}
                                 className="h-8 px-2.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors"
-                                title="Open containing folder"
+                                title="Open containing folder in Explorer"
                               >
                                 <FolderOpen size={13} />
                                 <span>Open folder</span>
@@ -1101,12 +1295,32 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
             </div>
           ) : (
             /* EMPTY STATE */
-            <div className="flex min-h-[50vh] flex-col items-center justify-center text-center py-16 px-4 select-none">
-              <Download size={60} strokeWidth={1.25} className="text-gray-500 mb-4" />
+            <div className="flex min-h-[55vh] flex-col items-center justify-center text-center py-16 px-4 select-none">
+              <div className="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center mb-5 text-gray-400 shadow-xl">
+                <Download size={32} strokeWidth={1.5} className="text-cyan-400" />
+              </div>
               <h3 className="text-lg font-semibold text-white tracking-tight">No active downloads</h3>
-              <p className="text-sm text-gray-400 mt-1.5 max-w-sm leading-relaxed">
-                Games you download directly or through repacks will appear here.
+              <p className="text-xs text-gray-400 mt-1.5 max-w-sm leading-relaxed">
+                Games and repacks you download from the catalog or direct mirrors will appear and be managed here.
               </p>
+              <div className="flex items-center gap-3 mt-6">
+                <button
+                  type="button"
+                  onClick={() => onNavigate?.('catalog')}
+                  className="h-9 px-4 rounded-lg bg-white text-black hover:bg-gray-200 font-semibold text-xs transition-all active:scale-95 shadow-sm flex items-center gap-2"
+                >
+                  <Compass size={14} />
+                  <span>Discover Games</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenFolder()}
+                  className="h-9 px-4 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white font-medium text-xs transition-colors flex items-center gap-2"
+                >
+                  <FolderOpen size={14} />
+                  <span>Open Downloads Folder</span>
+                </button>
+              </div>
             </div>
           )}
 

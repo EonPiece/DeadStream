@@ -113,39 +113,97 @@ function matchDownloads(downloadsList, query, sourceId, sourceName) {
   return matched;
 }
 
+const KNOWN_WEB_HOSTERS = [
+  'filecrypt',
+  'cpmlink',
+  'pastebin',
+  'shrinkearn',
+  'ouo.io',
+  'ouo.press',
+  'cuty.io',
+  'linkvertise',
+  'rapidgator',
+  '1fichier',
+  'ddownload',
+  'nitroflare',
+  'turbobit',
+  'katfile',
+  'rosefile',
+  'hexupload',
+  'multiup',
+  'mega.nz',
+];
+
 function isLinkProtector(uri = '') {
   if (!uri || typeof uri !== 'string') return false;
   const lower = uri.toLowerCase();
-  return (
-    lower.includes('filecrypt.cc') ||
-    lower.includes('cpmlink.net') ||
-    lower.includes('pastebin.com') ||
-    lower.includes('shrinkearn.com') ||
-    lower.includes('ouo.io') ||
-    lower.includes('ouo.press') ||
-    lower.includes('cuty.io') ||
-    lower.includes('linkvertise.com')
-  );
+  return KNOWN_WEB_HOSTERS.some((host) => lower.includes(host));
 }
 
-function formatUriLabel(uri = '', index = 0) {
-  if (uri.startsWith('magnet:')) {
+function getUriType(uri = '') {
+  if (!uri || typeof uri !== 'string') return 'direct';
+  const lower = uri.toLowerCase();
+  if (lower.startsWith('magnet:') || lower.endsWith('.torrent')) {
+    return 'torrent';
+  }
+  if (isLinkProtector(uri)) {
+    return 'locker';
+  }
+  return 'direct';
+}
+
+function formatUriInfo(uri = '', index = 0) {
+  const type = getUriType(uri);
+  if (type === 'torrent') {
     const dnMatch = uri.match(/[?&]dn=([^&]+)/);
     const name = dnMatch ? decodeURIComponent(dnMatch[1].replace(/\+/g, ' ')) : '';
-    return name ? `Torrent: ${name.slice(0, 35)}…` : `BitTorrent Magnet #${index + 1}`;
+    return {
+      type: 'torrent',
+      badge: 'BitTorrent P2P',
+      name: name ? name.slice(0, 36) : `Magnet #${index + 1}`,
+      badgeColor: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300',
+    };
+  }
+  if (type === 'locker') {
+    try {
+      const parsed = new URL(uri);
+      return {
+        type: 'locker',
+        badge: 'Web Locker',
+        name: `${parsed.hostname} (Browser Required)`,
+        badgeColor: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+      };
+    } catch {
+      return {
+        type: 'locker',
+        badge: 'Web Locker',
+        name: `Web Host #${index + 1}`,
+        badgeColor: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+      };
+    }
   }
   try {
     const parsed = new URL(uri);
     const filename = parsed.pathname.split('/').filter(Boolean).pop();
-    const isLocker = isLinkProtector(uri);
-    const prefix = isLocker ? '[File Locker] ' : '';
-    if (filename && filename.length < 35) {
-      return `${prefix}${parsed.hostname} (${filename})`;
-    }
-    return `${prefix}${parsed.hostname} (Mirror #${index + 1})`;
+    return {
+      type: 'direct',
+      badge: 'Direct CDN',
+      name: filename && filename.length < 32 ? `${parsed.hostname} (${filename})` : `${parsed.hostname} (Direct)`,
+      badgeColor: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+    };
   } catch {
-    return `Mirror #${index + 1}`;
+    return {
+      type: 'direct',
+      badge: 'Direct CDN',
+      name: `Direct Mirror #${index + 1}`,
+      badgeColor: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+    };
   }
+}
+
+function formatUriLabel(uri = '', index = 0) {
+  const info = formatUriInfo(uri, index);
+  return `[${info.badge}] ${info.name}`;
 }
 
 export const InstallMethodDialog = ({
@@ -297,21 +355,15 @@ export const InstallMethodDialog = ({
 
   const handleSelectRelease = (release) => {
     setSelectedRelease(release);
-    const uris = Array.isArray(release.uris) ? release.uris : [];
-    let bestIndex = 0;
-    // Prefer direct magnet or torrent or direct payload link over link-lockers
-    const directIdx = uris.findIndex(
-      (u) =>
-        (u.startsWith('magnet:') || u.endsWith('.torrent') || /\.(zip|rar|7z|iso|exe)$/i.test(u.split('?')[0])) &&
-        !isLinkProtector(u)
-    );
-    if (directIdx !== -1) {
-      bestIndex = directIdx;
-    } else {
-      const nonLockerIdx = uris.findIndex((u) => !isLinkProtector(u));
-      if (nonLockerIdx !== -1) bestIndex = nonLockerIdx;
-    }
-    setSelectedUriIndex(bestIndex);
+    const rawUris = Array.isArray(release.uris) ? release.uris : [];
+    const sortedUris = [...rawUris].sort((a, b) => {
+      const typeA = getUriType(a);
+      const typeB = getUriType(b);
+      const score = { torrent: 0, direct: 1, locker: 2 };
+      return (score[typeA] ?? 2) - (score[typeB] ?? 2);
+    });
+    release.uris = sortedUris;
+    setSelectedUriIndex(0);
     setError('');
     setDestinationFolder((prev) => {
       const gameTitle = game?.title || game?.name || release?.title || '';
@@ -344,7 +396,7 @@ export const InstallMethodDialog = ({
 
     if (isLinkProtector(chosenUri)) {
       setError(
-        'This mirror is a protected link locker (e.g. FileCrypt/Pastebin) and cannot be downloaded directly. Please choose a Torrent or direct archive mirror from the list below.'
+        'This mirror is a web file locker requiring browser verification / captcha. Please choose a BitTorrent or Direct mirror above, or open this link in your browser.'
       );
       return;
     }
@@ -673,25 +725,59 @@ export const InstallMethodDialog = ({
             {Array.isArray(selectedRelease.uris) && selectedRelease.uris.length > 1 && (
               <div className="flex flex-col gap-2.5">
                 <label className="text-white text-sm font-medium">Download Mirror / Link</label>
-                <div ref={mirrorsScrollRef} className="space-y-1.5 max-h-[120px] overflow-y-auto pr-1.5 scroll-fade">
-                  {selectedRelease.uris.map((uri, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setSelectedUriIndex(idx)}
-                      className={`w-full flex items-center justify-between rounded-lg p-2.5 text-left text-xs transition-colors ${
-                        selectedUriIndex === idx
-                          ? 'bg-white/10 border border-white/30 text-white font-medium'
-                          : 'bg-white/[0.02] border border-white/10 text-gray-400 hover:bg-white/[0.05] hover:text-white'
-                      }`}
-                    >
-                      <span className="truncate">{formatUriLabel(uri, idx)}</span>
-                      <Radio className={`w-3.5 h-3.5 shrink-0 ${selectedUriIndex === idx ? 'text-white' : 'opacity-40'}`} />
-                    </button>
-                  ))}
+                <div ref={mirrorsScrollRef} className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1.5 scroll-fade">
+                  {selectedRelease.uris.map((uri, idx) => {
+                    const info = formatUriInfo(uri, idx);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setSelectedUriIndex(idx)}
+                        className={`w-full flex items-center justify-between rounded-lg p-2.5 text-left text-xs transition-colors ${
+                          selectedUriIndex === idx
+                            ? 'bg-white/10 border border-white/30 text-white font-medium'
+                            : 'bg-white/[0.02] border border-white/10 text-gray-400 hover:bg-white/[0.05] hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 truncate pr-2">
+                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${info.badgeColor} shrink-0`}>
+                            {info.badge}
+                          </span>
+                          <span className="truncate">{info.name}</span>
+                        </div>
+                        <Radio className={`w-3.5 h-3.5 shrink-0 ${selectedUriIndex === idx ? 'text-white' : 'opacity-40'}`} />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
+
+            {/* Web hoster browser fallback button */}
+            {(() => {
+              const currentChosen = selectedRelease?.uris?.[selectedUriIndex] || selectedRelease?.uris?.[0];
+              if (isLinkProtector(currentChosen)) {
+                return (
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-amber-500/25 bg-amber-500/10 text-amber-200 text-xs">
+                    <span className="truncate">This host requires browser verification / captcha.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.__TAURI_INTERNALS__) {
+                          invoke('open_external_url', { url: currentChosen }).catch(console.error);
+                        } else {
+                          window.open(currentChosen, '_blank');
+                        }
+                      }}
+                      className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 rounded font-medium transition-colors shrink-0"
+                    >
+                      Open in Browser
+                    </button>
+                  </div>
+                );
+              }
+              return null;
+            })()}
 
             {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           </div>

@@ -75,6 +75,26 @@ export const aria2Engine = Object.freeze({
     return invoke('aria2_pick_download_folder');
   },
 
+  pauseAll() {
+    desktopOnly();
+    return invoke('aria2_pause_all');
+  },
+
+  resumeAll() {
+    desktopOnly();
+    return invoke('aria2_resume_all');
+  },
+
+  purgeCompleted() {
+    desktopOnly();
+    return invoke('aria2_purge_completed');
+  },
+
+  openDownloadDirectory() {
+    desktopOnly();
+    return invoke('aria2_open_download_directory');
+  },
+
   shutdown() {
     desktopOnly();
     return invoke('aria2_shutdown');

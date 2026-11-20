@@ -678,6 +678,40 @@ fn open_steam_install(app_id: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("Only HTTP/HTTPS URLs are allowed.".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the URL: {error}"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the URL: {error}"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open the URL: {error}"))
+    }
+}
+
+#[tauri::command]
 async fn open_game_folder(
     app_id: u32,
     steam_folder: Option<String>,
@@ -2051,6 +2085,7 @@ pub fn run() {
             check_installed_games,
             open_steam_install,
             open_game_folder,
+            open_external_url,
             create_game_desktop_shortcut,
             check_game_executable,
             get_lua_game_cards,
@@ -2085,6 +2120,10 @@ pub fn run() {
             aria2_engine::aria2_remove_download_result,
             aria2_engine::aria2_get_default_download_directory,
             aria2_engine::aria2_pick_download_folder,
+            aria2_engine::aria2_pause_all,
+            aria2_engine::aria2_resume_all,
+            aria2_engine::aria2_purge_completed,
+            aria2_engine::aria2_open_download_directory,
             aria2_engine::aria2_shutdown,
             storage::load_persistent_storage,
             storage::save_persistent_storage,
