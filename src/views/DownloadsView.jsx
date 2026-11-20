@@ -34,6 +34,7 @@ import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScroll
 import { typeClass } from '../components/ui/Button';
 import { aria2Engine } from '../lib/aria2';
 import { getDirectGames, removeDirectGame, saveDirectGame } from '../lib/directGames';
+import { DialogShell } from '../components/modals/DialogShell';
 
 const chartConfig = {
   network: {
@@ -163,10 +164,18 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const [speedHistory, setSpeedHistory] = useState(() => Array(30).fill(0));
   const [diskHistory, setDiskHistory] = useState(() => Array(30).fill(0));
   const [currentDiskSpeed, setCurrentDiskSpeed] = useState(0);
+  const [itemToDelete, setItemToDelete] = useState(null);
+  const [deleteFilesOnDisk, setDeleteFilesOnDisk] = useState(true);
   const peakSpeedRef = useRef(0);
   const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
   const pendingOverridesRef = useRef(new Map());
   const consecutiveEmptyCountRef = useRef(0);
+
+  const promptDeleteDownload = (item) => {
+    if (!item) return;
+    setDeleteFilesOnDisk(item.status !== 'complete');
+    setItemToDelete(item);
+  };
 
   useEffect(() => {
     const handleDirectUpdate = (e) => {
@@ -408,7 +417,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     }
   };
 
-  const handleCancelOrRemove = async (item) => {
+  const handleCancelOrRemove = async (item, deleteFiles = true) => {
     const gid = item.gid;
     const gidStr = String(gid);
     setActionPending((prev) => new Map(prev).set(gidStr, 'canceling'));
@@ -448,7 +457,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
     try {
       if (!item.isDirectSync) {
-        await aria2Engine.cancel(gid, true);
+        await aria2Engine.cancel(gid, deleteFiles);
         await aria2Engine.removeResult(gid);
       }
       await fetchDownloads();
@@ -635,37 +644,25 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className={`${typeClass('display')} text-white tracking-tight`}>Downloads</h1>
               {downloads.filter((d) => d.status === 'active').length > 0 && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-white">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">
                   <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                   {downloads.filter((d) => d.status === 'active').length} active
                 </span>
               )}
               {queuedItems.length > 0 && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-xs font-medium text-gray-300">
-                  {queuedItems.length} queued
+                <span className="text-xs font-normal text-gray-400">
+                  • {queuedItems.length} queued
                 </span>
               )}
               {completedItems.length > 0 && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-xs font-medium text-gray-400">
-                  {completedItems.length} finished
+                <span className="text-xs font-normal text-gray-400">
+                  • {completedItems.length} finished
                 </span>
               )}
             </div>
 
             {/* Quick Action Toolbar */}
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              {downloads.some((d) => d.status === 'active') && (
-                <button
-                  type="button"
-                  onClick={handlePauseAll}
-                  className="h-8 px-3 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-gray-300 hover:text-white flex items-center gap-1.5 text-xs font-medium transition-colors active:scale-95"
-                  title="Pause all downloads"
-                >
-                  <Pause size={13} />
-                  <span>Pause All</span>
-                </button>
-              )}
-
               {downloads.some((d) => d.status === 'paused' || d.status === 'waiting') && (
                 <button
                   type="button"
@@ -816,34 +813,35 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                             {isResolvingMetadata ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-gray-300 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-300 tracking-wider uppercase">
                                 <Radio size={11} className="text-gray-400 animate-pulse" />
-                                Resolving Metadata
+                                <span>Resolving Metadata</span>
                               </span>
                             ) : activeItem.status === 'active' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-white tracking-wider uppercase">
-                                <ArrowDownCircle size={11} className="text-gray-300" />
-                                Downloading
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white tracking-wider uppercase">
+                                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                                <span>Downloading</span>
                               </span>
                             ) : activeItem.status === 'error' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-red-300 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-300 tracking-wider uppercase">
                                 <AlertCircle size={11} />
-                                Interrupted
+                                <span>Interrupted</span>
                               </span>
                             ) : activeItem.status === 'paused' ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-gray-300 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-300 tracking-wider uppercase">
                                 <Pause size={11} className="text-gray-400" />
-                                Paused
+                                <span>Paused</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-[11px] font-semibold text-gray-400 tracking-wider uppercase">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-400 tracking-wider uppercase">
                                 <Clock size={11} />
-                                Queued
+                                <span>Queued</span>
                               </span>
                             )}
 
-                            {/* Protocol Badge */}
-                            <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] font-medium text-gray-400 uppercase tracking-wider">
+                            {/* Protocol */}
+                            <span className="text-gray-600 select-none">•</span>
+                            <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wider">
                               {isTorrent ? 'BitTorrent' : 'Direct CDN'}
                             </span>
 
@@ -942,13 +940,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               </button>
                             )}
 
-                            {/* Cancel button */}
+                            {/* Delete button with confirmation */}
                             <button
                               type="button"
-                              onClick={() => handleCancelOrRemove(activeItem)}
+                              onClick={() => promptDeleteDownload(activeItem)}
                               disabled={isPending}
                               className="h-8 w-8 border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 rounded-lg flex items-center justify-center transition-colors disabled:opacity-40"
-                              title="Cancel download"
+                              title="Delete download"
                             >
                               {pendingAction === 'canceling' ? (
                                 <Loader2 size={13} className="animate-spin text-gray-300" />
@@ -983,38 +981,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                           )}
                         </div>
 
-                        {/* Telemetry Bento Chips & Progress Bar */}
-                        <div className="flex flex-col gap-3 pt-1">
-                          {/* Bento Chips Grid */}
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
-                              <span className="text-[11px] text-gray-500 font-normal">Downloaded</span>
-                              <span className="text-white font-medium tabular-nums truncate">
-                                {isResolvingMetadata ? 'Resolving…' : `${formatBytes(completed)} / ${total > 0 ? formatBytes(total) : 'Unknown'}`}
-                              </span>
-                            </div>
-                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
-                              <span className="text-[11px] text-gray-500 font-normal">Remaining</span>
-                              <span className="text-gray-300 font-medium tabular-nums truncate">
-                                {isResolvingMetadata ? '—' : total > completed ? formatBytes(total - completed) : '0 B'}
-                              </span>
-                            </div>
-                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
-                              <span className="text-[11px] text-gray-500 font-normal">Progress</span>
-                              <span className="text-white font-medium tabular-nums">
-                                {isResolvingMetadata ? 'Handshake' : `${percent}%`}
-                              </span>
-                            </div>
-                            <div className="border border-white/5 bg-white/[0.02] rounded-lg p-2.5 flex flex-col gap-0.5">
-                              <span className="text-[11px] text-gray-500 font-normal">Time Left</span>
-                              <span className="text-gray-300 font-medium tabular-nums truncate">
-                                {isResolvingMetadata ? 'Resolving…' : etaText || 'Estimating…'}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Progress Bar */}
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                        {/* Clean Progress & Telemetry Section */}
+                        <div className="flex flex-col gap-2 pt-0.5">
+                          {/* Sleek Progress Track */}
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                             <div
                               className={`h-full transition-all duration-300 rounded-full ${
                                 activeItem.status === 'error'
@@ -1027,6 +997,31 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               }`}
                               style={{ width: isResolvingMetadata ? '100%' : `${percent}%` }}
                             />
+                          </div>
+
+                          {/* Detail Telemetry Line directly underneath track */}
+                          <div className="flex items-center justify-between gap-4 text-xs font-normal text-gray-400">
+                            <div className="flex items-center gap-2 truncate min-w-0">
+                              <span className="tabular-nums font-medium text-gray-300">
+                                {isResolvingMetadata
+                                  ? 'Resolving metadata from peers…'
+                                  : `${formatBytes(completed)} of ${total > 0 ? formatBytes(total) : 'Unknown size'} (${percent}%)`}
+                              </span>
+                              {!isResolvingMetadata && total > completed && (
+                                <>
+                                  <span className="text-gray-600 select-none">•</span>
+                                  <span className="tabular-nums">
+                                    {formatBytes(total - completed)} remaining
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            {etaText && (
+                              <span className="tabular-nums text-gray-400 shrink-0">
+                                {etaText}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </>
@@ -1178,10 +1173,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                             <button
                               type="button"
-                              onClick={() => handleCancelOrRemove(item)}
+                              onClick={() => promptDeleteDownload(item)}
                               disabled={isItemPending}
                               className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-40"
-                              title="Cancel / Remove"
+                              title="Delete download"
                             >
                               {itemPendingAction === 'canceling' ? (
                                 <Loader2 size={12} className="animate-spin" />
@@ -1258,9 +1253,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             )}
                             <button
                               type="button"
-                              onClick={() => handleCancelOrRemove(item)}
+                              onClick={() => promptDeleteDownload(item)}
                               className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors"
-                              title="Dismiss from list"
+                              title="Delete download"
                             >
                               <Trash2 size={13} />
                             </button>
@@ -1292,6 +1287,63 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         thumbRef={overlayScrollbar.thumbRef}
         onThumbPointerDown={overlayScrollbar.onThumbPointerDown}
       />
+
+      {/* Delete Confirmation Dialog */}
+      <DialogShell
+        open={Boolean(itemToDelete)}
+        onDismiss={() => setItemToDelete(null)}
+        labelledBy="confirm-delete-title"
+        describedBy="confirm-delete-description"
+      >
+        <h2 id="confirm-delete-title" className="text-lg font-semibold leading-snug tracking-tight text-white">
+          {itemToDelete?.status === 'complete' ? 'Remove completed download?' : 'Cancel and delete download?'}
+        </h2>
+        <p id="confirm-delete-description" className="mt-2 text-xs leading-relaxed text-gray-300">
+          {itemToDelete?.status === 'complete'
+            ? `Remove “${getDownloadName(itemToDelete, directGames)}” from your download history?`
+            : `Are you sure you want to stop and delete “${getDownloadName(itemToDelete, directGames)}”?`}
+        </p>
+
+        <label className="mt-4 flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={deleteFilesOnDisk}
+            onChange={(e) => setDeleteFilesOnDisk(e.target.checked)}
+            className="rounded border-white/20 bg-white/5 text-red-500 focus:ring-0 focus:ring-offset-0"
+          />
+          <span>
+            {itemToDelete?.status === 'complete'
+              ? 'Also delete game files from disk'
+              : 'Also delete downloaded files from disk'}
+          </span>
+        </label>
+
+        <div className="mt-6 flex justify-end gap-2.5">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setItemToDelete(null)}
+            className="h-8 rounded-md px-3 text-xs font-semibold text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const target = itemToDelete;
+              const shouldDelete = deleteFilesOnDisk;
+              setItemToDelete(null);
+              if (target) {
+                await handleCancelOrRemove(target, shouldDelete);
+              }
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-red-500/20 bg-red-500/15 px-3.5 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/25"
+          >
+            <Trash2 size={13} />
+            <span>Delete</span>
+          </button>
+        </div>
+      </DialogShell>
     </div>
   );
 };
