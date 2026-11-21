@@ -268,7 +268,7 @@ export const SettingsView = ({
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
               <SettingRow
                 title="Steam download &amp; manifest cache"
-                description="Flushes temporary downloading manifests, chunk staging folders, stalled 0 B states, and invalid game configurations across all configured Steam libraries to fix stuck downloads."
+                description="Flushes temporary downloading manifests, chunk staging folders, and invalid game configurations across all configured Steam libraries to fix stuck downloads."
               >
                 <div className="flex flex-col items-end gap-1.5 sm:w-auto">
                   <button
