@@ -266,12 +266,32 @@ export const SettingsView = ({
           <section aria-labelledby="cache-heading" className="mb-6">
             <h2 id="cache-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Cache &amp; storage</h2>
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+              <SettingRow
+                title="Steam download &amp; manifest cache"
+                description="Flushes temporary downloading manifests, chunk staging folders, stalled 0 B states, and invalid game configurations across all configured Steam libraries to fix stuck downloads."
+              >
+                <div className="flex flex-col items-end gap-1.5 sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={Boolean(clearSteamCacheState)}
+                    onClick={handleClearSteamCache}
+                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {clearSteamCacheState === 'clearing' ? 'Clearing…' : 'Clear download cache'}
+                  </button>
+                  {clearSteamCacheMessage && (
+                    <p role="status" className={`text-xs ${clearSteamCacheMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                      {clearSteamCacheMessage.text}
+                    </p>
+                  )}
+                </div>
+              </SettingRow>
               <SettingRow title="Downloaded game images" description="Remove the local covers and headers DeadSteam saved for your library and search cards. Images download again when needed.">
                 <button
                   type="button"
                   disabled={Boolean(cacheAction)}
                   onClick={() => runCacheAction('artwork', onClearArtworkCache)}
-                  className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                  className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
                 >
                   {cacheAction === 'artwork' ? 'Clearing…' : 'Clear downloaded images'}
                 </button>
@@ -281,7 +301,7 @@ export const SettingsView = ({
                   type="button"
                   disabled={Boolean(cacheAction)}
                   onClick={() => runCacheAction('webview', onClearWebviewCache)}
-                  className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                  className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
                 >
                   {cacheAction === 'webview' ? 'Clearing…' : 'Clear WebView cache'}
                 </button>

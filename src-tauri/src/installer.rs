@@ -514,6 +514,20 @@ fn collect_and_validate_candidates(
         ));
     }
 
+    // Verify that the lua manifest is not a dummy/empty placeholder
+    // (e.g. steamtoolsapp dummy fallback with only 0000...0000 key and no depots)
+    if let Some(lua_paths) = by_filename.get(&required_lua_name) {
+        if let Some(first_lua_path) = lua_paths.first() {
+            if let Ok(content) = fs::read_to_string(first_lua_path) {
+                if is_dummy_or_empty_lua(&content) {
+                    return Err(format!(
+                        "Steam manifest repository does not have valid game depots for App ID {app_id} (only returned empty dummy placeholder). Please use Direct Download or Repack instead."
+                    ));
+                }
+            }
+        }
+    }
+
     let mut resolved_candidates = Vec::new();
 
     for (name_lower, paths) in by_filename {
@@ -698,6 +712,24 @@ pub fn clean_stale_appmanifest(steam_root: &Path, app_id: u32) -> usize {
     removed
 }
 
+pub fn is_dummy_or_empty_lua(content: &str) -> bool {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let has_dummy_key = lower.contains("0000000000000000000000000000000000000000000000000000000000000000");
+    let has_manifest = lower.contains("setmanifestid");
+    let addappid_count = lower.matches("addappid").count();
+
+    // If it only has the dummy 000...000 key and no manifests and at most 1 addappid, it's a fake dummy placeholder
+    if has_dummy_key && !has_manifest && addappid_count <= 1 {
+        return true;
+    }
+
+    false
+}
+
 pub fn ensure_opensteamtool_manifest_config(steam_root: &Path) -> Result<(), String> {
     if !steam_root.is_dir() {
         return Ok(());
@@ -856,6 +888,8 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     let mut items_cleared = 0usize;
     let mut bytes_cleared = 0u64;
     let mut libraries_count = 0usize;
+    let mut stalled_manifests_cleared = 0usize;
+    let mut dummy_configs_cleared = 0usize;
 
     let roots = library_roots(steam_root);
     for root in &roots {
@@ -891,11 +925,12 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
             }
         }
 
-        // 3. Clear temporary patch / download artifacts directly in steamapps
+        // 3. Clear temporary patch / download artifacts directly in steamapps & stalled 0B manifests
         if let Ok(entries) = fs::read_dir(&steamapps) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() {
+                    let file_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
                         let ext_lower = ext.to_lowercase();
                         if ext_lower == "patch" || ext_lower == "download" || ext_lower == "staged" {
@@ -903,6 +938,23 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
                             if fs::remove_file(&path).is_ok() {
                                 items_cleared += 1;
                                 bytes_cleared += size;
+                            }
+                        }
+                    }
+
+                    // Remove stalled / incomplete appmanifest_*.acf files (StateFlags != 4)
+                    if file_name.starts_with("appmanifest_") && file_name.ends_with(".acf") {
+                        if let Ok(acf_content) = fs::read_to_string(&path) {
+                            let is_fully_installed = acf_content.contains("\"StateFlags\"\t\t\"4\"")
+                                || acf_content.contains("\"StateFlags\" \"4\"")
+                                || acf_content.contains("\"StateFlags\"\t\"4\"");
+                            if !is_fully_installed {
+                                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                                if fs::remove_file(&path).is_ok() {
+                                    items_cleared += 1;
+                                    stalled_manifests_cleared += 1;
+                                    bytes_cleared += size;
+                                }
                             }
                         }
                     }
@@ -937,10 +989,53 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
         }
     }
 
+    // 6. Clean up dummy / invalid .lua files in config/stplug-in and config/lua that cause "invalid configuration"
+    let config_dirs = [
+        steam_root.join("config").join("stplug-in"),
+        steam_root.join("config").join("lua"),
+    ];
+    for dir in &config_dirs {
+        if dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if name.ends_with(".lua") && name != "manifest.lua" {
+                            if let Ok(lua_content) = fs::read_to_string(&path) {
+                                if is_dummy_or_empty_lua(&lua_content) {
+                                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                                    if fs::remove_file(&path).is_ok() {
+                                        items_cleared += 1;
+                                        dummy_configs_cleared += 1;
+                                        bytes_cleared += size;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let formatted_bytes = format_cache_bytes(bytes_cleared);
+    let mut details = Vec::new();
+    if stalled_manifests_cleared > 0 {
+        details.push(format!("{stalled_manifests_cleared} stalled 0 B manifest(s)"));
+    }
+    if dummy_configs_cleared > 0 {
+        details.push(format!("{dummy_configs_cleared} invalid configuration(s)"));
+    }
+    let extra_details = if details.is_empty() {
+        String::new()
+    } else {
+        format!(" (including {})", details.join(" and "))
+    };
+
     let message = if items_cleared > 0 {
         format!(
-            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s)."
+            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s){extra_details}."
         )
     } else {
         format!(
@@ -2794,6 +2889,24 @@ mod tests {
         fs::write(steamapps.join("corrupted.patch"), b"patch file").unwrap();
         fs::write(httpcache.join("http_cdn_cache.dat"), b"cdn cache").unwrap();
 
+        // Stalled ACF (StateFlags = 1026 -> downloading/stalled)
+        let stale_acf = steamapps.join("appmanifest_123.acf");
+        fs::write(&stale_acf, "\"AppState\"\n{\n\t\"appid\"\t\"123\"\n\t\"StateFlags\"\t\"1026\"\n}\n").unwrap();
+
+        // Fully installed ACF (StateFlags = 4)
+        let good_acf = steamapps.join("appmanifest_456.acf");
+        fs::write(&good_acf, "\"AppState\"\n{\n\t\"appid\"\t\"456\"\n\t\"StateFlags\"\t\"4\"\n}\n").unwrap();
+
+        // Dummy LUA with 000...000 key (invalid configuration)
+        let stplugin_dir = steam_dir.join("config").join("stplug-in");
+        fs::create_dir_all(&stplugin_dir).unwrap();
+        let dummy_lua = stplugin_dir.join("4704690.lua");
+        fs::write(&dummy_lua, b"addappid(4704690, 1, \"0000000000000000000000000000000000000000000000000000000000000000\")\n").unwrap();
+
+        // Valid LUA with real key & manifest
+        let valid_lua = stplugin_dir.join("1966720.lua");
+        fs::write(&valid_lua, b"addappid(1966720)\nsetmanifestid(1966721, \"4861510547912001926\")\n").unwrap();
+
         // Critical safety: common files and depot manifests must be preserved!
         let game_exe = common.join("game.exe");
         let manifest = depotcache.join("480_12345.manifest");
@@ -2802,7 +2915,7 @@ mod tests {
 
         let receipt = clear_steam_download_cache_core(&steam_dir);
         assert!(receipt.success);
-        assert!(receipt.items_cleared >= 4);
+        assert!(receipt.items_cleared >= 6);
         assert!(receipt.bytes_cleared > 0);
 
         // Downloading & temp items cleared
@@ -2810,8 +2923,12 @@ mod tests {
         assert!(!temp.join("staging.tmp").exists());
         assert!(!steamapps.join("corrupted.patch").exists());
         assert!(!httpcache.join("http_cdn_cache.dat").exists());
+        assert!(!stale_acf.exists());
+        assert!(!dummy_lua.exists());
 
-        // Game files and depot manifests preserved
+        // Good files preserved
+        assert!(good_acf.is_file());
+        assert!(valid_lua.is_file());
         assert!(game_exe.is_file());
         assert_eq!(fs::read(&game_exe).unwrap(), b"game executable");
         assert!(manifest.is_file());
