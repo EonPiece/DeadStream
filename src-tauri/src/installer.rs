@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -981,7 +981,7 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     let formatted_bytes = format_cache_bytes(bytes_cleared);
     let message = if items_cleared > 0 {
         format!(
-            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s). Steam will restart with -cleardownloadcache to recalculate all game sizes cleanly."
+            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s). Steam download cache flush triggered."
         )
     } else {
         format!(
@@ -1004,14 +1004,84 @@ pub fn clear_steam_download_cache_impl(
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
     let was_running = is_steam_running();
     if was_running {
-        try_close_steam(&steam_root);
-        std::thread::sleep(Duration::from_millis(600));
-    }
-    let receipt = clear_steam_download_cache_core(&steam_root);
-    if was_running {
+        // If Steam is running, trigger Steam's native flushconfig directly
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args(["/c", "start", "steam://flushconfig"])
+                .spawn();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("xdg-open")
+                .arg("steam://flushconfig")
+                .spawn();
+        }
+    } else {
         try_launch_steam(&steam_root);
     }
+    let receipt = clear_steam_download_cache_core(&steam_root);
     Ok(receipt)
+}
+
+pub fn parse_vdf_depot_keys(content: &str, keys: &mut BTreeMap<String, String>) {
+    let mut current_depot: Option<String> = None;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('"') {
+            let tokens: Vec<&str> = trimmed
+                .split('"')
+                .enumerate()
+                .filter_map(|(i, s)| if i % 2 == 1 { Some(s) } else { None })
+                .collect();
+            if tokens.len() == 1 {
+                let first = tokens[0];
+                if first != "depots" && first.chars().all(|c| c.is_ascii_digit()) {
+                    current_depot = Some(first.to_string());
+                }
+            } else if tokens.len() >= 2 {
+                if tokens[0].eq_ignore_ascii_case("DecryptionKey") {
+                    if let Some(depot_id) = current_depot.take() {
+                        let key = tokens[1].to_string();
+                        let is_dummy = key.starts_with("0000000000000000000000000000000000000000000000000000000000000000");
+                        if !is_dummy || !keys.contains_key(&depot_id) {
+                            keys.insert(depot_id, key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn merge_key_vdf_files(dest_path: &Path, incoming_path: &Path) -> Result<(), String> {
+    let mut keys: BTreeMap<String, String> = BTreeMap::new();
+
+    if dest_path.is_file() {
+        if let Ok(content) = fs::read_to_string(dest_path) {
+            parse_vdf_depot_keys(&content, &mut keys);
+        }
+    }
+
+    if incoming_path.is_file() {
+        if let Ok(content) = fs::read_to_string(incoming_path) {
+            parse_vdf_depot_keys(&content, &mut keys);
+        }
+    }
+
+    let mut output = String::from("\"depots\"\n{\n");
+    for (depot_id, key) in keys {
+        output.push_str(&format!(
+            "    \"{depot_id}\"\n    {{\n        \"DecryptionKey\" \"{key}\"\n    }}\n"
+        ));
+    }
+    output.push_str("}\n");
+
+    if let Some(parent) = dest_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(dest_path, output).map_err(|e| format!("Failed to write merged key.vdf: {e}"))?;
+    Ok(())
 }
 
 pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBuf]) -> usize {
@@ -1020,6 +1090,18 @@ pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBu
     let mut synced_count = 0;
 
     let _ = fs::create_dir_all(&root_depotcache);
+
+    // Synchronize and merge key.vdf between config/stplug-in and config/lua
+    let st_key = steam_root.join("config").join("stplug-in").join("key.vdf");
+    let lua_key = steam_root.join("config").join("lua").join("key.vdf");
+    if st_key.is_file() && lua_key.is_file() {
+        let _ = merge_key_vdf_files(&st_key, &lua_key);
+        let _ = fs::copy(&st_key, &lua_key);
+    } else if st_key.is_file() && !lua_key.is_file() {
+        let _ = fs::copy(&st_key, &lua_key);
+    } else if !st_key.is_file() && lua_key.is_file() {
+        let _ = fs::copy(&lua_key, &st_key);
+    }
 
     // 1. Gather all manifests in config/depotcache and mirror to root depotcache
     if let Ok(entries) = fs::read_dir(&config_depotcache) {
@@ -1083,6 +1165,7 @@ fn execute_transactional_install(
     temp_dir: &Path,
 ) -> Result<TransactionResult, String> {
     let mut targets = Vec::new();
+    let mut key_vdf_sources = Vec::new();
     let mut lua_count = 0;
     let mut manifest_count = 0;
     let all_roots = library_roots(steam_root);
@@ -1127,15 +1210,12 @@ fn execute_transactional_install(
             }
             manifest_count += 1;
         } else if candidate.filename.eq_ignore_ascii_case("key.vdf") {
-            // SteamTools decryption keys file is stored in stplug-in
-            targets.push(CopyTarget {
-                src: candidate.abs_path.clone(),
-                dest: stplugin_dir.join("key.vdf"),
-            });
+            // Collect key.vdf for non-destructive key merging (never overwrite entire dictionary!)
+            key_vdf_sources.push(candidate.abs_path.clone());
         }
     }
 
-    if targets.is_empty() {
+    if targets.is_empty() && key_vdf_sources.is_empty() {
         return Ok(TransactionResult {
             lua_count: 0,
             manifest_count: 0,
@@ -1238,6 +1318,14 @@ fn execute_transactional_install(
 
     // Success: clean up temporary rollback dir
     let _ = fs::remove_dir_all(&rollback_dir);
+
+    // Merge incoming key.vdf files safely without wiping existing decryption keys
+    for key_src in &key_vdf_sources {
+        let st_dest = stplugin_dir.join("key.vdf");
+        let lua_dest = lua_dir.join("key.vdf");
+        let _ = merge_key_vdf_files(&st_dest, key_src);
+        let _ = merge_key_vdf_files(&lua_dest, key_src);
+    }
 
     Ok(TransactionResult {
         lua_count,
@@ -1550,7 +1638,7 @@ pub fn try_launch_steam(steam_root: &Path) {
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
             let _ = std::process::Command::new(&steam_exe)
-                .arg("-cleardownloadcache")
+                .arg("-flushconfig")
                 .spawn();
         }
     }
@@ -1558,7 +1646,7 @@ pub fn try_launch_steam(steam_root: &Path) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = std::process::Command::new("steam")
-            .arg("-cleardownloadcache")
+            .arg("-flushconfig")
             .spawn();
     }
 }
@@ -2988,6 +3076,43 @@ mod tests {
         let removed_good = clean_stale_appmanifest(&steam_dir, 456);
         assert_eq!(removed_good, 0);
         assert!(good_acf.exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_merge_key_vdf_files_preserves_existing_keys() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_merge_keys_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let dest = temp_dir.join("dest_key.vdf");
+        let incoming = temp_dir.join("incoming_key.vdf");
+
+        // Existing key.vdf with valid game depot keys
+        fs::write(
+            &dest,
+            "\"depots\"\n{\n    \"1091501\"\n    {\n        \"DecryptionKey\" \"aabbcc112233\"\n    }\n}\n",
+        )
+        .unwrap();
+
+        // Incoming key.vdf with a new key and a dummy zero key for 1091501
+        fs::write(
+            &incoming,
+            "\"depots\"\n{\n    \"1091501\"\n    {\n        \"DecryptionKey\" \"0000000000000000000000000000000000000000000000000000000000000000\"\n    }\n    \"228988\"\n    {\n        \"DecryptionKey\" \"445566778899\"\n    }\n}\n",
+        )
+        .unwrap();
+
+        merge_key_vdf_files(&dest, &incoming).unwrap();
+
+        let result = fs::read_to_string(&dest).unwrap();
+        let mut keys = BTreeMap::new();
+        parse_vdf_depot_keys(&result, &mut keys);
+
+        // Crucial: 1091501 MUST keep its real key and NOT be overwritten with zeros!
+        assert_eq!(keys.get("1091501").unwrap(), "aabbcc112233");
+        // New key 228988 was merged
+        assert_eq!(keys.get("228988").unwrap(), "445566778899");
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
