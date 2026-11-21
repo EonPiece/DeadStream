@@ -39,7 +39,7 @@ import { DialogShell } from '../components/modals/DialogShell';
 const chartConfig = {
   network: {
     label: "Network",
-    color: "#38bdf8",
+    color: "#3b82f6",
   },
   disk: {
     label: "Disk",
@@ -687,9 +687,9 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
-                  {/* Network legend (Cyan/Blue) */}
+                  {/* Network legend (Blue) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                     <span className="text-gray-400 font-normal">Network:</span>
                     <span className="font-semibold text-white tabular-nums">
                       {formatSpeed(totalDownloadSpeed)}
@@ -698,7 +698,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
                   {/* Disk legend (Green) */}
                   <div className="flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                     <span className="text-gray-400 font-normal">Disk:</span>
                     <span className="font-semibold text-gray-300 tabular-nums">
                       {formatSpeed(currentDiskSpeed)}
@@ -741,8 +741,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                     />
                     <defs>
                       <linearGradient id="fillNetwork" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.0} />
                       </linearGradient>
                       <linearGradient id="fillDisk" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
@@ -761,7 +761,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                       dataKey="network"
                       type="natural"
                       fill="url(#fillNetwork)"
-                      stroke="#38bdf8"
+                      stroke="#3b82f6"
                       strokeWidth={1.5}
                       isAnimationActive={false}
                     />
