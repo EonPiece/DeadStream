@@ -681,13 +681,39 @@ pub fn purge_staging_cache_for_app(steam_root: &Path, app_id: u32) -> usize {
 pub fn clean_stale_appmanifest(steam_root: &Path, app_id: u32) -> usize {
     let mut removed = 0;
     for root in library_roots(steam_root) {
-        let acf_path = root.join("steamapps").join(format!("appmanifest_{app_id}.acf"));
+        let steamapps = root.join("steamapps");
+        let acf_path = steamapps.join(format!("appmanifest_{app_id}.acf"));
         if acf_path.is_file() {
             if let Ok(acf_content) = fs::read_to_string(&acf_path) {
                 let is_fully_installed = acf_content.contains("\"StateFlags\"\t\t\"4\"")
                     || acf_content.contains("\"StateFlags\" \"4\"")
                     || acf_content.contains("\"StateFlags\"\t\"4\"");
-                if !is_fully_installed {
+                if is_fully_installed {
+                    continue;
+                }
+
+                // Check if installdir exists and has actual content
+                let mut has_common_files = false;
+                for line in acf_content.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("\"installdir\"") {
+                        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                        if let Some(folder_name) = parts.last() {
+                            let clean_name = folder_name.trim_matches('"');
+                            let game_common = steamapps.join("common").join(clean_name);
+                            if game_common.is_dir() {
+                                if let Ok(entries) = fs::read_dir(&game_common) {
+                                    if entries.flatten().next().is_some() {
+                                        has_common_files = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Only remove if it has NO installed game files in common
+                if !has_common_files {
                     if fs::remove_file(&acf_path).is_ok() {
                         removed += 1;
                     }
@@ -922,7 +948,6 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() {
-                    let file_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                     if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
                         let ext_lower = ext.to_lowercase();
                         if ext_lower == "patch" || ext_lower == "download" || ext_lower == "staged" {
@@ -933,48 +958,12 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
                             }
                         }
                     }
-
-                    // Only remove completely empty (0-byte corrupted) appmanifest files if any exist.
-                    // All valid appmanifest files (size > 0) MUST be preserved so Steam knows the true game sizes!
-                    if file_name.starts_with("appmanifest_") && file_name.ends_with(".acf") {
-                        if let Ok(meta) = entry.metadata() {
-                            if meta.len() == 0 {
-                                if fs::remove_file(&path).is_ok() {
-                                    items_cleared += 1;
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
     }
 
-    // 5. Clear <steam_root>/appcache/httpcache/*
-    let httpcache_dir = steam_root.join("appcache").join("httpcache");
-    if httpcache_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&httpcache_dir) {
-            for entry in entries.flatten() {
-                let (count, bytes) = recursive_remove_and_count(&entry.path());
-                items_cleared += count;
-                bytes_cleared += bytes;
-            }
-        }
-    }
-
-    // 6. Clear <steam_root>/config/htmlcache/*
-    let htmlcache_dir = steam_root.join("config").join("htmlcache");
-    if htmlcache_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&htmlcache_dir) {
-            for entry in entries.flatten() {
-                let (count, bytes) = recursive_remove_and_count(&entry.path());
-                items_cleared += count;
-                bytes_cleared += bytes;
-            }
-        }
-    }
-
-    // 7. Clear <steam_root>/package/tmp/*
+    // 5. Clear <steam_root>/package/tmp/*
     let package_tmp = steam_root.join("package").join("tmp");
     if package_tmp.is_dir() {
         if let Ok(entries) = fs::read_dir(&package_tmp) {
@@ -986,10 +975,13 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
         }
     }
 
+    // Automatically synchronize depotcache manifests so Steam can always resolve game depot sizes
+    auto_sync_depotcache_manifests(steam_root, &roots);
+
     let formatted_bytes = format_cache_bytes(bytes_cleared);
     let message = if items_cleared > 0 {
         format!(
-            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s). All installed game manifests and licenses were safely preserved."
+            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s). Steam will restart with -cleardownloadcache to recalculate all game sizes cleanly."
         )
     } else {
         format!(
@@ -1493,15 +1485,29 @@ pub fn try_close_steam(steam_root: &Path) {
                 .arg("-shutdown")
                 .output();
         }
-        let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "steam.exe"])
-            .output();
-        std::thread::sleep(Duration::from_millis(500));
+
+        // Wait up to 5 seconds for Steam and its web helpers to exit gracefully
+        let start = std::time::Instant::now();
+        while is_steam_running() && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+
+        // If any steam or webhelper process is still lingering after 5 seconds, force terminate them
+        if is_steam_running() {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "steam.exe", "/T"])
+                .output();
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "steamwebhelper.exe", "/T"])
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
         let _ = std::process::Command::new("pkill").arg("steam").output();
+        std::thread::sleep(std::time::Duration::from_millis(500));
     }
 }
 
@@ -1513,7 +1519,18 @@ pub fn is_steam_running() -> bool {
             .output()
         {
             let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-            return text.contains("steam.exe");
+            if text.contains("steam.exe") {
+                return true;
+            }
+        }
+        if let Ok(output) = std::process::Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq steamwebhelper.exe", "/NH"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+            if text.contains("steamwebhelper.exe") {
+                return true;
+            }
         }
         false
     }
@@ -1532,13 +1549,17 @@ pub fn try_launch_steam(steam_root: &Path) {
     {
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
-            let _ = std::process::Command::new(&steam_exe).spawn();
+            let _ = std::process::Command::new(&steam_exe)
+                .arg("-cleardownloadcache")
+                .spawn();
         }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = std::process::Command::new("steam").spawn();
+        let _ = std::process::Command::new("steam")
+            .arg("-cleardownloadcache")
+            .spawn();
     }
 }
 
@@ -2226,20 +2247,8 @@ pub fn repair_steam_download_cache_impl(
         }
     }
 
-    // 4. Check for stalled download state in appmanifest_<app_id>.acf
-    for root in &all_roots {
-        let acf_path = root.join("steamapps").join(format!("appmanifest_{app_id}.acf"));
-        if acf_path.is_file() {
-            if let Ok(acf_content) = fs::read_to_string(&acf_path) {
-                let is_fully_installed = acf_content.contains("\"StateFlags\"\t\t\"4\"")
-                    || acf_content.contains("\"StateFlags\" \"4\"")
-                    || acf_content.contains("\"StateFlags\"\t\"4\"");
-                if !is_fully_installed {
-                    let _ = fs::remove_file(&acf_path);
-                }
-            }
-        }
-    }
+    // 4. Safely check for stalled download state in appmanifest_<app_id>.acf
+    let _ = clean_stale_appmanifest(&steam_root, app_id);
 
     // 5. Purge any colliding hook DLLs that poison Steam memory hooks
     let removed_collisions = purge_colliding_steam_dlls(&steam_root);
@@ -2917,19 +2926,18 @@ mod tests {
 
         let receipt = clear_steam_download_cache_core(&steam_dir);
         assert!(receipt.success);
-        assert!(receipt.items_cleared >= 5);
+        assert!(receipt.items_cleared >= 3);
         assert!(receipt.bytes_cleared > 0);
 
         // Downloading & temp items cleared
         assert!(!downloading.join("chunk_data.bin").exists());
         assert!(!temp.join("staging.tmp").exists());
         assert!(!steamapps.join("corrupted.patch").exists());
-        assert!(!httpcache.join("http_cdn_cache.dat").exists());
-        assert!(!zero_byte_acf.exists());
 
         // Good files, ACFs, and LUAs preserved
         assert!(stale_acf.is_file());
         assert!(good_acf.is_file());
+        assert!(zero_byte_acf.is_file());
         assert!(dummy_lua.is_file());
         assert!(valid_lua.is_file());
         assert!(game_exe.is_file());
