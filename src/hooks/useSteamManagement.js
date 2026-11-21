@@ -395,9 +395,13 @@ export function useSteamManagement({
       throw new Error('Steam download cache clearing is only available in the desktop app.');
     }
     const effectiveFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
-    return await invoke('clear_steam_download_cache', {
-      steamFolder: effectiveFolder,
-    });
+    try {
+      return await invoke('clear_steam_download_cache', {
+        steamFolder: effectiveFolder,
+      });
+    } finally {
+      setSteamScanRequest((request) => request + 1);
+    }
   }, [customSteamFolder, steamSnapshot]);
 
   const removeSteamGame = useCallback(async (appId, { preserveArtwork = false, keepLua = true } = {}) => {
