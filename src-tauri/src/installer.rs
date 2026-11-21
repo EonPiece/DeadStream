@@ -161,7 +161,7 @@ pub fn get_configured_repositories_list() -> Vec<String> {
         Mutex::new(vec![
             format!("{}/api/generate?id={{app_id}}", DEFAULT_BACKEND_API_URL),
             "https://steamtoolsapp.com/api/files/{app_id}/zip".to_string(),
-            "SteamAutoCrack/ManifestHub".to_string(),
+            "steamtoolsapp/ManifestHub".to_string(),
         ])
     });
     repo_lock
@@ -171,7 +171,7 @@ pub fn get_configured_repositories_list() -> Vec<String> {
             vec![
                 format!("{}/api/generate?id={{app_id}}", DEFAULT_BACKEND_API_URL),
                 "https://steamtoolsapp.com/api/files/{app_id}/zip".to_string(),
-                "SteamAutoCrack/ManifestHub".to_string(),
+                "steamtoolsapp/ManifestHub".to_string(),
             ]
         })
 }
@@ -2398,12 +2398,12 @@ mod tests {
             "https://steamtoolsapp.com/api/files/1173370/zip"
         );
         assert_eq!(
-            build_zip_url("SteamAutoCrack/ManifestHub", 1173370),
-            "https://github.com/SteamAutoCrack/ManifestHub/archive/refs/heads/1173370.zip"
+            build_zip_url("steamtoolsapp/ManifestHub", 1173370),
+            "https://github.com/steamtoolsapp/ManifestHub/archive/refs/heads/1173370.zip"
         );
         assert_eq!(
-            build_zip_url("https://github.com/SteamAutoCrack/ManifestHub", 1173370),
-            "https://github.com/SteamAutoCrack/ManifestHub/archive/refs/heads/1173370.zip"
+            build_zip_url("https://github.com/steamtoolsapp/ManifestHub", 1173370),
+            "https://github.com/steamtoolsapp/ManifestHub/archive/refs/heads/1173370.zip"
         );
     }
 

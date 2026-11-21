@@ -370,34 +370,13 @@ export const SettingsView = ({
                     type="button"
                     disabled={Boolean(toolsActionState)}
                     onClick={handleReinstallTools}
-                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
                   >
                     {toolsActionState === 'reinstalling' ? 'Reinstalling…' : 'Reinstall'}
                   </button>
                   {toolsMessage && (
                     <p role="status" className={`text-xs ${toolsMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
                       {toolsMessage.text}
-                    </p>
-                  )}
-                </div>
-              </SettingRow>
-
-              <SettingRow
-                title="Clear Steam download cache"
-                description="Flushes temporary downloading manifests, chunk staging folders, and appcache data across all configured Steam libraries to resolve stuck or corrupted downloads."
-              >
-                <div className="flex flex-col items-end gap-1.5 sm:w-auto">
-                  <button
-                    type="button"
-                    disabled={Boolean(clearSteamCacheState)}
-                    onClick={handleClearSteamCache}
-                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
-                  >
-                    {clearSteamCacheState === 'clearing' ? 'Clearing…' : 'Clear cache'}
-                  </button>
-                  {clearSteamCacheMessage && (
-                    <p role="status" className={`text-xs ${clearSteamCacheMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
-                      {clearSteamCacheMessage.text}
                     </p>
                   )}
                 </div>
