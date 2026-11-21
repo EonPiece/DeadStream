@@ -62,16 +62,21 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
   return steamArtworkCache;
 };
 
+ let steamArtworkSaveTimer = null;
  const saveSteamArtworkCache = () => {
-  try {
-    const recent = Object.entries(getSteamArtworkCache())
-      .sort(([, left], [, right]) => Number(right?.cachedAt) - Number(left?.cachedAt))
-      .slice(0, STEAM_ARTWORK_CACHE_LIMIT);
-    steamArtworkCache = Object.fromEntries(recent);
-    window.localStorage.setItem(STEAM_ARTWORK_CACHE_KEY, JSON.stringify(steamArtworkCache));
-  } catch {
-    // The direct Steam image URLs and WebView cache still work if storage is unavailable.
-  }
+  if (steamArtworkSaveTimer) return;
+  steamArtworkSaveTimer = setTimeout(() => {
+    steamArtworkSaveTimer = null;
+    try {
+      const recent = Object.entries(getSteamArtworkCache())
+        .sort(([, left], [, right]) => Number(right?.cachedAt) - Number(left?.cachedAt))
+        .slice(0, STEAM_ARTWORK_CACHE_LIMIT);
+      steamArtworkCache = Object.fromEntries(recent);
+      window.localStorage.setItem(STEAM_ARTWORK_CACHE_KEY, JSON.stringify(steamArtworkCache));
+    } catch {
+      // The direct Steam image URLs and WebView cache still work if storage is unavailable.
+    }
+  }, 300);
 };
 
  const isFreshSteamArtwork = (entry) => Number(entry?.expiresAt) > Date.now();

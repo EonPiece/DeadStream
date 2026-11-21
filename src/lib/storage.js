@@ -26,8 +26,12 @@ export function getLocalDeadSteamEntries() {
   return entries;
 }
 
+let pendingStorageTimer = null;
+const pendingStorageQueue = new Map();
+
 /**
  * Asynchronously save a single key-value pair to the Rust file store (<app_data>/storage.json)
+ * Updates localStorage synchronously for instant UI access and debounces disk persistence.
  */
 export function setStorageItem(key, value) {
   try {
@@ -35,10 +39,19 @@ export function setStorageItem(key, value) {
   } catch {}
 
   if (window.__TAURI_INTERNALS__) {
-    invoke('set_persistent_storage_item', {
-      key: String(key),
-      value: String(value),
-    }).catch(() => {});
+    pendingStorageQueue.set(String(key), String(value));
+    if (!pendingStorageTimer) {
+      pendingStorageTimer = setTimeout(() => {
+        pendingStorageTimer = null;
+        for (const [k, v] of pendingStorageQueue.entries()) {
+          invoke('set_persistent_storage_item', {
+            key: k,
+            value: v,
+          }).catch(() => {});
+        }
+        pendingStorageQueue.clear();
+      }, 150);
+    }
   }
 }
 

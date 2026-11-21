@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, lazy, Suspense } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
@@ -6,15 +6,22 @@ import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
 import { SearchView } from '../views/SearchView';
 import { HomeView } from '../views/HomeView';
 import { SidebarNavigation } from '../components/sidebar/SidebarNavigation';
-import { DownloadsView } from '../views/DownloadsView';
 import { LibraryView } from '../views/LibraryView';
-import { SettingsView } from '../views/SettingsView';
 import { SidebarSettingsButton } from '../components/sidebar/SidebarSettingsButton';
 import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
 import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
-import { GameBypassDialog } from '../components/modals/GameBypassDialog';
 import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialog';
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
+
+const DownloadsView = lazy(() =>
+  import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
+);
+const SettingsView = lazy(() =>
+  import('../views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const GameBypassDialog = lazy(() =>
+  import('../components/modals/GameBypassDialog').then((m) => ({ default: m.GameBypassDialog }))
+);
 
 export default function AppShell({
   activeTab,
@@ -397,50 +404,54 @@ export default function AppShell({
           )}
           {mountedTabs.has('downloads') && (
             <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
-              <DownloadsView
-                isActive={activeTab === 'downloads'}
-              />
+              <Suspense fallback={null}>
+                <DownloadsView
+                  isActive={activeTab === 'downloads'}
+                />
+              </Suspense>
             </div>
           )}
           {mountedTabs.has('settings') && (
             <div className={activeTab === 'settings' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'settings'} inert={activeTab !== 'settings'}>
-              <SettingsView
-                frostedSidebar={frostedSidebar}
-                onFrostedSidebarChange={setFrostedSidebar}
-                sidebarCollapsed={isSidebarCollapsed}
-                onSidebarCollapsedChange={setIsSidebarCollapsed}
-                autoRotate={autoRotate}
-                onAutoRotateChange={setAutoRotate}
-                reduceMotion={reduceMotion}
-                onReduceMotionChange={setReduceMotion}
-                startupPage={startupPage}
-                onStartupPageChange={setStartupPage}
-                includeManifests={includeManifests}
-                onIncludeManifestsChange={setIncludeManifests}
-                steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
-                onSteamDirectoryChange={handleSteamDirectoryChange}
-                onBrowseSteamDirectory={handleBrowseSteamDirectory}
-                onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
-                onReinstallBetterSteamTools={handleReinstallBetterSteamTools}
-                onClearSteamDownloadCache={handleClearSteamDownloadCache}
-                steamDirectoryStatus={steamDirectoryStatus}
-                steamScanStatus={steamScanStatus}
-                steamGameCount={steamLibraryGames.length}
-                steamScanError={steamScanError}
-                askToInstallBypass={askToInstallBypass}
-                onAskToInstallBypassChange={onAskToInstallBypassChange}
-                showInstalledGames={showInstalledGames}
-                onShowInstalledGamesChange={setShowInstalledGames}
-                activeProfile={activeProfile}
-                profileCount={profiles.length}
-                onDeleteActiveProfile={onDeleteActiveProfile}
-                onUpdateActiveProfile={onUpdateActiveProfile}
-                onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
-                libraryCount={libraryGameIdsForUi.size}
-                onClearLibrary={clearLibrary}
-                onClearArtworkCache={clearArtworkCache}
-                onClearWebviewCache={clearWebviewCache}
-              />
+              <Suspense fallback={null}>
+                <SettingsView
+                  frostedSidebar={frostedSidebar}
+                  onFrostedSidebarChange={setFrostedSidebar}
+                  sidebarCollapsed={isSidebarCollapsed}
+                  onSidebarCollapsedChange={setIsSidebarCollapsed}
+                  autoRotate={autoRotate}
+                  onAutoRotateChange={setAutoRotate}
+                  reduceMotion={reduceMotion}
+                  onReduceMotionChange={setReduceMotion}
+                  startupPage={startupPage}
+                  onStartupPageChange={setStartupPage}
+                  includeManifests={includeManifests}
+                  onIncludeManifestsChange={setIncludeManifests}
+                  steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
+                  onSteamDirectoryChange={handleSteamDirectoryChange}
+                  onBrowseSteamDirectory={handleBrowseSteamDirectory}
+                  onAutoDetectSteamDirectory={handleAutoDetectSteamDirectory}
+                  onReinstallBetterSteamTools={handleReinstallBetterSteamTools}
+                  onClearSteamDownloadCache={handleClearSteamDownloadCache}
+                  steamDirectoryStatus={steamDirectoryStatus}
+                  steamScanStatus={steamScanStatus}
+                  steamGameCount={steamLibraryGames.length}
+                  steamScanError={steamScanError}
+                  askToInstallBypass={askToInstallBypass}
+                  onAskToInstallBypassChange={onAskToInstallBypassChange}
+                  showInstalledGames={showInstalledGames}
+                  onShowInstalledGamesChange={setShowInstalledGames}
+                  activeProfile={activeProfile}
+                  profileCount={profiles.length}
+                  onDeleteActiveProfile={onDeleteActiveProfile}
+                  onUpdateActiveProfile={onUpdateActiveProfile}
+                  onRefreshSteamLibrary={() => setSteamScanRequest((current) => current + 1)}
+                  libraryCount={libraryGameIdsForUi.size}
+                  onClearLibrary={clearLibrary}
+                  onClearArtworkCache={clearArtworkCache}
+                  onClearWebviewCache={clearWebviewCache}
+                />
+              </Suspense>
             </div>
           )}
         </div>
@@ -459,15 +470,17 @@ export default function AppShell({
         )}
 
         {pendingBypassGame && (
-          <GameBypassDialog
-            open={Boolean(pendingBypassGame)}
-            game={pendingBypassGame.game}
-            onCancel={onCancelBypass}
-            onApply={onApplyBypass}
-            onLaunchWithoutBypass={onLaunchWithoutBypass}
-            applying={applyingBypass}
-            error={bypassError}
-          />
+          <Suspense fallback={null}>
+            <GameBypassDialog
+              open={Boolean(pendingBypassGame)}
+              game={pendingBypassGame.game}
+              onCancel={onCancelBypass}
+              onApply={onApplyBypass}
+              onLaunchWithoutBypass={onLaunchWithoutBypass}
+              applying={applyingBypass}
+              error={bypassError}
+            />
+          </Suspense>
         )}
 
         {placeholderPrompt && (

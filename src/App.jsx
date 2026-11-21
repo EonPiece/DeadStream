@@ -1,10 +1,13 @@
-import { Component } from 'react';
+import { Component, lazy, Suspense } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import MainApp from './app/MainApp';
 import { toGame } from './data/gameCatalog';
 import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
 import { getDirectGame } from './lib/directGames';
-import { ManageGameWindow } from './views/ManageGameWindow';
+
+const ManageGameWindow = lazy(() =>
+  import('./views/ManageGameWindow').then((m) => ({ default: m.ManageGameWindow }))
+);
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -69,7 +72,11 @@ const ManageGameWindowRoute = () => {
     );
   }
 
-  return <ManageGameWindow game={game} backendApiUrl={loadBackendApiUrl()} />;
+  return (
+    <Suspense fallback={null}>
+      <ManageGameWindow game={game} backendApiUrl={loadBackendApiUrl()} />
+    </Suspense>
+  );
 };
 
 export default function App() {
