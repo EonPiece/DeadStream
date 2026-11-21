@@ -36,6 +36,10 @@ pub struct SteamInstallReceipt {
     pub manifest_files_copied: usize,
     pub backup_directory: Option<String>,
     pub message: String,
+    #[serde(default)]
+    pub is_placeholder: bool,
+    #[serde(default)]
+    pub placeholder_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -444,7 +448,7 @@ fn collect_extracted_files(dir: &Path, files: &mut Vec<PathBuf>) {
 }
 
 #[derive(Clone, Debug)]
-struct FileCandidate {
+pub struct FileCandidate {
     abs_path: PathBuf,
     filename: String,
     extension: String,
@@ -571,6 +575,62 @@ fn collect_and_validate_candidates(
     Ok(resolved_candidates)
 }
 
+pub fn is_package_placeholder(
+    candidates: &[FileCandidate],
+    extracted_dir: &Path,
+) -> (bool, Option<String>) {
+    let manifest_count = candidates.iter().filter(|c| c.extension == "manifest").count();
+
+    let mut has_real_key = false;
+    for candidate in candidates {
+        if candidate.filename.eq_ignore_ascii_case("key.vdf") {
+            if let Ok(content) = fs::read_to_string(&candidate.abs_path) {
+                let mut keys = BTreeMap::new();
+                parse_vdf_depot_keys(&content, &mut keys);
+                for (_depot, key) in keys {
+                    let is_dummy = key.starts_with("0000000000000000000000000000000000000000000000000000000000000000");
+                    if !is_dummy && !key.trim().is_empty() {
+                        has_real_key = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut notice_warning = false;
+    if let Ok(entries) = fs::read_dir(extracted_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                if ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md") {
+                    if let Ok(text) = fs::read_to_string(&path) {
+                        let lower = text.to_ascii_lowercase();
+                        if lower.contains("not yet been verified")
+                            || lower.contains("generic placeholder")
+                            || lower.contains("default 000...000 key")
+                        {
+                            notice_warning = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if manifest_count == 0 && (!has_real_key || notice_warning) {
+        let reason = if notice_warning {
+            "This title has not yet been verified in the repository and contains generic placeholder files without depot manifests or decryption keys.".to_string()
+        } else {
+            "No depot manifests or valid decryption keys were found in this package.".to_string()
+        };
+        return (true, Some(reason));
+    }
+
+    (false, None)
+}
+
 struct CopyTarget {
     src: PathBuf,
     dest: PathBuf,
@@ -652,6 +712,8 @@ struct TransactionResult {
     lua_count: usize,
     manifest_count: usize,
     persistent_backup_dir: Option<PathBuf>,
+    is_placeholder: bool,
+    placeholder_reason: Option<String>,
 }
 
 pub fn purge_staging_cache_for_app(steam_root: &Path, app_id: u32) -> usize {
@@ -1220,6 +1282,8 @@ fn execute_transactional_install(
             lua_count: 0,
             manifest_count: 0,
             persistent_backup_dir: None,
+            is_placeholder: false,
+            placeholder_reason: None,
         });
     }
 
@@ -1335,6 +1399,8 @@ fn execute_transactional_install(
         } else {
             None
         },
+        is_placeholder: false,
+        placeholder_reason: None,
     })
 }
 
@@ -1379,6 +1445,7 @@ pub async fn install_steam_game_impl(
     include_manifests: Option<bool>,
     repositories: Option<Vec<String>>,
     backend_url: Option<String>,
+    allow_placeholder: Option<bool>,
 ) -> Result<SteamInstallReceipt, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required.".to_owned());
@@ -1509,8 +1576,22 @@ pub async fn install_steam_game_impl(
                 let candidates =
                     collect_and_validate_candidates(&extract_dir, app_id, include_manifests)?;
 
+                // Safeguard: Check if package is an unverified placeholder lacking manifests/keys
+                let (is_placeholder, placeholder_reason) =
+                    is_package_placeholder(&candidates, &extract_dir);
+
+                if is_placeholder && !allow_placeholder.unwrap_or(false) {
+                    return Ok(TransactionResult {
+                        lua_count: 0,
+                        manifest_count: 0,
+                        persistent_backup_dir: None,
+                        is_placeholder: true,
+                        placeholder_reason,
+                    });
+                }
+
                 // Concern 4: Execute transactional install with persistent backup of overwritten files & rollback
-                let tx_result = execute_transactional_install(
+                let mut tx_result = execute_transactional_install(
                     &candidates,
                     app_id,
                     &steam_root_c,
@@ -1521,6 +1602,8 @@ pub async fn install_steam_game_impl(
                     include_manifests,
                     &temp_dir_c,
                 )?;
+                tx_result.is_placeholder = is_placeholder;
+                tx_result.placeholder_reason = placeholder_reason;
 
                 Ok(tx_result)
             })
@@ -1528,6 +1611,19 @@ pub async fn install_steam_game_impl(
             .map_err(|e| format!("Installation worker thread failed: {e}"))?;
 
         match install_result {
+            Ok(tx) if tx.is_placeholder && !allow_placeholder.unwrap_or(false) => {
+                return Ok(SteamInstallReceipt {
+                    success: false,
+                    app_id,
+                    repository_used: Some(source.clone()),
+                    lua_files_copied: 0,
+                    manifest_files_copied: 0,
+                    backup_directory: None,
+                    message: "Game package is an unverified placeholder".to_string(),
+                    is_placeholder: true,
+                    placeholder_reason: tx.placeholder_reason,
+                });
+            }
             Ok(tx) if tx.lua_count > 0 => {
                 let backup_msg = match &tx.persistent_backup_dir {
                     Some(dir) => format!(" Previous files backed up to '{}'.", dir.display()),
@@ -1545,6 +1641,8 @@ pub async fn install_steam_game_impl(
                         "Successfully installed from {source}: {} Lua file(s), {} manifest(s).{backup_msg}",
                         tx.lua_count, tx.manifest_count
                     ),
+                    is_placeholder: tx.is_placeholder,
+                    placeholder_reason: tx.placeholder_reason,
                 });
             }
             Ok(_) => {
@@ -3113,6 +3211,77 @@ mod tests {
         assert_eq!(keys.get("1091501").unwrap(), "aabbcc112233");
         // New key 228988 was merged
         assert_eq!(keys.get("228988").unwrap(), "445566778899");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_is_package_placeholder_detection() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_placeholder_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Placeholder with README notice and dummy key
+        let readme_file = temp_dir.join("README.txt");
+        fs::write(
+            &readme_file,
+            b"[NOTICE]\nThis AppID has not yet been verified in the official ManifestHub repository.\nThe files in this ZIP are generic placeholder templates (default 000...000 key).",
+        )
+        .unwrap();
+        let key_file = temp_dir.join("key.vdf");
+        fs::write(
+            &key_file,
+            b"\"depots\"\n{\n  \"4704690\"\n  {\n    \"DecryptionKey\" \"0000000000000000000000000000000000000000000000000000000000000000\"\n  }\n}",
+        )
+        .unwrap();
+
+        let placeholder_candidates = vec![
+            FileCandidate {
+                abs_path: temp_dir.join("4704690.lua"),
+                filename: "4704690.lua".to_string(),
+                extension: "lua".to_string(),
+            },
+            FileCandidate {
+                abs_path: key_file,
+                filename: "key.vdf".to_string(),
+                extension: "vdf".to_string(),
+            },
+        ];
+
+        let (is_ph, reason) = is_package_placeholder(&placeholder_candidates, &temp_dir);
+        assert!(is_ph);
+        assert!(reason.unwrap().contains("not yet been verified"));
+
+        // 2. Legitimate game with manifest and real key
+        let real_key_file = temp_dir.join("key_real.vdf");
+        fs::write(
+            &real_key_file,
+            b"\"depots\"\n{\n  \"1091501\"\n  {\n    \"DecryptionKey\" \"abcdef0123456789\"\n  }\n}",
+        )
+        .unwrap();
+        let legit_candidates = vec![
+            FileCandidate {
+                abs_path: temp_dir.join("1091500.lua"),
+                filename: "1091500.lua".to_string(),
+                extension: "lua".to_string(),
+            },
+            FileCandidate {
+                abs_path: temp_dir.join("1091501_12345.manifest"),
+                filename: "1091501_12345.manifest".to_string(),
+                extension: "manifest".to_string(),
+            },
+            FileCandidate {
+                abs_path: real_key_file,
+                filename: "key.vdf".to_string(),
+                extension: "vdf".to_string(),
+            },
+        ];
+
+        // Clean directory of notice
+        let _ = fs::remove_file(&readme_file);
+        let (is_ph_legit, reason_legit) = is_package_placeholder(&legit_candidates, &temp_dir);
+        assert!(!is_ph_legit);
+        assert!(reason_legit.is_none());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

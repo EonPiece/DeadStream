@@ -13,6 +13,7 @@ import { SidebarSettingsButton } from '../components/sidebar/SidebarSettingsButt
 import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
 import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
 import { GameBypassDialog } from '../components/modals/GameBypassDialog';
+import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialog';
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
 
 export default function AppShell({
@@ -79,6 +80,9 @@ export default function AppShell({
   applyingBypass,
   bypassError,
   pendingSteamFolderInstall,
+  placeholderPrompt,
+  confirmPlaceholderInstall,
+  cancelPlaceholderInstall,
   reduceMotion,
   removeSteamGame,
   openGameFiles,
@@ -463,6 +467,16 @@ export default function AppShell({
             onLaunchWithoutBypass={onLaunchWithoutBypass}
             applying={applyingBypass}
             error={bypassError}
+          />
+        )}
+
+        {placeholderPrompt && (
+          <PlaceholderGameDialog
+            open={Boolean(placeholderPrompt)}
+            game={placeholderPrompt.game}
+            reason={placeholderPrompt.reason}
+            onCancel={cancelPlaceholderInstall}
+            onConfirm={confirmPlaceholderInstall}
           />
         )}
 

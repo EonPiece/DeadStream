@@ -76,6 +76,7 @@ export function useSteamManagement({
   );
   const [installingGameIds, setInstallingGameIds] = useState(() => new Set());
   const [installError, setInstallError] = useState('');
+  const [placeholderPrompt, setPlaceholderPrompt] = useState(null);
   const previousActiveTabRef = useRef(activeTab);
 
   // Sync preferences with storage
@@ -431,10 +432,11 @@ export function useSteamManagement({
     }
   }, [customSteamFolder, steamSnapshot, setInstalledGameIds]);
 
-  const executeInstall = useCallback(async (gameOrAppId, targetSteamFolder) => {
+  const executeInstall = useCallback(async (gameOrAppId, targetSteamFolder, options = {}) => {
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
     const appId = Number(game ? game.appId : gameOrAppId);
     if (!isValidGameId(appId)) return;
+    const allowPlaceholder = Boolean(options?.allowPlaceholder);
 
     if (game && (game.name || game.title)) {
       setSteamAppDetails((current) => ({
@@ -453,7 +455,10 @@ export function useSteamManagement({
       setStorageItem('deadsteam:hidden-lua-apps', JSON.stringify([...next]));
       return next;
     });
-    setLibraryGameIds((current) => new Set(current).add(appId));
+
+    if (allowPlaceholder) {
+      setLibraryGameIds((current) => new Set(current).add(appId));
+    }
 
     const effectiveFolder = targetSteamFolder || customSteamFolder || steamSnapshot?.steamRoot || null;
 
@@ -464,11 +469,25 @@ export function useSteamManagement({
           steamFolder: effectiveFolder,
           includeManifests: Boolean(includeManifests),
           backendUrl: backendApiUrl || null,
+          allowPlaceholder,
         });
 
+        if (receipt && receipt.isPlaceholder && !receipt.success) {
+          // Safeguard: Unverified placeholder game detected! Prompt user before adding to library.
+          setPlaceholderPrompt({
+            game: game || { appId, title: `App ${appId}` },
+            targetFolder: effectiveFolder,
+            appId,
+            reason: receipt.placeholderReason,
+          });
+          return receipt;
+        }
+
         if (receipt && receipt.success) {
+          setLibraryGameIds((current) => new Set(current).add(appId));
           setInstalledGameIds((current) => new Set(current).add(appId));
         }
+        return receipt;
       } catch (err) {
         console.error('Failed to download and install game files:', err);
         setLibraryGameIds((current) => {
@@ -486,9 +505,28 @@ export function useSteamManagement({
         setSteamScanRequest((request) => request + 1);
       }
     } else {
+      setLibraryGameIds((current) => new Set(current).add(appId));
       setInstalledGameIds((current) => new Set(current).add(appId));
     }
   }, [customSteamFolder, steamSnapshot, includeManifests, backendApiUrl, setHiddenGameIds, setLibraryGameIds, setInstalledGameIds]);
+
+  const confirmPlaceholderInstall = useCallback(async () => {
+    if (!placeholderPrompt) return;
+    const { game, targetFolder } = placeholderPrompt;
+    setPlaceholderPrompt(null);
+    await executeInstall(game, targetFolder, { allowPlaceholder: true });
+  }, [placeholderPrompt, executeInstall]);
+
+  const cancelPlaceholderInstall = useCallback(() => {
+    if (!placeholderPrompt) return;
+    const { appId } = placeholderPrompt;
+    setPlaceholderPrompt(null);
+    setLibraryGameIds((current) => {
+      const next = new Set(current);
+      next.delete(appId);
+      return next;
+    });
+  }, [placeholderPrompt, setLibraryGameIds]);
 
   const toggleLibrary = useCallback(async (gameOrAppId) => {
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
@@ -589,6 +627,10 @@ export function useSteamManagement({
     removeSteamGame,
     executeInstall,
     toggleLibrary,
+    placeholderPrompt,
+    setPlaceholderPrompt,
+    confirmPlaceholderInstall,
+    cancelPlaceholderInstall,
     steamLibraryIds,
     steamInstalledIds,
     steamLuaIds,

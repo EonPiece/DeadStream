@@ -1701,6 +1701,7 @@ async fn install_steam_game(
     include_manifests: Option<bool>,
     repositories: Option<Vec<String>>,
     backend_url: Option<String>,
+    allow_placeholder: Option<bool>,
 ) -> Result<installer::SteamInstallReceipt, String> {
     installer::install_steam_game_impl(
         app_id,
@@ -1708,6 +1709,7 @@ async fn install_steam_game(
         include_manifests,
         repositories,
         backend_url,
+        allow_placeholder,
     )
     .await
 }
