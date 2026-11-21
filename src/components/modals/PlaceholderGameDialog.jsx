@@ -35,7 +35,7 @@ export const PlaceholderGameDialog = ({
         <button
           type="button"
           onClick={onConfirm}
-          className="h-8 rounded-md border border-white/10 bg-white/[0.08] px-3.5 text-[13px] font-normal text-gray-200 transition-colors hover:bg-white/[0.14] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+          className="h-8 rounded-md bg-white px-3.5 text-[13px] font-normal text-[#202020] transition-colors hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
           Add anyway
         </button>
