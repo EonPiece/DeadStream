@@ -1074,7 +1074,22 @@ pub fn clear_steam_download_cache_impl(
 ) -> Result<ClearSteamDownloadCacheReceipt, String> {
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
 
-    // 1. If Steam is running, request graceful exit
+    // 1. Arm Steam's official FlushConfig trigger in the Windows registry (HKCU\Software\Valve\Steam\FlushConfig = 1)
+    // This is the exact mechanism executed by Steam's own Settings > Downloads > "Clear Cache" button
+    // (Settings.ClearDownloadCache in SteamUI.dll), which tells Steam's startup engine (DeleteSteamCacheFilesIfNecessary)
+    // to cleanly purge download chunks, reset depot staging, and rebuild appcache without UI prompts or browser dialogs.
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+        use winreg::RegKey;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey_with_flags(r"Software\Valve\Steam", KEY_SET_VALUE) {
+            let _ = key.set_value("FlushConfig", &1u32);
+        }
+    }
+
+    // 2. If Steam is running, request graceful exit
     let was_running = is_steam_running();
     if was_running {
         #[cfg(target_os = "windows")]
@@ -1094,9 +1109,9 @@ pub fn clear_steam_download_cache_impl(
             let _ = std::process::Command::new("steam").arg("-shutdown").output();
         }
 
-        // Wait up to 5 seconds for Steam and its web helpers to exit cleanly
+        // Wait up to 6 seconds for Steam and its web helpers to exit cleanly
         let start = std::time::Instant::now();
-        while is_steam_running() && start.elapsed() < std::time::Duration::from_secs(5) {
+        while is_steam_running() && start.elapsed() < std::time::Duration::from_secs(6) {
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
 
@@ -1120,37 +1135,49 @@ pub fn clear_steam_download_cache_impl(
         }
     }
 
-    // 2. Perform download cache clearing directly on disk
+    // 3. Perform download cache clearing directly on disk
     let mut receipt = clear_steam_download_cache_core(&steam_root);
 
-    // 3. If Steam was running, restart it cleanly without any console windows or invalid flags
-    if was_running {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            let steam_exe = steam_root.join("steam.exe");
-            if steam_exe.is_file() {
-                let mut cmd = std::process::Command::new(&steam_exe);
-                cmd.creation_flags(CREATE_NO_WINDOW);
-                let _ = cmd.spawn();
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = std::process::Command::new("steam").spawn();
-        }
+    // 4. Ensure FlushConfig = 1 is firmly set in registry before Steam boots
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+        use winreg::RegKey;
 
-        receipt.message = format!(
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(key) = hkcu.open_subkey_with_flags(r"Software\Valve\Steam", KEY_SET_VALUE) {
+            let _ = key.set_value("FlushConfig", &1u32);
+        }
+    }
+
+    // 5. Restart or launch Steam cleanly without any console windows or invalid flags
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let steam_exe = steam_root.join("steam.exe");
+        if steam_exe.is_file() {
+            let mut cmd = std::process::Command::new(&steam_exe);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.spawn();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("steam").spawn();
+    }
+
+    receipt.message = if was_running {
+        format!(
             "Steam download cache cleared ({}). Steam was restarted.",
             format_cache_bytes(receipt.bytes_cleared)
-        );
+        )
     } else {
-        receipt.message = format!(
-            "Steam download cache cleared ({}).",
+        format!(
+            "Steam download cache cleared ({}). Steam was started.",
             format_cache_bytes(receipt.bytes_cleared)
-        );
-    }
+        )
+    };
 
     Ok(receipt)
 }
