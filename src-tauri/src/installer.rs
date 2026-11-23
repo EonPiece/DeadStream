@@ -1060,29 +1060,43 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     }
 }
 
+pub fn invoke_steam_flushconfig(steam_root: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let steam_exe = steam_root.join("steam.exe");
+        if steam_exe.is_file() {
+            let _ = std::process::Command::new(&steam_exe)
+                .arg("steam://flushconfig")
+                .spawn();
+        }
+
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", "steam://flushconfig"])
+            .spawn();
+
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "", "steam://flushconfig"])
+            .spawn();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = std::process::Command::new("xdg-open")
+            .arg("steam://flushconfig")
+            .spawn();
+
+        let _ = std::process::Command::new("steam")
+            .arg("steam://flushconfig")
+            .spawn();
+    }
+}
+
 pub fn clear_steam_download_cache_impl(
     steam_folder: Option<String>,
 ) -> Result<ClearSteamDownloadCacheReceipt, String> {
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
-    let was_running = is_steam_running();
-    if was_running {
-        // If Steam is running, trigger Steam's native flushconfig directly
-        #[cfg(target_os = "windows")]
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/c", "start", "steam://flushconfig"])
-                .spawn();
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = std::process::Command::new("xdg-open")
-                .arg("steam://flushconfig")
-                .spawn();
-        }
-    } else {
-        try_launch_steam(&steam_root);
-    }
     let receipt = clear_steam_download_cache_core(&steam_root);
+    invoke_steam_flushconfig(&steam_root);
     Ok(receipt)
 }
 
@@ -1730,13 +1744,14 @@ pub fn is_steam_running() -> bool {
     }
 }
 
+#[allow(dead_code)]
 pub fn try_launch_steam(steam_root: &Path) {
     #[cfg(target_os = "windows")]
     {
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
             let _ = std::process::Command::new(&steam_exe)
-                .arg("-flushconfig")
+                .arg("steam://flushconfig")
                 .spawn();
         }
     }
@@ -1744,7 +1759,7 @@ pub fn try_launch_steam(steam_root: &Path) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = std::process::Command::new("steam")
-            .arg("-flushconfig")
+            .arg("steam://flushconfig")
             .spawn();
     }
 }
