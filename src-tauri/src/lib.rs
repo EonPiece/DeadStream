@@ -1897,8 +1897,8 @@ fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> R
     {
         if enabled {
             // Real frosted glass: Windows Acrylic blur revealing desktop and windows behind DeadSteam
-            if window_vibrancy::apply_acrylic(&window, Some((20, 22, 24, 195))).is_err() {
-                let _ = window_vibrancy::apply_blur(&window, Some((20, 22, 24, 195)));
+            if window_vibrancy::apply_acrylic(&window, Some((18, 20, 24, 128))).is_err() {
+                let _ = window_vibrancy::apply_blur(&window, Some((18, 20, 24, 128)));
             }
         } else {
             let _ = window_vibrancy::clear_acrylic(&window);
