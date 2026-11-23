@@ -18,7 +18,7 @@ static CONFIGURED_REPOSITORIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static BACKEND_API_URL: OnceLock<Mutex<String>> = OnceLock::new();
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<u32, CachedGameDetails>>> = OnceLock::new();
 
-pub const DEFAULT_BACKEND_API_URL: &str = "http://127.0.0.1:3000";
+pub const DEFAULT_BACKEND_API_URL: &str = "https://deadsteam-backend.unt1tletalks.workers.dev";
 pub const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = 150 * 1024 * 1024; // 150 MB max download
 pub const MAX_EXTRACT_ENTRIES: usize = 2000; // Max 2,000 files in ZIP
 pub const MAX_SINGLE_FILE_BYTES: u64 = 50 * 1024 * 1024; // 50 MB max uncompressed per file
@@ -2480,16 +2480,16 @@ mod tests {
     #[test]
     fn test_build_zip_url() {
         assert_eq!(
-            build_zip_url("http://127.0.0.1:3000", 1173370),
-            "http://127.0.0.1:3000/api/generate?id=1173370"
+            build_zip_url("https://deadsteam-backend.unt1tletalks.workers.dev", 1173370),
+            "https://deadsteam-backend.unt1tletalks.workers.dev/api/generate?id=1173370"
         );
         assert_eq!(
-            build_zip_url("http://127.0.0.1:3000/api/generate", 1173370),
-            "http://127.0.0.1:3000/api/generate?id=1173370"
+            build_zip_url("https://deadsteam-backend.unt1tletalks.workers.dev/api/generate", 1173370),
+            "https://deadsteam-backend.unt1tletalks.workers.dev/api/generate?id=1173370"
         );
         assert_eq!(
-            build_zip_url("http://127.0.0.1:3000/api/generate?id={app_id}", 1173370),
-            "http://127.0.0.1:3000/api/generate?id=1173370"
+            build_zip_url("https://deadsteam-backend.unt1tletalks.workers.dev/api/generate?id={app_id}", 1173370),
+            "https://deadsteam-backend.unt1tletalks.workers.dev/api/generate?id=1173370"
         );
         assert_eq!(
             build_zip_url("https://steamtoolsapp.com/api/files/{app_id}/zip", 1173370),

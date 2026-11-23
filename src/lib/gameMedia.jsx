@@ -23,7 +23,7 @@ export const mediaRouteFor = (type, appId) => `/api/media/${type}/${appId}?v=6`;
   if (typeof url !== 'string' || !url) return '';
   if (/^https?:\/\//i.test(url)) return url;
   if (!url.startsWith('/api/')) return url.startsWith('/') ? url : `/${url}`;
-  const base = String(apiBaseUrl || 'http://127.0.0.1:3000').trim().replace(/\/$/, '');
+  const base = String(apiBaseUrl || 'https://deadsteam-backend.unt1tletalks.workers.dev').trim().replace(/\/$/, '');
   return `${base}${url.startsWith('/') ? url : `/${url}`}`;
 };
 

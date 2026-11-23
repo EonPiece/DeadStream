@@ -1,14 +1,18 @@
 import { isValidGameId } from './gameIds';
 import { toGame } from '../data/gameCatalog';
 
+export const DEFAULT_BACKEND_API_URL = 'https://deadsteam-backend.unt1tletalks.workers.dev';
+
 export const loadBackendApiUrl = () => {
   try {
     const stored = window.localStorage.getItem('deadsteam:backend-api-url')?.trim().replace(/\/$/, '');
-    if (stored && /^https?:\/\//i.test(stored)) return stored;
+    if (stored && /^https?:\/\//i.test(stored) && !stored.includes('127.0.0.1:3000') && !stored.includes('localhost:3000')) {
+      return stored;
+    }
   } catch {
-    // Use the local backend default if preferences are unavailable.
+    // Use the production backend default if preferences are unavailable.
   }
-  return 'http://127.0.0.1:3000';
+  return DEFAULT_BACKEND_API_URL;
 };
 
 export const loadBooleanPreference = (key, fallback = false) => {
