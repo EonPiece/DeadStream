@@ -268,7 +268,7 @@ export const SettingsView = ({
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
               <SettingRow
                 title="Steam download cache"
-                description="Triggers Steam's official flushconfig protocol to reset and rebuild the download cache safely without affecting installed games."
+                description="Clears temporary download chunks, staging files, and HTTP caches across your Steam libraries, then restarts Steam cleanly."
               >
                 <div className="flex flex-col items-end gap-1.5 sm:w-auto">
                   <button

@@ -1037,13 +1037,22 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
         }
     }
 
-    // Automatically synchronize depotcache manifests so Steam can always resolve game depot sizes
-    auto_sync_depotcache_manifests(steam_root, &roots);
+    // 6. Clear <steam_root>/appcache/httpcache/*
+    let httpcache_dir = steam_root.join("appcache").join("httpcache");
+    if httpcache_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&httpcache_dir) {
+            for entry in entries.flatten() {
+                let (count, bytes) = recursive_remove_and_count(&entry.path());
+                items_cleared += count;
+                bytes_cleared += bytes;
+            }
+        }
+    }
 
     let formatted_bytes = format_cache_bytes(bytes_cleared);
     let message = if items_cleared > 0 {
         format!(
-            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s). Steam download cache flush triggered."
+            "Steam download cache cleared: removed {items_cleared} item(s) ({formatted_bytes}) across {libraries_count} library folder(s)."
         )
     } else {
         format!(
@@ -1060,73 +1069,90 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     }
 }
 
-#[cfg(target_os = "windows")]
-pub fn invoke_steam_flushconfig_protocol(steam_root: Option<&Path>) -> Result<(), String> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
+pub fn clear_steam_download_cache_impl(
+    steam_folder: Option<String>,
+) -> Result<ClearSteamDownloadCacheReceipt, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
 
-    let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
-    let url: Vec<u16> = OsStr::new("steam://flushconfig").encode_wide().chain(Some(0)).collect();
-
-    let ret = unsafe {
-        windows_sys::Win32::UI::Shell::ShellExecuteW(
-            std::ptr::null_mut(),
-            op.as_ptr(),
-            url.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1, // SW_SHOWNORMAL
-        )
-    };
-
-    if (ret as usize) > 32 {
-        return Ok(());
-    }
-
-    if let Some(root) = steam_root {
-        let steam_exe = root.join("steam.exe");
-        if steam_exe.is_file() {
+    // 1. If Steam is running, request graceful exit
+    let was_running = is_steam_running();
+    if was_running {
+        #[cfg(target_os = "windows")]
+        {
             use std::os::windows::process::CommandExt;
-            let mut cmd = std::process::Command::new(&steam_exe);
-            cmd.arg("steam://flushconfig");
-            cmd.creation_flags(0x08000000);
-            if cmd.spawn().is_ok() {
-                return Ok(());
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let steam_exe = steam_root.join("steam.exe");
+            if steam_exe.is_file() {
+                let mut cmd = std::process::Command::new(&steam_exe);
+                cmd.arg("-shutdown");
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd.output();
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("steam").arg("-shutdown").output();
+        }
+
+        // Wait up to 5 seconds for Steam and its web helpers to exit cleanly
+        let start = std::time::Instant::now();
+        while is_steam_running() && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+
+        // Force terminate any lingering processes with CREATE_NO_WINDOW if not closed
+        if is_steam_running() {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                let mut cmd1 = std::process::Command::new("taskkill");
+                cmd1.args(["/F", "/IM", "steamwebhelper.exe", "/T"]);
+                cmd1.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd1.output();
+
+                let mut cmd2 = std::process::Command::new("taskkill");
+                cmd2.args(["/F", "/IM", "steam.exe", "/T"]);
+                cmd2.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd2.output();
+                std::thread::sleep(std::time::Duration::from_millis(400));
             }
         }
     }
 
-    Err(format!("Failed to invoke steam://flushconfig protocol (code {ret:?})"))
-}
+    // 2. Perform download cache clearing directly on disk
+    let mut receipt = clear_steam_download_cache_core(&steam_root);
 
-#[cfg(not(target_os = "windows"))]
-pub fn invoke_steam_flushconfig_protocol(_steam_root: Option<&Path>) -> Result<(), String> {
-    if std::process::Command::new("xdg-open").arg("steam://flushconfig").spawn().is_ok() {
-        return Ok(());
+    // 3. If Steam was running, restart it cleanly without any console windows or invalid flags
+    if was_running {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let steam_exe = steam_root.join("steam.exe");
+            if steam_exe.is_file() {
+                let mut cmd = std::process::Command::new(&steam_exe);
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd.spawn();
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("steam").spawn();
+        }
+
+        receipt.message = format!(
+            "Steam download cache cleared ({}). Steam was restarted.",
+            format_cache_bytes(receipt.bytes_cleared)
+        );
+    } else {
+        receipt.message = format!(
+            "Steam download cache cleared ({}).",
+            format_cache_bytes(receipt.bytes_cleared)
+        );
     }
-    if std::process::Command::new("open").arg("steam://flushconfig").spawn().is_ok() {
-        return Ok(());
-    }
-    if std::process::Command::new("steam").arg("steam://flushconfig").spawn().is_ok() {
-        return Ok(());
-    }
-    Err("Failed to invoke steam://flushconfig protocol on this platform.".to_owned())
-}
 
-pub fn clear_steam_download_cache_impl(
-    steam_folder: Option<String>,
-) -> Result<ClearSteamDownloadCacheReceipt, String> {
-    let steam_root = resolve_steam_root(steam_folder.as_deref()).ok();
-
-    invoke_steam_flushconfig_protocol(steam_root.as_deref())?;
-
-    Ok(ClearSteamDownloadCacheReceipt {
-        success: true,
-        items_cleared: 0,
-        bytes_cleared: 0,
-        libraries_cleared: 1,
-        message: "Steam download cache flush protocol invoked. Confirm the prompt in Steam to reset the cache.".to_owned(),
-    })
+    Ok(receipt)
 }
 
 pub fn parse_vdf_depot_keys(content: &str, keys: &mut BTreeMap<String, String>) {
