@@ -132,9 +132,9 @@ pub fn set_backend_api_url(url: String) -> Result<String, String> {
 
 static BETTER_STEAM_TOOLS_URL: OnceLock<Mutex<String>> = OnceLock::new();
 pub const DEFAULT_BETTER_STEAM_TOOLS_URL: &str =
-    "https://raw.githubusercontent.com/EonPiece/bettersteamtools/main/bettersteamtools.zip";
+    "https://deadsteam-backend.unt1tletalks.workers.dev/api/bettersteamtools";
 pub const FALLBACK_BETTER_STEAM_TOOLS_URL: &str =
-    "https://github.com/EonPiece/bettersteamtools/releases/latest/download/bettersteamtools.zip";
+    "https://deadsteam-backend.unt1tletalks.workers.dev/api/bettersteamtools";
 
 pub fn get_better_steam_tools_url() -> String {
     let url_lock = BETTER_STEAM_TOOLS_URL.get_or_init(|| {
