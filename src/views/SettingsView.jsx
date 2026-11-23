@@ -267,8 +267,8 @@ export const SettingsView = ({
             <h2 id="cache-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Cache &amp; storage</h2>
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
               <SettingRow
-                title="Steam download &amp; manifest cache"
-                description="Flushes temporary downloading manifests, chunk staging folders, and invalid configurations across Steam libraries, then triggers Steam's official flushconfig protocol to reset the download cache."
+                title="Steam download cache"
+                description="Triggers Steam's official flushconfig protocol to reset and rebuild the download cache safely without affecting installed games."
               >
                 <div className="flex flex-col items-end gap-1.5 sm:w-auto">
                   <button

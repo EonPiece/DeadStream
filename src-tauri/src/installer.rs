@@ -1060,63 +1060,73 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     }
 }
 
-pub fn clear_steam_download_cache_impl(
-    steam_folder: Option<String>,
-) -> Result<ClearSteamDownloadCacheReceipt, String> {
-    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+#[cfg(target_os = "windows")]
+pub fn invoke_steam_flushconfig_protocol(steam_root: Option<&Path>) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
 
-    // 1. If Steam is running, shut it down so file handles are unlocked and Steam can cleanly restart
-    let was_running = is_steam_running();
-    if was_running {
-        try_close_steam(&steam_root);
-        std::thread::sleep(Duration::from_millis(600));
+    let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+    let url: Vec<u16> = OsStr::new("steam://flushconfig").encode_wide().chain(Some(0)).collect();
 
-        #[cfg(target_os = "windows")]
-        {
-            if is_steam_running() {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/IM", "steam.exe", "/T"])
-                    .output();
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/IM", "steamwebhelper.exe", "/T"])
-                    .output();
-                std::thread::sleep(Duration::from_millis(500));
+    let ret = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+
+    if (ret as usize) > 32 {
+        return Ok(());
+    }
+
+    if let Some(root) = steam_root {
+        let steam_exe = root.join("steam.exe");
+        if steam_exe.is_file() {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new(&steam_exe);
+            cmd.arg("steam://flushconfig");
+            cmd.creation_flags(0x08000000);
+            if cmd.spawn().is_ok() {
+                return Ok(());
             }
         }
     }
 
-    // 2. Perform deep on-disk cache purging (steamapps/downloading, steamapps/temp, depotcache manifests, key.vdf)
-    let receipt = clear_steam_download_cache_core(&steam_root);
+    Err(format!("Failed to invoke steam://flushconfig protocol (code {ret:?})"))
+}
 
-    // 3. Relaunch Steam with official -cleardownloadcache and steam://flushconfig protocol
-    #[cfg(target_os = "windows")]
-    {
-        let steam_exe = steam_root.join("steam.exe");
-        if steam_exe.is_file() {
-            let _ = std::process::Command::new(&steam_exe)
-                .args(["-cleardownloadcache", "steam://flushconfig"])
-                .spawn();
-        } else {
-            let _ = std::process::Command::new("rundll32")
-                .args(["url.dll,FileProtocolHandler", "steam://flushconfig"])
-                .spawn();
-        }
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "start", "", "steam://flushconfig"])
-            .spawn();
+#[cfg(not(target_os = "windows"))]
+pub fn invoke_steam_flushconfig_protocol(_steam_root: Option<&Path>) -> Result<(), String> {
+    if std::process::Command::new("xdg-open").arg("steam://flushconfig").spawn().is_ok() {
+        return Ok(());
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = std::process::Command::new("steam")
-            .args(["-cleardownloadcache", "steam://flushconfig"])
-            .spawn();
-        let _ = std::process::Command::new("xdg-open")
-            .arg("steam://flushconfig")
-            .spawn();
+    if std::process::Command::new("open").arg("steam://flushconfig").spawn().is_ok() {
+        return Ok(());
     }
+    if std::process::Command::new("steam").arg("steam://flushconfig").spawn().is_ok() {
+        return Ok(());
+    }
+    Err("Failed to invoke steam://flushconfig protocol on this platform.".to_owned())
+}
 
-    Ok(receipt)
+pub fn clear_steam_download_cache_impl(
+    steam_folder: Option<String>,
+) -> Result<ClearSteamDownloadCacheReceipt, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref()).ok();
+
+    invoke_steam_flushconfig_protocol(steam_root.as_deref())?;
+
+    Ok(ClearSteamDownloadCacheReceipt {
+        success: true,
+        items_cleared: 0,
+        bytes_cleared: 0,
+        libraries_cleared: 1,
+        message: "Steam download cache flush protocol invoked. Confirm the prompt in Steam to reset the cache.".to_owned(),
+    })
 }
 
 pub fn parse_vdf_depot_keys(content: &str, keys: &mut BTreeMap<String, String>) {
@@ -1698,11 +1708,15 @@ pub async fn install_steam_game_impl(
 pub fn try_close_steam(steam_root: &Path) {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
-            let _ = std::process::Command::new(&steam_exe)
-                .arg("-shutdown")
-                .output();
+            let mut cmd = std::process::Command::new(&steam_exe);
+            cmd.arg("-shutdown");
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.output();
         }
 
         // Wait up to 5 seconds for Steam and its web helpers to exit gracefully
@@ -1713,12 +1727,16 @@ pub fn try_close_steam(steam_root: &Path) {
 
         // If any steam or webhelper process is still lingering after 5 seconds, force terminate them
         if is_steam_running() {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/IM", "steam.exe", "/T"])
-                .output();
-            let _ = std::process::Command::new("taskkill")
-                .args(["/F", "/IM", "steamwebhelper.exe", "/T"])
-                .output();
+            let mut cmd1 = std::process::Command::new("taskkill");
+            cmd1.args(["/F", "/IM", "steam.exe", "/T"]);
+            cmd1.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd1.output();
+
+            let mut cmd2 = std::process::Command::new("taskkill");
+            cmd2.args(["/F", "/IM", "steamwebhelper.exe", "/T"]);
+            cmd2.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd2.output();
+
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     }
@@ -1733,19 +1751,23 @@ pub fn try_close_steam(steam_root: &Path) {
 pub fn is_steam_running() -> bool {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = std::process::Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
-            .output()
-        {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let mut cmd1 = std::process::Command::new("tasklist");
+        cmd1.args(["/FI", "IMAGENAME eq steam.exe", "/NH"]);
+        cmd1.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(output) = cmd1.output() {
             let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
             if text.contains("steam.exe") {
                 return true;
             }
         }
-        if let Ok(output) = std::process::Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq steamwebhelper.exe", "/NH"])
-            .output()
-        {
+
+        let mut cmd2 = std::process::Command::new("tasklist");
+        cmd2.args(["/FI", "IMAGENAME eq steamwebhelper.exe", "/NH"]);
+        cmd2.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(output) = cmd2.output() {
             let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
             if text.contains("steamwebhelper.exe") {
                 return true;
@@ -1769,9 +1791,11 @@ pub fn try_launch_steam(steam_root: &Path) {
     {
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
-            let _ = std::process::Command::new(&steam_exe)
-                .arg("steam://flushconfig")
-                .spawn();
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new(&steam_exe);
+            cmd.arg("steam://flushconfig");
+            cmd.creation_flags(0x08000000);
+            let _ = cmd.spawn();
         }
     }
 
