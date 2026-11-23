@@ -1060,20 +1060,47 @@ pub fn clear_steam_download_cache_core(steam_root: &Path) -> ClearSteamDownloadC
     }
 }
 
-pub fn invoke_steam_flushconfig(steam_root: &Path) {
+pub fn clear_steam_download_cache_impl(
+    steam_folder: Option<String>,
+) -> Result<ClearSteamDownloadCacheReceipt, String> {
+    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+
+    // 1. If Steam is running, shut it down so file handles are unlocked and Steam can cleanly restart
+    let was_running = is_steam_running();
+    if was_running {
+        try_close_steam(&steam_root);
+        std::thread::sleep(Duration::from_millis(600));
+
+        #[cfg(target_os = "windows")]
+        {
+            if is_steam_running() {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/IM", "steam.exe", "/T"])
+                    .output();
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/IM", "steamwebhelper.exe", "/T"])
+                    .output();
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+
+    // 2. Perform deep on-disk cache purging (steamapps/downloading, steamapps/temp, depotcache manifests, key.vdf)
+    let receipt = clear_steam_download_cache_core(&steam_root);
+
+    // 3. Relaunch Steam with official -cleardownloadcache and steam://flushconfig protocol
     #[cfg(target_os = "windows")]
     {
         let steam_exe = steam_root.join("steam.exe");
         if steam_exe.is_file() {
             let _ = std::process::Command::new(&steam_exe)
-                .arg("steam://flushconfig")
+                .args(["-cleardownloadcache", "steam://flushconfig"])
+                .spawn();
+        } else {
+            let _ = std::process::Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler", "steam://flushconfig"])
                 .spawn();
         }
-
-        let _ = std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", "steam://flushconfig"])
-            .spawn();
-
         let _ = std::process::Command::new("cmd")
             .args(["/c", "start", "", "steam://flushconfig"])
             .spawn();
@@ -1081,22 +1108,14 @@ pub fn invoke_steam_flushconfig(steam_root: &Path) {
 
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = std::process::Command::new("steam")
+            .args(["-cleardownloadcache", "steam://flushconfig"])
+            .spawn();
         let _ = std::process::Command::new("xdg-open")
             .arg("steam://flushconfig")
             .spawn();
-
-        let _ = std::process::Command::new("steam")
-            .arg("steam://flushconfig")
-            .spawn();
     }
-}
 
-pub fn clear_steam_download_cache_impl(
-    steam_folder: Option<String>,
-) -> Result<ClearSteamDownloadCacheReceipt, String> {
-    let steam_root = resolve_steam_root(steam_folder.as_deref())?;
-    let receipt = clear_steam_download_cache_core(&steam_root);
-    invoke_steam_flushconfig(&steam_root);
     Ok(receipt)
 }
 
