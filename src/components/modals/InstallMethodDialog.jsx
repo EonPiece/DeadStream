@@ -10,7 +10,7 @@ import { DialogShell } from './DialogShell';
 import { aria2Engine } from '../../lib/aria2';
 import { saveDirectGame } from '../../lib/directGames';
 import { useScrollFade } from '../../hooks/useScrollFade';
-import SteamIcon from '../../../steam-svgrepo-com.svg';
+import SteamIcon from '../../assets/steam-icon.svg';
 
 const KNOWN_SOURCES = [
   'steamrip',
