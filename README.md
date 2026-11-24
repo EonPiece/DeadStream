@@ -25,7 +25,7 @@ A lightweight desktop client for discovering Steam games, managing local librari
 - **Game Bypass & Online Fix** – Support for compatible game bypass configurations and online-fix components.
 - **Third-Party Downloads** – Download files from supported external sources.
 - **Package Validation** – Detect missing depot files and decryption keys before installation.
-- **Download Manager** – Multi-connection downloads powered by aria2, with pause, resume, and queue management.
+- **Download Manager** – Multi-connection downloads powered by aria2, with pause, resume, auto-pickup and queue management.
 - **Game Management** – Custom installation paths, executable verification, shortcuts, and cache repairs.
 - **Profile System** – Multiple isolated user profiles with individual favorites, library filters, and settings.
 
@@ -33,7 +33,6 @@ A lightweight desktop client for discovering Steam games, managing local librari
 
 - **Frontend:** React 18, Vite, Tailwind CSS, Lucide
 - **Backend:** Tauri v2, Rust
-- **Utilities:** aria2, 7-Zip
 
 ## Requirements
 
@@ -41,6 +40,20 @@ A lightweight desktop client for discovering Steam games, managing local librari
 - Rust (stable)
 - Visual Studio C++ Build Tools (Windows)
 - WebView2 Runtime (Windows)
+
+## Sources & External Resources
+
+DeadSteam uses or references the following third-party projects and services:
+
+<ul>
+<li><a href="https://github.com/aria2/aria2">aria2</a> – Multi-connection download engine.</li>
+<li><a href="https://www.steamgriddb.com/">SteamGridDB</a> – Game artwork and library assets.</li>
+<li><a href="https://online-fix.me/">Online-Fix</a> – Third-party online-fix resources.</li>
+<li><a href="https://www.steamtools.app/">SteamTools</a> – Third-party Steam manifests generator.</li>
+<li><a href="https://cs.rin.ru/">CS Rin</a> – Steam games forum.</li>
+<li><a href="https://github.com/madoiscool/BetterSteamTools">BetterSteamTools</a> – Community-developed Steam utility.</li>
+<li><a href="https://www.7-zip.org/">7-Zip</a> – File archiving and extraction.</li>
+</ul>
 
 ## Getting Started
 
@@ -91,7 +104,7 @@ DeadSteam/
 ├── src/             # React frontend
 ├── src-tauri/       # Rust backend
 ├── scripts/         # Utility scripts
-├── etc              # Configuration and project files
+└── etc              # Configuration and project files
 ```
 
 ## Contributors
