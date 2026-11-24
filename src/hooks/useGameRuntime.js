@@ -335,36 +335,46 @@ export function useGameRuntime({
     let active = true;
 
     const runChecks = async () => {
+      // Pause executable disk polling when app is minimized or hidden in the background
+      if (document.visibilityState === 'hidden') return;
+
       const updates = {};
       const catalogMap = new Map(libraryCatalogGames.map((g) => [Number(g.appId), g]));
+      const ids = Array.from(allInstalledGameIds);
+      const CHUNK_SIZE = 6;
 
-      for (const appId of allInstalledGameIds) {
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         if (!active) break;
-        const customPath = getDirectGamePath(appId);
-        const game = catalogMap.get(Number(appId));
-        try {
-          const res = await invoke('check_game_executable', {
-            appId: Number(appId),
-            steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
-            customPath: customPath || null,
-            gameName: game?.title || game?.name || null,
-          });
-          updates[appId] = Boolean(res?.found);
-
-          if (customPath && res?.directory) {
-            const direct = getDirectGame(appId);
-            if (direct && (direct.status !== 'installed' || direct.hasExecutable !== Boolean(res?.found))) {
-              saveDirectGame({
-                appId,
-                status: 'installed',
-                hasExecutable: Boolean(res?.found),
-                executablePath: res?.executable || null,
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map(async (appId) => {
+            const customPath = getDirectGamePath(appId);
+            const game = catalogMap.get(Number(appId));
+            try {
+              const res = await invoke('check_game_executable', {
+                appId: Number(appId),
+                steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
+                customPath: customPath || null,
+                gameName: game?.title || game?.name || null,
               });
+              updates[appId] = Boolean(res?.found);
+
+              if (customPath && res?.directory) {
+                const direct = getDirectGame(appId);
+                if (direct && (direct.status !== 'installed' || direct.hasExecutable !== Boolean(res?.found))) {
+                  saveDirectGame({
+                    appId,
+                    status: 'installed',
+                    hasExecutable: Boolean(res?.found),
+                    executablePath: res?.executable || null,
+                  });
+                }
+              }
+            } catch {
+              updates[appId] = false;
             }
-          }
-        } catch {
-          updates[appId] = false;
-        }
+          })
+        );
       }
 
       if (active && Object.keys(updates).length > 0) {
@@ -383,10 +393,19 @@ export function useGameRuntime({
     };
 
     runChecks();
-    const interval = setInterval(runChecks, 12000);
+    const interval = setInterval(runChecks, 15000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runChecks();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       active = false;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [allInstalledGameIds, directGames, libraryCatalogGames, customSteamFolder, steamSnapshot]);
 

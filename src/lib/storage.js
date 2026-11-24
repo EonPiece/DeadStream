@@ -43,13 +43,10 @@ export function setStorageItem(key, value) {
     if (!pendingStorageTimer) {
       pendingStorageTimer = setTimeout(() => {
         pendingStorageTimer = null;
-        for (const [k, v] of pendingStorageQueue.entries()) {
-          invoke('set_persistent_storage_item', {
-            key: k,
-            value: v,
-          }).catch(() => {});
-        }
+        if (pendingStorageQueue.size === 0) return;
+        const entries = Object.fromEntries(pendingStorageQueue.entries());
         pendingStorageQueue.clear();
+        invoke('set_persistent_storage_batch', { entries }).catch(() => {});
       }, 150);
     }
   }

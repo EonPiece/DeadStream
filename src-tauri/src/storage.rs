@@ -66,6 +66,22 @@ pub async fn save_persistent_storage(
 }
 
 #[tauri::command]
+pub async fn set_persistent_storage_batch(
+    app: AppHandle,
+    entries: HashMap<String, String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut all = load_all_storage_sync(&app)?;
+        for (key, value) in entries {
+            all.insert(key, value);
+        }
+        save_all_storage_sync(&app, all)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn set_persistent_storage_item(
     app: AppHandle,
     key: String,

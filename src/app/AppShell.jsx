@@ -125,23 +125,7 @@ export default function AppShell({
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
-  const installedFavoriteGames = useMemo(() => {
-    const installed = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
-    const running = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
-    return (favoriteGames || []).filter((game) => {
-      if (!game) return false;
-      const numId = Number(game.appId);
-      const strId = String(game.appId);
-      return (
-        installed.has(game.appId) ||
-        installed.has(numId) ||
-        installed.has(strId) ||
-        running.has(game.appId) ||
-        running.has(numId) ||
-        running.has(strId)
-      );
-    });
-  }, [favoriteGames, installedGameIds, runningGameIds]);
+  const installedFavoriteGames = favoriteGames || [];
 
   return (
     // Background colors inverted: Main is #161616, Sidebar is #2F3030

@@ -126,16 +126,42 @@ export const useSteamArtwork = (games) => {
 
     let active = true;
     let nextIndex = 0;
+    const pendingUpdates = {};
+    let flushTimer = null;
+
+    const flushUpdates = () => {
+      flushTimer = null;
+      if (!active) return;
+      const keys = Object.keys(pendingUpdates);
+      if (keys.length === 0) return;
+      const batch = { ...pendingUpdates };
+      for (const k of keys) delete pendingUpdates[k];
+      setArtworkById((current) => ({ ...current, ...batch }));
+    };
+
     const worker = async () => {
       while (active && nextIndex < missing.length) {
         const appId = missing[nextIndex++];
         const entry = await fetchSteamArtworkLinks(appId);
-        if (active && entry) setArtworkById((current) => ({ ...current, [appId]: entry }));
+        if (active && entry) {
+          pendingUpdates[appId] = entry;
+          if (!flushTimer) {
+            flushTimer = window.setTimeout(flushUpdates, 80);
+          }
+        }
       }
     };
     const workerCount = Math.min(4, missing.length);
-    Promise.all(Array.from({ length: workerCount }, worker));
-    return () => { active = false; };
+    Promise.all(Array.from({ length: workerCount }, worker)).then(() => {
+      if (flushTimer) {
+        window.clearTimeout(flushTimer);
+        flushUpdates();
+      }
+    });
+    return () => {
+      active = false;
+      if (flushTimer) window.clearTimeout(flushTimer);
+    };
   }, [appIdKey]);
 
   return artworkById;

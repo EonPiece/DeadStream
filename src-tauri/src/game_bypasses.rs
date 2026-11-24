@@ -210,10 +210,7 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
         format!("{base}/api/bypass?id={app_id}")
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+    let client = crate::installer::shared_http_client();
 
     let response = client
         .get(&url)
@@ -1396,10 +1393,7 @@ pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, 
         format!("{base}/api/fix")
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+    let client = crate::installer::shared_http_client();
 
     let response = client
         .get(&url)

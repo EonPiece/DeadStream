@@ -1895,29 +1895,90 @@ fn set_backend_api_url(url: String) -> Result<String, String> {
 fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        if enabled {
-            // Apply dark mode attribute to DWM so backdrop effect matches dark theme
-            if let Ok(hwnd) = window.hwnd() {
-                use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+        if let Ok(hwnd) = window.hwnd() {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+            };
+            use windows_sys::Win32::UI::Controls::MARGINS;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            };
+
+            const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+            const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+            const DWMSBT_NONE: u32 = 1;
+            const DWMSBT_TRANSIENTWINDOW: u32 = 3; // Acrylic
+
+            if enabled {
                 let dark: u32 = 1;
                 unsafe {
                     let _ = DwmSetWindowAttribute(
                         hwnd.0,
-                        20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                        DWMWA_USE_IMMERSIVE_DARK_MODE,
                         &dark as *const _ as _,
                         std::mem::size_of::<u32>() as u32,
                     );
+                    let margins = MARGINS {
+                        cxLeftWidth: -1,
+                        cxRightWidth: -1,
+                        cyTopHeight: -1,
+                        cyBottomHeight: -1,
+                    };
+                    let _ = DwmExtendFrameIntoClientArea(hwnd.0, &margins);
+
+                    let backdrop = DWMSBT_TRANSIENTWINDOW;
+                    let hr = DwmSetWindowAttribute(
+                        hwnd.0,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        &backdrop as *const _ as _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+
+                    if hr != 0 {
+                        // Fallback for Windows 10 or older Windows 11 builds
+                        if window_vibrancy::apply_acrylic(&window, Some((47, 48, 48, 120))).is_err() {
+                            let _ = window_vibrancy::apply_mica(&window, Some(true));
+                        }
+                    }
+
+                    // Force DWM to re-evaluate and redraw the backdrop material immediately
+                    let _ = SetWindowPos(
+                        hwnd.0,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                    );
+                }
+            } else {
+                unsafe {
+                    let backdrop = DWMSBT_NONE;
+                    let hr = DwmSetWindowAttribute(
+                        hwnd.0,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        &backdrop as *const _ as _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+
+                    if hr != 0 {
+                        let _ = window_vibrancy::clear_acrylic(&window);
+                        let _ = window_vibrancy::clear_mica(&window);
+                    }
+
+                    // Force DWM to clear the backdrop material immediately
+                    let _ = SetWindowPos(
+                        hwnd.0,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+                    );
                 }
             }
-            // Real frosted glass: Windows Acrylic blur revealing desktop and windows behind DeadSteam
-            // Fall back to Mica if Acrylic is not supported on this Windows build
-            if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
-                let _ = window_vibrancy::apply_mica(&window, Some(true));
-            }
-        } else {
-            let _ = window_vibrancy::clear_acrylic(&window);
-            let _ = window_vibrancy::clear_mica(&window);
-            let _ = window_vibrancy::clear_blur(&window);
         }
     }
     #[cfg(target_os = "macos")]
@@ -2147,6 +2208,7 @@ pub fn run() {
             storage::load_persistent_storage,
             storage::save_persistent_storage,
             storage::set_persistent_storage_item,
+            storage::set_persistent_storage_batch,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadSteam");

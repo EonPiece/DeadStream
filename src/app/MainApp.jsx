@@ -211,22 +211,36 @@ export default function MainApp() {
 
   // Favorite games calculation
   const favoriteGames = useMemo(() => {
-    return [...favoriteGameIds]
-      .reverse()
-      .map((appId) => libraryCatalogGames.find((game) => String(game.appId) === String(appId)))
-      .filter(Boolean)
-      .filter((game) => {
-        const numId = Number(game.appId);
-        const strId = String(game.appId);
-        return (
-          allInstalledGameIds.has(game.appId) ||
-          allInstalledGameIds.has(numId) ||
-          allInstalledGameIds.has(strId) ||
-          runningGameIds.has(game.appId) ||
-          runningGameIds.has(numId) ||
-          runningGameIds.has(strId)
-        );
-      });
+    if (!favoriteGameIds.size || !libraryCatalogGames.length) return [];
+    const catalogMap = new Map();
+    for (let i = 0; i < libraryCatalogGames.length; i++) {
+      const game = libraryCatalogGames[i];
+      if (game?.appId != null) {
+        catalogMap.set(String(game.appId), game);
+        catalogMap.set(Number(game.appId), game);
+      }
+    }
+
+    const result = [];
+    const favArray = [...favoriteGameIds];
+    for (let i = favArray.length - 1; i >= 0; i--) {
+      const appId = favArray[i];
+      const game = catalogMap.get(appId) || catalogMap.get(String(appId)) || catalogMap.get(Number(appId));
+      if (!game) continue;
+      const numId = Number(game.appId);
+      const strId = String(game.appId);
+      if (
+        allInstalledGameIds.has(game.appId) ||
+        allInstalledGameIds.has(numId) ||
+        allInstalledGameIds.has(strId) ||
+        runningGameIds.has(game.appId) ||
+        runningGameIds.has(numId) ||
+        runningGameIds.has(strId)
+      ) {
+        result.push(game);
+      }
+    }
+    return result;
   }, [favoriteGameIds, libraryCatalogGames, allInstalledGameIds, runningGameIds]);
 
   const toggleFavorite = useCallback((gameOrAppId) => {

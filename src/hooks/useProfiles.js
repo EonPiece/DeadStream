@@ -79,9 +79,13 @@ const createProfileId = () => (globalThis.crypto?.randomUUID?.() || `profile-${D
 export const useProfiles = () => {
   const [profileState, setProfileState] = useState(loadProfileState);
   const activeProfile = profileState.profiles.find((profile) => profile.id === profileState.activeProfileId) || profileState.profiles[0];
-  const libraryGameIds = useMemo(() => new Set(activeProfile?.libraryGameIds || []), [activeProfile]);
-  const favoriteGameIds = useMemo(() => new Set(activeProfile?.favoriteGameIds || []), [activeProfile]);
-  const hiddenGameIds = useMemo(() => new Set(activeProfile?.hiddenGameIds || []), [activeProfile]);
+  const libraryGameIdsKey = (activeProfile?.libraryGameIds || []).join(',');
+  const favoriteGameIdsKey = (activeProfile?.favoriteGameIds || []).join(',');
+  const hiddenGameIdsKey = (activeProfile?.hiddenGameIds || []).join(',');
+
+  const libraryGameIds = useMemo(() => new Set(activeProfile?.libraryGameIds || []), [libraryGameIdsKey]);
+  const favoriteGameIds = useMemo(() => new Set(activeProfile?.favoriteGameIds || []), [favoriteGameIdsKey]);
+  const hiddenGameIds = useMemo(() => new Set(activeProfile?.hiddenGameIds || []), [hiddenGameIdsKey]);
 
   const setLibraryGameIds = useCallback((update) => {
     setProfileState((state) => updateProfileValue(state, 'libraryGameIds', update));

@@ -568,8 +568,13 @@ fn direct_launch_reports_missing_steam(_process_id: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-fn direct_launch_reports_missing_steam(_process_id: u32) -> bool {
+pub fn is_any_process_running(_target_names: &[&str]) -> bool {
     false
+}
+
+#[cfg(windows)]
+pub fn is_any_process_running(target_names: &[&str]) -> bool {
+    windows_process::is_any_process_running(target_names)
 }
 
 #[cfg(not(windows))]
@@ -763,6 +768,37 @@ mod windows_process {
         }
         unsafe { CloseHandle(snapshot) };
         processes
+    }
+
+    pub(super) fn is_any_process_running(target_names: &[&str]) -> bool {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot as isize == -1 {
+            return false;
+        }
+
+        let mut entry: ProcessEntry32W = unsafe { zeroed() };
+        entry.dw_size = size_of::<ProcessEntry32W>() as u32;
+        let mut has_entry = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+        let mut found = false;
+
+        while has_entry {
+            let len = entry
+                .executable_name
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.executable_name.len());
+            let name = String::from_utf16_lossy(&entry.executable_name[..len]);
+
+            if target_names.iter().any(|target| target.eq_ignore_ascii_case(&name)) {
+                found = true;
+                break;
+            }
+
+            has_entry = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+        }
+
+        unsafe { CloseHandle(snapshot) };
+        found
     }
 
     pub(super) fn process_id_is_active_for_game(

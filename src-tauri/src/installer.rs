@@ -17,6 +17,20 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CONFIGURED_REPOSITORIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static BACKEND_API_URL: OnceLock<Mutex<String>> = OnceLock::new();
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<u32, CachedGameDetails>>> = OnceLock::new();
+static SHARED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+pub fn shared_http_client() -> &'static reqwest::Client {
+    SHARED_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent("DeadSteam/0.1")
+            .pool_idle_timeout(Some(Duration::from_secs(60)))
+            .tcp_keepalive(Some(Duration::from_secs(30)))
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 pub const DEFAULT_BACKEND_API_URL: &str = "https://deadsteam-backend.unt1tletalks.workers.dev";
 pub const MAX_ARCHIVE_DOWNLOAD_BYTES: u64 = 150 * 1024 * 1024; // 150 MB max download
@@ -1804,29 +1818,7 @@ pub fn try_close_steam(steam_root: &Path) {
 pub fn is_steam_running() -> bool {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        let mut cmd1 = std::process::Command::new("tasklist");
-        cmd1.args(["/FI", "IMAGENAME eq steam.exe", "/NH"]);
-        cmd1.creation_flags(CREATE_NO_WINDOW);
-        if let Ok(output) = cmd1.output() {
-            let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-            if text.contains("steam.exe") {
-                return true;
-            }
-        }
-
-        let mut cmd2 = std::process::Command::new("tasklist");
-        cmd2.args(["/FI", "IMAGENAME eq steamwebhelper.exe", "/NH"]);
-        cmd2.creation_flags(CREATE_NO_WINDOW);
-        if let Ok(output) = cmd2.output() {
-            let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-            if text.contains("steamwebhelper.exe") {
-                return true;
-            }
-        }
-        false
+        crate::game_runtime::is_any_process_running(&["steam.exe", "steamwebhelper.exe"])
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2330,11 +2322,7 @@ pub async fn fetch_steam_game_details_impl(
     }
 
     // Query Steam's public AppDetails endpoint
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("DeadSteam/0.1")
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let client = shared_http_client();
 
     let response = client
         .get("https://store.steampowered.com/api/appdetails")
