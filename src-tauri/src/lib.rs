@@ -1936,7 +1936,7 @@ fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> R
 
                     if hr != 0 {
                         // Fallback for Windows 10 or older Windows 11 builds
-                        if window_vibrancy::apply_acrylic(&window, Some((47, 48, 48, 120))).is_err() {
+                        if window_vibrancy::apply_acrylic(&window, Some((47, 48, 48, 45))).is_err() {
                             let _ = window_vibrancy::apply_mica(&window, Some(true));
                         }
                     }
