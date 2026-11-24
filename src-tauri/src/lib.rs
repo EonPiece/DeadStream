@@ -1891,123 +1891,32 @@ fn set_backend_api_url(url: String) -> Result<String, String> {
     installer::set_backend_api_url(url)
 }
 
-#[cfg(target_os = "windows")]
-mod frosted_vibrancy {
-    use std::ffi::c_void;
-    use windows_sys::Win32::Foundation::{BOOL, HWND};
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE,
-    };
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
-
-    #[repr(C)]
-    #[derive(Copy, Clone)]
-    struct AccentPolicy {
-        accent_state: u32,
-        accent_flags: u32,
-        gradient_color: u32,
-        animation_id: u32,
-    }
-
-    #[repr(C)]
-    struct WindowCompositionAttributeData {
-        attrib: u32,
-        pv_data: *mut c_void,
-        cb_data: usize,
-    }
-
-    const ACCENT_DISABLED: u32 = 0;
-    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
-    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
-    const WCA_ACCENT_POLICY: u32 = 19;
-
-    type SetWindowCompositionAttributeFn =
-        unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> BOOL;
-
-    pub unsafe fn apply(hwnd: HWND, enabled: bool) {
-        // Reset any modern DWM backdrop so SWCA compositor has full priority
-        let none = DWMSBT_NONE;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE as _,
-            &none as *const _ as _,
-            std::mem::size_of_val(&none) as u32,
-        );
-
-        let user32 = LoadLibraryA(b"user32.dll\0".as_ptr());
-        if user32.is_null() {
-            return;
-        }
-        let Some(proc) = GetProcAddress(user32, b"SetWindowCompositionAttribute\0".as_ptr()) else {
-            return;
-        };
-        let set_wca: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
-
-        if !enabled {
-            let mut policy = AccentPolicy {
-                accent_state: ACCENT_DISABLED,
-                accent_flags: 0,
-                gradient_color: 0,
-                animation_id: 0,
-            };
-            let mut data = WindowCompositionAttributeData {
-                attrib: WCA_ACCENT_POLICY,
-                pv_data: &mut policy as *mut _ as *mut c_void,
-                cb_data: std::mem::size_of::<AccentPolicy>(),
-            };
-            let _ = set_wca(hwnd, &mut data as *mut _);
-            return;
-        }
-
-        // Color in ABGR: (A << 24) | (B << 16) | (G << 8) | R
-        // Dark neutral tint matching RGBA(16, 16, 18, 110)
-        let gradient_color: u32 = (16u32) | (16u32 << 8) | (18u32 << 16) | (110u32 << 24);
-
-        // Try ACCENT_ENABLE_ACRYLICBLURBEHIND (4) first
-        let mut policy = AccentPolicy {
-            accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
-            accent_flags: 0,
-            gradient_color,
-            animation_id: 0,
-        };
-        let mut data = WindowCompositionAttributeData {
-            attrib: WCA_ACCENT_POLICY,
-            pv_data: &mut policy as *mut _ as *mut c_void,
-            cb_data: std::mem::size_of::<AccentPolicy>(),
-        };
-
-        let result = set_wca(hwnd, &mut data as *mut _);
-        if result == 0 {
-            // Fall back to ACCENT_ENABLE_BLURBEHIND (3)
-            let mut fallback_policy = AccentPolicy {
-                accent_state: ACCENT_ENABLE_BLURBEHIND,
-                accent_flags: 2,
-                gradient_color,
-                animation_id: 0,
-            };
-            let mut fallback_data = WindowCompositionAttributeData {
-                attrib: WCA_ACCENT_POLICY,
-                pv_data: &mut fallback_policy as *mut _ as *mut c_void,
-                cb_data: std::mem::size_of::<AccentPolicy>(),
-            };
-            let _ = set_wca(hwnd, &mut fallback_data as *mut _);
-        }
-    }
-}
-
 #[tauri::command]
 fn set_window_frosted_vibrancy(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(hwnd) = window.hwnd() {
-            unsafe {
-                frosted_vibrancy::apply(hwnd.0, enabled);
-            }
-        }
         if enabled {
-            let _ = window_vibrancy::apply_blur(&window, Some((16, 16, 18, 110)));
+            // Apply dark mode attribute to DWM so backdrop effect matches dark theme
+            if let Ok(hwnd) = window.hwnd() {
+                use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+                let dark: u32 = 1;
+                unsafe {
+                    let _ = DwmSetWindowAttribute(
+                        hwnd.0,
+                        20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                        &dark as *const _ as _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
+            }
+            // Real frosted glass: Windows Acrylic blur revealing desktop and windows behind DeadSteam
+            // Fall back to Mica if Acrylic is not supported on this Windows build
+            if window_vibrancy::apply_acrylic(&window, Some((16, 16, 18, 110))).is_err() {
+                let _ = window_vibrancy::apply_mica(&window, Some(true));
+            }
         } else {
             let _ = window_vibrancy::clear_acrylic(&window);
+            let _ = window_vibrancy::clear_mica(&window);
             let _ = window_vibrancy::clear_blur(&window);
         }
     }
