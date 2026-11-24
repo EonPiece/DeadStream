@@ -1,6 +1,6 @@
 [package]
 name = "deadsteam"
-version = "0.1.0"
+version = "1.0.0"
 description = "A desktop Steam game discovery and collection app"
 authors = ["DeadSteam"]
 edition = "2021"
