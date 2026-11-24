@@ -1,29 +1,55 @@
+ <div align="center">
+
+<img src="public/deadsteam-logo.png" width="150" alt="DeadSteam Logo">
+
 # DeadSteam
 
-DeadSteam is a lightweight desktop client for discovering Steam titles, managing local collections, and handling manifest and game file installations. Built with Tauri, React, and Rust.
+A lightweight desktop client for discovering Steam games, managing local libraries, and handling manifests and game installations.
+
+[![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?logo=discord&logoColor=white)](https://discord.gg/yRk5nKPVJ)
+[![License](https://img.shields.io/badge/License-FDNM%20v1.0-blue)](LICENSE)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri)](https://tauri.app/)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-Build-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![Rust](https://img.shields.io/badge/Rust-Backend-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+
+</div>
+
+---
 
 ## Features
 
-- **Game Discovery & Search**: Search the Steam catalog and featured games with artwork caching and metadata resolution.
-- **Manifest & Library Management**: Automatically synchronize depotcache manifests, Lua configurations, and decryption keys without overwriting personal library state.
-- **Placeholder Safeguards**: Detects unverified packages missing depot files or decryption keys before installation to prevent broken Steam states.
-- **Download Manager**: Integrated multi-connection downloading powered by an embedded aria2 engine with live transfer statistics, pause/resume, and queue handling.
-- **Game Management**: Configure custom installation folders, verify game executables, generate desktop shortcuts, and apply download cache repairs.
-- **Profiles**: Support for multiple isolated user profiles with custom favorites and library filters.
+- **Game Discovery** – Search Steam titles and browse featured games with artwork and metadata.
+- **Library Management** – Synchronize manifests, Lua configurations, and decryption keys.
+- **Manifest & Lua Loader** – Load, manage, and synchronize game manifests and Lua configurations.
+- **Game Bypass & Online Fix** – Support for compatible game bypass configurations and online-fix components.
+- **Third-Party Downloads** – Download files from supported external sources.
+- **Package Validation** – Detect missing depot files and decryption keys before installation.
+- **Download Manager** – Multi-connection downloads powered by aria2, with pause, resume, and queue management.
+- **Game Management** – Custom installation paths, executable verification, shortcuts, and cache repairs.
+- **Profile System** – Multiple isolated user profiles with individual favorites, library filters, and settings.
 
 ## Tech Stack
 
-- **Frontend**: React 18, Vite, Tailwind CSS, Lucide icons
-- **Backend**: Tauri v2, Rust
-- **Tools**: Embedded aria2 and 7-Zip binaries
+- **Frontend:** React 18, Vite, Tailwind CSS, Lucide
+- **Backend:** Tauri v2, Rust
+- **Utilities:** aria2, 7-Zip
 
-## Prerequisites
+## Requirements
 
-- [Node.js](https://nodejs.org/) (v18 or newer)
-- [Rust](https://www.rust-lang.org/) (latest stable toolchain)
-- Windows C++ Build Tools (via Visual Studio Installer)
+- Node.js 18+
+- Rust (stable)
+- Visual Studio C++ Build Tools (Windows)
+- WebView2 Runtime (Windows)
 
-## Development
+## Getting Started
+
+Clone the repository:
+
+```bash
+git clone https://github.com/EonPiece/DeadSteam.git
+cd DeadSteam
+```
 
 Install dependencies:
 
@@ -31,49 +57,88 @@ Install dependencies:
 npm install
 ```
 
-Start the application in development mode:
+Start the development environment:
 
 ```bash
 npm run tauri dev
 ```
 
-Run test suite:
+## Building
 
-```bash
-cargo test --manifest-path src-tauri/Cargo.toml
-```
-
-## Building for Production
-
-To create a standalone production release with embedded assets and installers (NSIS and MSI):
+Build the application for production:
 
 ```bash
 npm run tauri build
 ```
 
-Compiled outputs will be located in:
+Build outputs are available in:
 
-- Standalone executable: `src-tauri/target/release/deadsteam.exe`
-- NSIS installer: `src-tauri/target/release/bundle/nsis/DeadSteam_0.1.0_x64-setup.exe`
-- MSI installer: `src-tauri/target/release/bundle/msi/DeadSteam_0.1.0_x64_en-US.msi`
+```text
+src-tauri/target/release/
+```
+
+## Running Tests
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+```
 
 ## Project Structure
 
+```text
+DeadSteam/
+├── public/          # Static assets and artwork
+├── src/             # React frontend
+├── src-tauri/       # Rust backend
+├── scripts/         # Utility scripts
+├── etc              # Configuration and project files
 ```
-├── public/              # Static assets, fonts, and fallback artwork
-├── src/                 # React frontend
-│   ├── app/             # Application shell and main entrypoint
-│   ├── components/      # UI components, modals, and navigation
-│   ├── hooks/           # Custom React hooks (settings, runtime, steam)
-│   ├── lib/             # Storage, aria2 client, and media helpers
-│   └── views/           # Primary application views (Home, Library, Search, Downloads, Settings)
-├── src-tauri/           # Rust backend
-│   ├── resources/       # Embedded binaries (7-Zip, aria2)
-│   ├── src/             # Rust core (installer, game bypasses, storage, aria2 engine)
-│   └── tauri.conf.json  # Tauri app and window configuration
-└── scripts/             # Build and utility scripts
-```
+
+## Contributors
+
+- [@unt1tler](https://github.com/unt1tler)
+- [@zenderman2](https://github.com/zenderman2)
+
+## Community
+
+Have questions, suggestions, or feedback?
+
+Join our [Discord server](https://discord.gg/yRk5nKPVJ).
+
+## Disclaimer
+
+DeadSteam is an independent project and is not affiliated with, endorsed by, sponsored by, or officially associated with Valve Corporation or Steam. Steam is a trademark of Valve Corporation.
+
+DeadSteam is provided as a game library management and download utility. It does not grant ownership, licenses, or authorization to access third-party games or content.
+
+Features involving manifests, Lua configurations, game bypasses, online fixes, and third-party downloads are intended for personal, non-commercial use only. Users are solely responsible for how they use these features.
+
+The Software may interact with third-party platforms, APIs, services, and external resources. Such services are independently operated and subject to their respective terms and policies. The project maintainer is not responsible for their availability, changes, restrictions, or data-handling practices.
+
+The Software is provided "AS IS", without warranties or guarantees of any kind. Use it at your own risk.
 
 ## License
 
-Private repository. All rights reserved.
+DeadSteam is distributed under the **Free Distribution, No Modification License (FDNM) v1.0**.
+
+The license permits free personal, non-commercial use and redistribution of the original, unmodified Software, subject to its terms.
+
+Commercial use, selling, monetization, and public distribution of modified versions are prohibited.
+
+Private modifications for personal, non-commercial use are permitted but must not be publicly distributed.
+
+All copyright and ownership rights remain with the original copyright holder, **EonPiece**.
+
+See the [LICENSE](LICENSE) file for the complete license terms.
+
+Third-party dependencies, binaries, services, and other components may be subject to separate licenses and terms.
+
+---
+
+<div align="center">
+
+**DeadSteam — Built for the community.**
+
+<sub>© 2026 EonPiece. All rights reserved.</sub>
+
+</div>
