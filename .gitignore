@@ -6,3 +6,4 @@ src-tauri/gen/
 *.log
 installers/
 DeadSteam-source.zip
+public/steam-games/
