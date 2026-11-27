@@ -14,12 +14,11 @@ export const useAutoUpdater = () => {
     status: 'idle',
   });
   const [errorMessage, setErrorMessage] = useState(null);
-  const [isDismissed, setIsDismissed] = useState(false);
+  const [showUpdateDialog, setShowUpdateDialog] = useState(false);
   const [autoCheckEnabled, setAutoCheckState] = useState(() =>
     loadBooleanPreference('deadsteam:auto-check-updates', true)
   );
   const [lastChecked, setLastChecked] = useState(null);
-  const [showNotesModal, setShowNotesModal] = useState(false);
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -77,7 +76,7 @@ export const useAutoUpdater = () => {
 
       if (info?.update_available) {
         setStatus('available');
-        setIsDismissed(false);
+        setShowUpdateDialog(true);
       } else {
         setStatus('up_to_date');
       }
@@ -87,7 +86,6 @@ export const useAutoUpdater = () => {
         setStatus('error');
         setErrorMessage(msg);
       } else {
-        // In silent mode, remain idle without disrupting the user
         setStatus('idle');
       }
     }
@@ -120,22 +118,19 @@ export const useAutoUpdater = () => {
     }
   }, [updateInfo]);
 
-  const dismissNotification = useCallback(() => {
-    setIsDismissed(true);
-  }, []);
-
   const toggleAutoCheck = useCallback((enabled) => {
     setAutoCheckState(enabled);
     setStorageItem('deadsteam:auto-check-updates', String(enabled));
   }, []);
 
-  // Non-blocking initial background check delayed by 4 seconds so startup stays instantaneous
+  // Immediate check on startup so the update dialog is the first thing that shows up
   useEffect(() => {
     if (!autoCheckEnabled) return;
 
+    // Small 600ms grace period so initial DOM mount finishes smoothly, then immediately pops up the dialog
     const timer = setTimeout(() => {
       checkForUpdates(true);
-    }, 4000);
+    }, 600);
 
     return () => clearTimeout(timer);
   }, [autoCheckEnabled, checkForUpdates]);
@@ -156,14 +151,12 @@ export const useAutoUpdater = () => {
     status,
     downloadProgress,
     errorMessage,
-    isDismissed,
+    showUpdateDialog,
+    setShowUpdateDialog,
     autoCheckEnabled,
     lastChecked,
-    showNotesModal,
-    setShowNotesModal,
     checkForUpdates,
     applyUpdate,
-    dismissNotification,
     toggleAutoCheck,
   };
 };

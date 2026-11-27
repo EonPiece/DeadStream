@@ -380,10 +380,10 @@ pub async fn download_and_apply_update(
         let installer_str = dest_path.to_string_lossy();
         let current_exe_str = current_exe.to_string_lossy();
 
-        // Wait 1.5s for DeadSteam process to release file handles, run NSIS installer in passive update mode,
+        // Wait 1.5s for DeadSteam process to release file handles, run NSIS installer in update mode,
         // which leaves user data (%APPDATA%\com.deadsteam.client) completely intact, and relaunch DeadSteam.
         let cmd_script = format!(
-            "ping 127.0.0.1 -n 2 > NUL & start /wait \"\" \"{}\" /UPDATE /P & start \"\" \"{}\"",
+            "ping 127.0.0.1 -n 2 > NUL & \"{}\" /UPDATE /P & start \"\" \"{}\"",
             installer_str, current_exe_str
         );
 

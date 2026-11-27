@@ -12,8 +12,7 @@ import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
 import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
 import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialog';
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
-import { UpdateBanner } from '../components/updater/UpdateBanner';
-import { ReleaseNotesModal } from '../components/modals/ReleaseNotesModal';
+import { UpdateDialog } from '../components/modals/UpdateDialog';
 
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
@@ -481,22 +480,14 @@ export default function AppShell({
           />
         )}
 
-        <UpdateBanner
+        <UpdateDialog
+          open={Boolean(autoUpdater?.showUpdateDialog)}
           updateInfo={autoUpdater?.updateInfo}
           status={autoUpdater?.status}
           downloadProgress={autoUpdater?.downloadProgress}
+          errorMessage={autoUpdater?.errorMessage}
           onApplyUpdate={autoUpdater?.applyUpdate}
-          onShowNotes={() => autoUpdater?.setShowNotesModal?.(true)}
-          onDismiss={autoUpdater?.dismissNotification}
-        />
-
-        <ReleaseNotesModal
-          open={Boolean(autoUpdater?.showNotesModal)}
-          onDismiss={() => autoUpdater?.setShowNotesModal?.(false)}
-          updateInfo={autoUpdater?.updateInfo}
-          status={autoUpdater?.status}
-          downloadProgress={autoUpdater?.downloadProgress}
-          onApplyUpdate={autoUpdater?.applyUpdate}
+          onDismiss={() => autoUpdater?.setShowUpdateDialog(false)}
         />
 
         {/* In-app Window Controls */}

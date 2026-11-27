@@ -267,39 +267,30 @@ export const SettingsView = ({
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   {autoUpdater?.status === 'downloading' ? (
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs text-cyan-400">
+                      <span className="font-mono text-xs text-white">
                         {Math.round(autoUpdater.downloadProgress.percent)}%
                       </span>
                       <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
                         <div
-                          className="h-full bg-cyan-400 transition-all duration-150"
+                          className="h-full bg-white transition-all duration-150"
                           style={{ width: `${Math.max(4, autoUpdater.downloadProgress.percent)}%` }}
                         />
                       </div>
                     </div>
                   ) : autoUpdater?.status === 'ready' ? (
-                    <span className="flex items-center gap-1.5 text-xs text-cyan-400">
-                      <LoaderCircle size={13} className="animate-spin" />
+                    <span className="flex items-center gap-1.5 text-xs text-gray-300">
+                      <LoaderCircle size={13} className="animate-spin text-white" />
                       Restarting…
                     </span>
                   ) : autoUpdater?.updateInfo?.update_available ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => autoUpdater?.setShowNotesModal?.(true)}
-                        className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                      >
-                        Release notes
-                      </button>
-                      <button
-                        type="button"
-                        onClick={autoUpdater?.applyUpdate}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 text-xs font-medium text-cyan-300 transition-colors hover:border-cyan-400/60 hover:bg-cyan-500/30 hover:text-white"
-                      >
-                        <Download size={13} />
-                        Update now
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => autoUpdater?.setShowUpdateDialog?.(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-white px-3.5 text-[13px] font-semibold text-[#202020] transition-colors hover:bg-gray-200"
+                    >
+                      <Download size={13} />
+                      Update available
+                    </button>
                   ) : (
                     <button
                       type="button"
