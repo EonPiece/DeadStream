@@ -10,12 +10,63 @@ static UPDATER_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 fn updater_client() -> &'static reqwest::Client {
     UPDATER_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(6))
             .user_agent("DeadSteam-Client/1.0 (Windows NT 10.0; Win64; x64)")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
+}
+
+/// Retrieve authentication token if running on a developer machine or if configured in environment.
+/// This allows testing releases on private repositories seamlessly before making them public.
+fn get_auth_token() -> Option<String> {
+    if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
+        let t = tok.trim().to_string();
+        if !t.is_empty() {
+            return Some(t);
+        }
+    }
+    if let Ok(tok) = std::env::var("GH_TOKEN") {
+        let t = tok.trim().to_string();
+        if !t.is_empty() {
+            return Some(t);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let mut child = Command::new("git")
+            .args(["credential", "fill"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(b"protocol=https\nhost=github.com\nusername=unt1tler\n\n");
+        }
+        let output = child.wait_with_output().ok()?;
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines() {
+                if let Some(pwd) = line.strip_prefix("password=") {
+                    let p = pwd.trim().to_string();
+                    if !p.is_empty() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,6 +121,7 @@ impl Ord for SemVer {
 pub struct GitHubAsset {
     pub name: String,
     pub size: u64,
+    pub url: String,
     pub browser_download_url: String,
 }
 
@@ -135,9 +187,17 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     });
 
     let client = updater_client();
-    let response = client
+    let token = get_auth_token();
+
+    let mut request = client
         .get("https://api.github.com/repos/EonPiece/DeadSteam/releases/latest")
-        .header("Accept", "application/vnd.github+json")
+        .header("Accept", "application/vnd.github+json");
+
+    if let Some(ref tok) = token {
+        request = request.header("Authorization", format!("Bearer {tok}"));
+    }
+
+    let response = request
         .send()
         .await
         .map_err(|e| format!("Failed to connect to update server: {e}"))?;
@@ -180,6 +240,15 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let is_newer = latest_ver > current_ver;
     let installer_asset = find_installer_asset(&release.assets);
 
+    // If private repo (using token), download via api asset url; if public, use browser_download_url
+    let download_url = installer_asset.map(|a| {
+        if token.is_some() {
+            a.url.clone()
+        } else {
+            a.browser_download_url.clone()
+        }
+    });
+
     Ok(UpdateInfo {
         update_available: is_newer && installer_asset.is_some(),
         current_version: current_version_str,
@@ -187,7 +256,7 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
         release_name: release.name.unwrap_or_else(|| release.tag_name.clone()),
         release_notes: release.body.unwrap_or_default(),
         published_at: release.published_at.unwrap_or_default(),
-        download_url: installer_asset.map(|a| a.browser_download_url.clone()),
+        download_url,
         asset_name: installer_asset.map(|a| a.name.clone()),
         asset_size: installer_asset.map(|a| a.size).unwrap_or(0),
     })
@@ -200,6 +269,7 @@ pub async fn download_and_apply_update(
     version: String,
 ) -> Result<(), String> {
     let client = updater_client();
+    let token = get_auth_token();
 
     let parsed_url = reqwest::Url::parse(&download_url)
         .map_err(|e| format!("Invalid download URL: {e}"))?;
@@ -212,12 +282,19 @@ pub async fn download_and_apply_update(
     let target_filename = format!("deadsteam_update_{clean_version}.exe");
     let dest_path = temp_dir.join(&target_filename);
 
-    let mut response = client
-        .get(parsed_url)
-        .header(
-            "Accept",
-            "application/octet-stream, application/vnd.microsoft.portable-executable, */*",
-        )
+    let mut req = client.get(parsed_url).header(
+        "Accept",
+        "application/octet-stream, application/vnd.microsoft.portable-executable, */*",
+    );
+
+    // If downloading via GitHub API endpoint (private repository), attach authorization header
+    if let Some(ref tok) = token {
+        if download_url.contains("api.github.com") {
+            req = req.header("Authorization", format!("Bearer {tok}"));
+        }
+    }
+
+    let mut response = req
         .send()
         .await
         .map_err(|e| format!("Failed to initiate download: {e}"))?;
@@ -367,7 +444,6 @@ mod tests {
         assert!(v2_0_0 > v1_1_0);
         assert_eq!(v1_0_0, SemVer::parse("v1.0.0").unwrap());
 
-        // Pre-release comparison
         let v1_0_0_rc = SemVer::parse("1.0.0-rc1").unwrap();
         assert!(v1_0_0 > v1_0_0_rc);
     }
@@ -378,16 +454,19 @@ mod tests {
             GitHubAsset {
                 name: "DeadSteam_1.0.1_x64_portable.zip".to_string(),
                 size: 20000000,
+                url: "https://api.github.com/repos/EonPiece/DeadSteam/releases/assets/1".to_string(),
                 browser_download_url: "https://example.com/portable.zip".to_string(),
             },
             GitHubAsset {
                 name: "DeadSteam_1.0.1_x64-setup.exe".to_string(),
                 size: 15000000,
+                url: "https://api.github.com/repos/EonPiece/DeadSteam/releases/assets/2".to_string(),
                 browser_download_url: "https://example.com/setup.exe".to_string(),
             },
             GitHubAsset {
                 name: "DeadSteam_1.0.1_x64_en-US.msi".to_string(),
                 size: 18000000,
+                url: "https://api.github.com/repos/EonPiece/DeadSteam/releases/assets/3".to_string(),
                 browser_download_url: "https://example.com/installer.msi".to_string(),
             },
         ];
