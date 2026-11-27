@@ -383,27 +383,16 @@ pub async fn download_and_apply_update(
         let _ = crate::storage::save_all_storage_sync(&app, storage_data);
     }
 
-    // Launch update installer detached and exit app cleanly
+    // Launch update installer and exit app cleanly.
+    // The installer is a native GUI executable, so it runs without any command prompt window.
+    // /UPDATE: Performs non-destructive update, preserving user data and existing shortcuts.
+    // /P: Passive mode (clean progress dialog, automatically closes on completion).
+    // /R: Automatically relaunches the updated DeadSteam executable once installation completes.
+    // /ARGS "": Ensures the relaunched app receives clean empty launch arguments.
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        const DETACHED_PROCESS: u32 = 0x00000008;
-
-        let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let installer_str = dest_path.to_string_lossy();
-        let current_exe_str = current_exe.to_string_lossy();
-
-        // Wait 1.5s for DeadSteam process to release file handles, run NSIS installer in update mode,
-        // which leaves user data (%APPDATA%\com.deadsteam.client) completely intact, and relaunch DeadSteam.
-        let cmd_script = format!(
-            "ping 127.0.0.1 -n 2 > NUL & \"{}\" /UPDATE /P & start \"\" \"{}\"",
-            installer_str, current_exe_str
-        );
-
-        std::process::Command::new("cmd.exe")
-            .args(["/C", &cmd_script])
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        std::process::Command::new(&dest_path)
+            .args(["/UPDATE", "/P", "/R", "/ARGS", ""])
             .spawn()
             .map_err(|e| format!("Failed to spawn updater process: {e}"))?;
 
