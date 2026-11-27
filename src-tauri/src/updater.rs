@@ -268,7 +268,12 @@ pub async fn download_and_apply_update(
     download_url: String,
     version: String,
 ) -> Result<(), String> {
-    let client = updater_client();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .user_agent("DeadSteam-Client/1.0 (Windows NT 10.0; Win64; x64)")
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
     let token = get_auth_token();
 
     let parsed_url = reqwest::Url::parse(&download_url)
@@ -282,10 +287,9 @@ pub async fn download_and_apply_update(
     let target_filename = format!("deadsteam_update_{clean_version}.exe");
     let dest_path = temp_dir.join(&target_filename);
 
-    let mut req = client.get(parsed_url).header(
-        "Accept",
-        "application/octet-stream, application/vnd.microsoft.portable-executable, */*",
-    );
+    let mut req = client
+        .get(parsed_url)
+        .header("Accept", "application/octet-stream");
 
     // If downloading via GitHub API endpoint (private repository), attach authorization header
     if let Some(ref tok) = token {
@@ -352,6 +356,16 @@ pub async fn download_and_apply_update(
     if metadata.len() < 1_000_000 {
         let _ = fs::remove_file(&dest_path);
         return Err("Downloaded update file is corrupt or too small".to_string());
+    }
+
+    // Verify it is a valid Windows executable (PE header starting with MZ)
+    let mut header = [0u8; 2];
+    use std::io::Read;
+    if let Ok(mut f) = fs::File::open(&dest_path) {
+        if f.read_exact(&mut header).is_err() || &header != b"MZ" {
+            let _ = fs::remove_file(&dest_path);
+            return Err("Downloaded update file is not a valid Windows installer".to_string());
+        }
     }
 
     let _ = app.emit(
