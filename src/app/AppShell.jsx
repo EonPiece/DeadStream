@@ -12,6 +12,8 @@ import { SetSteamFolderModal } from '../components/modals/SetSteamFolderModal';
 import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
 import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialog';
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
+import { UpdateBanner } from '../components/updater/UpdateBanner';
+import { ReleaseNotesModal } from '../components/modals/ReleaseNotesModal';
 
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
@@ -27,6 +29,7 @@ export default function AppShell({
   activeTab,
   appRootRef,
   autoRotate,
+  autoUpdater = null,
   backendApiUrl,
   canGoBack = false,
   canGoForward = false,
@@ -434,6 +437,7 @@ export default function AppShell({
                   onClearLibrary={clearLibrary}
                   onClearArtworkCache={clearArtworkCache}
                   onClearWebviewCache={clearWebviewCache}
+                  autoUpdater={autoUpdater}
                 />
               </Suspense>
             </div>
@@ -476,6 +480,24 @@ export default function AppShell({
             onConfirm={confirmPlaceholderInstall}
           />
         )}
+
+        <UpdateBanner
+          updateInfo={autoUpdater?.updateInfo}
+          status={autoUpdater?.status}
+          downloadProgress={autoUpdater?.downloadProgress}
+          onApplyUpdate={autoUpdater?.applyUpdate}
+          onShowNotes={() => autoUpdater?.setShowNotesModal?.(true)}
+          onDismiss={autoUpdater?.dismissNotification}
+        />
+
+        <ReleaseNotesModal
+          open={Boolean(autoUpdater?.showNotesModal)}
+          onDismiss={() => autoUpdater?.setShowNotesModal?.(false)}
+          updateInfo={autoUpdater?.updateInfo}
+          status={autoUpdater?.status}
+          downloadProgress={autoUpdater?.downloadProgress}
+          onApplyUpdate={autoUpdater?.applyUpdate}
+        />
 
         {/* In-app Window Controls */}
         <div className="absolute top-0 right-0 z-50 flex items-center">

@@ -13,6 +13,7 @@ mod game_runtime;
 mod installer;
 mod aria2_engine;
 mod storage;
+mod updater;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static ARTWORK_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -2209,6 +2210,9 @@ pub fn run() {
             storage::save_persistent_storage,
             storage::set_persistent_storage_item,
             storage::set_persistent_storage_batch,
+            updater::check_for_updates,
+            updater::download_and_apply_update,
+            updater::get_app_version,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadSteam");

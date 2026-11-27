@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Trash2, ChevronDown } from 'lucide-react';
+import { FolderOpen, Trash2, ChevronDown, Download, RefreshCw, LoaderCircle, CheckCircle2 } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { DialogShell } from '../components/modals/DialogShell';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
@@ -52,6 +52,7 @@ export const SettingsView = ({
   onClearArtworkCache,
   onClearWebviewCache,
   sidebarInset = false,
+  autoUpdater = null,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
@@ -247,6 +248,104 @@ export const SettingsView = ({
                 </div>
               </SettingRow>
             </div>
+          </section>
+
+          {/* Updates Section */}
+          <section aria-labelledby="updates-heading" className="mb-6">
+            <h2 id="updates-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Updates</h2>
+            <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+              <SettingRow
+                title="Current version"
+                description={
+                  autoUpdater?.updateInfo?.update_available
+                    ? `DeadSteam v${autoUpdater.updateInfo.latest_version} is available for download. All your profiles, games, and settings will remain intact.`
+                    : autoUpdater?.lastChecked
+                      ? `Up to date (v${autoUpdater.updateInfo?.current_version || '1.0.0'}). Checked ${autoUpdater.lastChecked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+                      : `Installed: v${autoUpdater?.updateInfo?.current_version || '1.0.0'}.`
+                }
+              >
+                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                  {autoUpdater?.status === 'downloading' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-cyan-400">
+                        {Math.round(autoUpdater.downloadProgress.percent)}%
+                      </span>
+                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full bg-cyan-400 transition-all duration-150"
+                          style={{ width: `${Math.max(4, autoUpdater.downloadProgress.percent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : autoUpdater?.status === 'ready' ? (
+                    <span className="flex items-center gap-1.5 text-xs text-cyan-400">
+                      <LoaderCircle size={13} className="animate-spin" />
+                      Restarting…
+                    </span>
+                  ) : autoUpdater?.updateInfo?.update_available ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => autoUpdater?.setShowNotesModal?.(true)}
+                        className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                      >
+                        Release notes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={autoUpdater?.applyUpdate}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 text-xs font-medium text-cyan-300 transition-colors hover:border-cyan-400/60 hover:bg-cyan-500/30 hover:text-white"
+                      >
+                        <Download size={13} />
+                        Update now
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={autoUpdater?.status === 'checking'}
+                      onClick={() => autoUpdater?.checkForUpdates?.(false)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {autoUpdater?.status === 'checking' ? (
+                        <>
+                          <LoaderCircle size={13} className="animate-spin text-gray-400" />
+                          Checking…
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw size={13} />
+                          Check for updates
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </SettingRow>
+
+              <SettingRow
+                title="Automatic updates"
+                description="Check for new releases in the background when DeadSteam opens."
+                last
+              >
+                <ToggleSwitch
+                  label="Automatic updates"
+                  checked={autoUpdater?.autoCheckEnabled ?? true}
+                  onChange={autoUpdater?.toggleAutoCheck}
+                />
+              </SettingRow>
+            </div>
+            {autoUpdater?.errorMessage && (
+              <p role="alert" className="mt-2 text-xs text-red-300">
+                {autoUpdater.errorMessage}
+              </p>
+            )}
+            {autoUpdater?.status === 'up_to_date' && (
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
+                <CheckCircle2 size={13} />
+                <span>You're on the latest version of DeadSteam.</span>
+              </div>
+            )}
           </section>
 
           {/* Home Section */}

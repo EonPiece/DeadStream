@@ -10,9 +10,12 @@ import { useAppSettings } from '../hooks/useAppSettings';
 import { useNewsFeed } from '../hooks/useNewsFeed';
 import { useSteamManagement } from '../hooks/useSteamManagement';
 import { useGameRuntime } from '../hooks/useGameRuntime';
+import { useAutoUpdater } from '../hooks/useAutoUpdater';
 import AppShell from './AppShell';
 
 export default function MainApp() {
+  const autoUpdater = useAutoUpdater();
+
   // Sync persistent storage on initial app load
   useEffect(() => {
     initStorageSync();
@@ -280,6 +283,7 @@ export default function MainApp() {
         activeTab,
         appRootRef,
         autoRotate,
+        autoUpdater,
         backendApiUrl,
         isApiOffline,
         clearArtworkCache,
