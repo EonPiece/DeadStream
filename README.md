@@ -1,4 +1,4 @@
- <div align="center">
+<div align="center">
 
 <img src="public/deadstream-logo.png" width="150" alt="DeadStream Logo">
 
@@ -7,10 +7,10 @@
 A lightweight desktop client for discovering Steam games, managing local libraries, and handling manifests and game installations.
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?logo=discord&logoColor=white)](https://discord.gg/yRk5nKPVJ)
+[![Official Website](https://img.shields.io/badge/Official%20Website-deadstream.gg-111111?logo=googlechrome&logoColor=white)](https://deadstream.gg/)
 [![License](https://img.shields.io/badge/License-FDNM%20v1.0-blue)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-FFC131?logo=tauri)](https://tauri.app/)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-Build-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![Rust](https://img.shields.io/badge/Rust-Backend-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 
 </div>
