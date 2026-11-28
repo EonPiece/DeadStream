@@ -130,7 +130,11 @@ export const loadCachedSteamAppDetails = () => {
     const saved = JSON.parse(window.localStorage.getItem(STEAM_APP_DETAILS_CACHE_KEY) || '{}');
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
     return Object.fromEntries(Object.entries(saved).filter(([appId, game]) =>
-      isValidGameId(appId) && typeof game?.name === 'string' && game.name.trim(),
+      isValidGameId(appId) &&
+      typeof game?.name === 'string' &&
+      game.name.trim() &&
+      !game.name.trim().startsWith('Steam game ') &&
+      !game.name.trim().startsWith('Juego ')
     ).map(([appId, game]) => {
       const { media: _unusedMedia, ...gameDetails } = game;
       return [appId, { ...gameDetails, appId: Number(appId) }];

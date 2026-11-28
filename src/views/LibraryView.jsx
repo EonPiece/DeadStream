@@ -50,13 +50,23 @@ export const LibraryView = ({
   const runningIds = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
 
   const allLibraryGames = useMemo(
-    () => (featuredGames || []).filter((game) => libraryIds.has(game.appId)),
+    () => (featuredGames || []).filter((game) => (
+      libraryIds.has(game.appId) ||
+      libraryIds.has(Number(game.appId)) ||
+      libraryIds.has(String(game.appId))
+    )),
     [featuredGames, libraryIds]
   );
   const normalizedLibrarySearch = (librarySearchQuery || '').trim().toLocaleLowerCase();
   const libraryGames = useMemo(() => {
     return allLibraryGames
-      .filter((game) => (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch))
+      .filter((game) => {
+        if (!normalizedLibrarySearch) return true;
+        const titleMatch = (game.title || '').toLocaleLowerCase().includes(normalizedLibrarySearch);
+        const nameMatch = (game.name || '').toLocaleLowerCase().includes(normalizedLibrarySearch);
+        const idMatch = String(game.appId || '').includes(normalizedLibrarySearch);
+        return titleMatch || nameMatch || idMatch;
+      })
       .sort((gameA, gameB) => {
         const gameAInstalled = installedIds.has(gameA.appId) || runningIds.has(gameA.appId) || runningIds.has(Number(gameA.appId)) || runningIds.has(String(gameA.appId));
         const gameBInstalled = installedIds.has(gameB.appId) || runningIds.has(gameB.appId) || runningIds.has(Number(gameB.appId)) || runningIds.has(String(gameB.appId));

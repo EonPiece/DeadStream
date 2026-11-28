@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
@@ -38,6 +38,7 @@ struct SteamLibrarySnapshot {
     lua_app_ids: Vec<u32>,
     library_app_ids: Vec<u32>,
     installed_app_ids: Vec<u32>,
+    manifest_game_names: BTreeMap<u32, String>,
     game_stats: Vec<SteamAppStats>,
     recent_games: Vec<SteamAppStats>,
     scanned_at: u64,
@@ -376,9 +377,10 @@ fn collect_library_roots(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
-fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>) {
+fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>, BTreeMap<u32, String>) {
     let mut app_ids = BTreeSet::new();
     let mut installed_app_ids = BTreeSet::new();
+    let mut manifest_names = BTreeMap::new();
     for root in roots {
         let steamapps = root.join("steamapps");
         let Ok(entries) = fs::read_dir(&steamapps) else {
@@ -400,6 +402,12 @@ fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>) {
             };
             let parsed = parse_vdf(&contents);
             let app_state = child_object(&parsed, "AppState").unwrap_or(&parsed);
+            if let Some(name) = scalar(app_state, "name") {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    manifest_names.insert(app_id, trimmed.to_string());
+                }
+            }
             let Some(install_dir) = scalar(app_state, "installdir")
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
@@ -411,7 +419,7 @@ fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>) {
             }
         }
     }
-    (app_ids.into_iter().collect(), installed_app_ids.into_iter().collect())
+    (app_ids.into_iter().collect(), installed_app_ids.into_iter().collect(), manifest_names)
 }
 
 fn libraryfolder_app_ids(steam_root: &Path) -> Vec<u32> {
@@ -548,6 +556,7 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
             lua_app_ids: Vec::new(),
             library_app_ids: Vec::new(),
             installed_app_ids: Vec::new(),
+            manifest_game_names: BTreeMap::new(),
             game_stats: Vec::new(),
             recent_games: Vec::new(),
             scanned_at,
@@ -570,7 +579,7 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
     // Automatically synchronize depotcache manifests: mirror any manifests in config/depotcache
     // to root depotcache (and secondary library folders) so Steam accurately calculates game sizes!
     let _ = installer::auto_sync_depotcache_manifests(&steam_root, &roots);
-    let (manifest_app_ids, installed_app_ids) = manifest_app_ids(&roots);
+    let (manifest_app_ids, installed_app_ids, manifest_game_names) = manifest_app_ids(&roots);
     library_ids.extend(manifest_app_ids);
     let (account_name, local_config) = account_details(&steam_root);
     let game_stats = game_stats(local_config.as_deref());
@@ -589,6 +598,7 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
         lua_app_ids: lua_ids.into_iter().collect(),
         library_app_ids: library_ids.into_iter().collect(),
         installed_app_ids,
+        manifest_game_names,
         game_stats,
         recent_games,
         scanned_at,
@@ -2251,7 +2261,7 @@ mod tests {
             library_folders,
         )
         .unwrap();
-        let manifest = "\u{feff}\"AppState\" { \"appid\" \"123456\" \"installdir\" \"Second Game\" }";
+        let manifest = "\u{feff}\"AppState\" { \"appid\" \"123456\" \"name\" \"Second Game\" \"installdir\" \"Second Game\" }";
         fs::write(
             secondary_root.join("steamapps").join("appmanifest_123456.acf"),
             manifest,
@@ -2259,15 +2269,17 @@ mod tests {
         .unwrap();
         fs::write(
             other_steam_root.join("steamapps").join("appmanifest_789101.acf"),
-            "\"AppState\" { \"appid\" \"789101\" \"installdir\" \"Third Game\" }",
+            "\"AppState\" { \"appid\" \"789101\" \"name\" \"Third Game\" \"installdir\" \"Third Game\" }",
         )
         .unwrap();
 
         let roots = collect_library_roots(&[steam_root.clone(), other_steam_root.clone()]);
         assert_eq!(roots, vec![steam_root.clone(), secondary_root.clone(), other_steam_root]);
-        let (manifest_ids, installed_ids) = manifest_app_ids(&roots);
+        let (manifest_ids, installed_ids, manifest_names) = manifest_app_ids(&roots);
         assert_eq!(manifest_ids, vec![123456, 789101]);
         assert_eq!(installed_ids, vec![123456, 789101]);
+        assert_eq!(manifest_names.get(&123456).map(|s| s.as_str()), Some("Second Game"));
+        assert_eq!(manifest_names.get(&789101).map(|s| s.as_str()), Some("Third Game"));
         let mut all_library_ids = BTreeSet::from_iter(manifest_ids);
         all_library_ids.extend(libraryfolder_app_ids(&steam_root));
         assert_eq!(all_library_ids.into_iter().collect::<Vec<_>>(), vec![123456, 789101, 987654]);

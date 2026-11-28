@@ -34,6 +34,9 @@ export const normalizeSteamSnapshot = (payload) => {
   const recentGames = Array.isArray(payload?.recentGames)
     ? payload.recentGames.filter((game) => isValidGameId(game?.appId) && Number(game?.lastPlayedAt) > 0)
     : [];
+  const manifestGameNames = payload?.manifestGameNames && typeof payload.manifestGameNames === 'object'
+    ? payload.manifestGameNames
+    : {};
 
   return {
     steamFound: payload?.steamFound === true,
@@ -43,6 +46,7 @@ export const normalizeSteamSnapshot = (payload) => {
     luaAppIds,
     libraryAppIds,
     installedAppIds,
+    manifestGameNames,
     gameStats,
     recentGames,
     scannedAt: Number(payload?.scannedAt) || Date.now() / 1000,
@@ -141,6 +145,22 @@ export function useSteamManagement({
         if (!active) return;
         const snapshot = normalizeSteamSnapshot(payload);
         setSteamSnapshot(snapshot);
+        if (snapshot.manifestGameNames && Object.keys(snapshot.manifestGameNames).length > 0) {
+          setSteamAppDetails((current) => {
+            const next = { ...current };
+            let changed = false;
+            for (const [appIdStr, name] of Object.entries(snapshot.manifestGameNames)) {
+              const appId = Number(appIdStr);
+              if (!isValidGameId(appId) || typeof name !== 'string' || !name.trim()) continue;
+              const existing = next[appId]?.name || '';
+              if (!existing || existing.startsWith('Steam game ') || existing.startsWith('Juego ')) {
+                next[appId] = { ...(next[appId] || {}), appId, name: name.trim(), lookupSucceeded: true };
+                changed = true;
+              }
+            }
+            return changed ? next : current;
+          });
+        }
         setInstalledGameIds(new Set(snapshot.installedAppIds));
         setLastPlayedAt?.(
           Object.fromEntries(
@@ -312,18 +332,19 @@ export function useSteamManagement({
       const details = steamAppDetails[appId];
       const stats = steamStatsById.get(appId);
       const playtimeMinutes = Number(stats?.playtimeMinutes) || 0;
+      const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
       return toGame({
         ...(game || {}),
         ...details,
         appId,
-        name: details?.name || game?.name || directGamesMap.get(Number(appId))?.title || `Steam game ${appId}`,
+        name: details?.name || manifestName || game?.name || directGamesMap.get(Number(appId))?.title || `Steam game ${appId}`,
         playtimeMinutes,
         playtimeTwoWeeksMinutes: Number(stats?.playtimeTwoWeeksMinutes) || 0,
         lastPlayedAt: Number(stats?.lastPlayedAt) || 0,
         playtime: formatSteamPlaytime(playtimeMinutes),
       });
     });
-  }, [libraryGameIdsForUi, steamAppDetails, steamLibraryGames, steamStatsById, directGamesMap]);
+  }, [libraryGameIdsForUi, steamAppDetails, steamLibraryGames, steamStatsById, directGamesMap, steamSnapshot?.manifestGameNames]);
 
   const handleSteamDirectoryChange = useCallback(async (value) => {
     const trimmed = String(value || '').trim();
@@ -436,6 +457,17 @@ export function useSteamManagement({
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
     const appId = Number(game ? game.appId : gameOrAppId);
     if (!isValidGameId(appId)) return;
+
+    const candidateName = (game?.title || game?.name || '').trim();
+    if (candidateName && !candidateName.startsWith('Steam game ') && !candidateName.startsWith('Juego ')) {
+      setSteamAppDetails((current) => {
+        if (current[appId]?.name === candidateName) return current;
+        return {
+          ...current,
+          [appId]: { ...(current[appId] || {}), appId, name: candidateName, lookupSucceeded: true },
+        };
+      });
+    }
     const allowPlaceholder = Boolean(options?.allowPlaceholder);
 
     if (game && (game.name || game.title)) {
@@ -532,6 +564,17 @@ export function useSteamManagement({
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
     const appId = Number(game ? game.appId : gameOrAppId);
     if (!isValidGameId(appId)) return;
+
+    const candidateName = (game?.title || game?.name || '').trim();
+    if (candidateName && !candidateName.startsWith('Steam game ') && !candidateName.startsWith('Juego ')) {
+      setSteamAppDetails((current) => {
+        if (current[appId]?.name === candidateName) return current;
+        return {
+          ...current,
+          [appId]: { ...(current[appId] || {}), appId, name: candidateName, lookupSucceeded: true },
+        };
+      });
+    }
 
     const isInLibrary =
       libraryGameIdsForUi.has(appId) ||
