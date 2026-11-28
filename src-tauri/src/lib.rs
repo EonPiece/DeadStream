@@ -939,7 +939,27 @@ async fn fetch_steam_artwork_links(
         .await
         .map_err(|error| format!("Steam returned invalid App Details data: {error}"))?;
     let entry = &payload[app_id.to_string()];
-    let name = entry["data"]["name"].as_str().map(str::to_owned);
+    let mut name = entry["data"]["name"].as_str().map(str::to_owned);
+    if name.is_none() {
+        if let Ok(search_resp) = client
+            .get("https://store.steampowered.com/api/storesearch/")
+            .query(&[
+                ("term", app_id.to_string()),
+                ("l", "english".to_owned()),
+                ("cc", "us".to_owned()),
+            ])
+            .send()
+            .await
+        {
+            if let Ok(search_json) = search_resp.json::<serde_json::Value>().await {
+                if let Some(first_match) = search_json["items"].as_array().and_then(|items| {
+                    items.iter().find(|item| item["id"].as_u64() == Some(app_id as u64))
+                }) {
+                    name = first_match["name"].as_str().map(str::to_owned);
+                }
+            }
+        }
+    }
     let header_url = entry["data"]["header_image"]
         .as_str()
         .filter(|url| {
@@ -1263,6 +1283,88 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
         })
         .take(40)
         .collect();
+
+    Ok(results)
+}
+
+#[tauri::command]
+async fn resolve_steam_app_titles(
+    app_ids: Vec<u32>,
+) -> Result<std::collections::HashMap<u32, String>, String> {
+    use std::collections::HashMap;
+
+    let unique_ids: Vec<u32> = app_ids
+        .into_iter()
+        .filter(|id| *id > 0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    if unique_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .build()
+            .expect("valid Steam HTTP client configuration")
+    });
+
+    let mut results = HashMap::new();
+
+    // Query in concurrent chunks of 8 to prevent socket saturation
+    for chunk in unique_ids.chunks(8) {
+        let mut handles = Vec::new();
+        for &app_id in chunk {
+            let client = client.clone();
+            handles.push(tauri::async_runtime::spawn(async move {
+                // 1. Try store.steampowered.com/api/appdetails
+                let url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&filters=basic&l=english&cc=us");
+                if let Ok(resp) = client.get(&url).send().await {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        let entry = &json[app_id.to_string()];
+                        if entry["success"].as_bool() == Some(true) {
+                            if let Some(name) = entry["data"]["name"].as_str() {
+                                let trimmed = name.trim();
+                                if !trimmed.is_empty() {
+                                    return Some((app_id, trimmed.to_string()));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback to storesearch if appdetails was age-gated or restricted
+                let search_url = format!("https://store.steampowered.com/api/storesearch/?term={app_id}&l=english&cc=us");
+                if let Ok(resp) = client.get(&search_url).send().await {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(items) = json["items"].as_array() {
+                            for item in items {
+                                if item["id"].as_u64() == Some(app_id as u64) {
+                                    if let Some(name) = item["name"].as_str() {
+                                        let trimmed = name.trim();
+                                        if !trimmed.is_empty() {
+                                            return Some((app_id, trimmed.to_string()));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                None
+            }));
+        }
+
+        for handle in handles {
+            if let Ok(Some((app_id, name))) = handle.await {
+                results.insert(app_id, name);
+            }
+        }
+    }
 
     Ok(results)
 }
@@ -2153,6 +2255,7 @@ pub fn run() {
         .manage(aria2_engine::Aria2Service::default())
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
+            resolve_steam_app_titles,
             remove_steam_game,
             install_steam_game,
             repair_steam_download_cache,

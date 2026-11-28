@@ -92,6 +92,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
     .then((result) => {
       const entry = {
         appId: id,
+        name: typeof result?.name === 'string' && result.name.trim() ? result.name.trim() : null,
         headerUrl: typeof result?.headerUrl === 'string' ? result.headerUrl : null,
         coverUrl: typeof result?.coverUrl === 'string' ? result.coverUrl : null,
         cachedAt: Date.now(),
@@ -99,11 +100,16 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
       };
       cache[id] = entry;
       saveSteamArtworkCache();
+      if (entry.name && !entry.name.startsWith('Steam game ') && !entry.name.startsWith('Game ') && !entry.name.startsWith('Juego ')) {
+        window.dispatchEvent(new CustomEvent('deadstream:app-title-resolved', {
+          detail: { appId: id, name: entry.name }
+        }));
+      }
       return entry;
     })
     .catch(() => {
       const cachedAt = Date.now();
-      const entry = { appId: id, headerUrl: null, coverUrl: null, cachedAt, expiresAt: cachedAt + 5 * 60 * 1000 };
+      const entry = { appId: id, name: null, headerUrl: null, coverUrl: null, cachedAt, expiresAt: cachedAt + 5 * 60 * 1000 };
       cache[id] = entry;
       saveSteamArtworkCache();
       return entry;

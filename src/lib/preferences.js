@@ -128,17 +128,25 @@ export const loadCachedSteamLibrary = () => {
 export const loadCachedSteamAppDetails = () => {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STEAM_APP_DETAILS_CACHE_KEY) || '{}');
-    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-    return Object.fromEntries(Object.entries(saved).filter(([appId, game]) =>
-      isValidGameId(appId) &&
-      typeof game?.name === 'string' &&
-      game.name.trim() &&
-      !game.name.trim().startsWith('Steam game ') &&
-      !game.name.trim().startsWith('Juego ')
-    ).map(([appId, game]) => {
-      const { media: _unusedMedia, ...gameDetails } = game;
-      return [appId, { ...gameDetails, appId: Number(appId) }];
-    }));
+    const artworkSaved = JSON.parse(window.localStorage.getItem('deadstream:steam-artwork-links:v2') || '{}');
+    const merged = {};
+    if (artworkSaved && typeof artworkSaved === 'object' && !Array.isArray(artworkSaved)) {
+      for (const [appId, entry] of Object.entries(artworkSaved)) {
+        if (isValidGameId(appId) && typeof entry?.name === 'string' && entry.name.trim() &&
+            !entry.name.startsWith('Steam game ') && !entry.name.startsWith('Game ') && !entry.name.startsWith('Juego ')) {
+          merged[appId] = { appId: Number(appId), name: entry.name.trim(), lookupSucceeded: true };
+        }
+      }
+    }
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      for (const [appId, game] of Object.entries(saved)) {
+        if (isValidGameId(appId) && typeof game?.name === 'string' && game.name.trim() &&
+            !game.name.startsWith('Steam game ') && !game.name.startsWith('Game ') && !game.name.startsWith('Juego ')) {
+          merged[appId] = { ...(merged[appId] || {}), ...game, appId: Number(appId), name: game.name.trim() };
+        }
+      }
+    }
+    return merged;
   } catch {
     return {};
   }

@@ -17,6 +17,12 @@ import { getDirectGamePath, removeDirectGame } from '../lib/directGames';
 import { removeCachedArtworkForGame } from '../lib/gameMedia';
 import { setStorageItem } from '../lib/storage';
 
+export const isFallbackTitle = (title) => {
+  if (typeof title !== 'string' || !title.trim()) return true;
+  const clean = title.trim();
+  return clean.startsWith('Steam game ') || clean.startsWith('Game ') || clean.startsWith('Juego ');
+};
+
 export const normalizeSteamSnapshot = (payload) => {
   const rawLuaAppIds = Array.isArray(payload?.luaAppIds) ? payload.luaAppIds : payload?.appIds;
   const luaAppIds = Array.isArray(rawLuaAppIds)
@@ -82,6 +88,7 @@ export function useSteamManagement({
   const [installError, setInstallError] = useState('');
   const [placeholderPrompt, setPlaceholderPrompt] = useState(null);
   const previousActiveTabRef = useRef(activeTab);
+  const attemptedTitleResolutionRef = useRef(new Set());
 
   // Sync preferences with storage
   useEffect(() => {
@@ -153,7 +160,7 @@ export function useSteamManagement({
               const appId = Number(appIdStr);
               if (!isValidGameId(appId) || typeof name !== 'string' || !name.trim()) continue;
               const existing = next[appId]?.name || '';
-              if (!existing || existing.startsWith('Steam game ') || existing.startsWith('Juego ')) {
+              if (!existing || isFallbackTitle(existing)) {
                 next[appId] = { ...(next[appId] || {}), appId, name: name.trim(), lookupSucceeded: true };
                 changed = true;
               }
@@ -192,8 +199,67 @@ export function useSteamManagement({
     }
   }, [activeTab]);
 
-  // Batch query Steam app details for unknown app names
+  // Native direct Steam title resolution via Tauri
   useEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return undefined;
+
+    const allAppIds = [
+      ...(steamSnapshot?.luaAppIds || []),
+      ...(steamSnapshot?.libraryAppIds || []),
+      ...(steamSnapshot?.installedAppIds || []),
+      ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
+      ...(steamSnapshot?.recentGames || []).map((game) => game.appId),
+      ...libraryGameIds,
+    ].map(Number).filter(isValidGameId);
+
+    const pendingIds = [...new Set(allAppIds)].filter((appId) => {
+      if (attemptedTitleResolutionRef.current.has(appId)) return false;
+      return isFallbackTitle(steamAppDetails[appId]?.name);
+    });
+
+    if (!pendingIds.length) return undefined;
+
+    pendingIds.forEach((id) => attemptedTitleResolutionRef.current.add(id));
+    let active = true;
+
+    invoke('resolve_steam_app_titles', { appIds: pendingIds })
+      .then((resolvedMap) => {
+        if (!active || !resolvedMap || typeof resolvedMap !== 'object') return;
+        const entries = Object.entries(resolvedMap);
+        if (!entries.length) return;
+
+        setSteamAppDetails((current) => {
+          const next = { ...current };
+          let changed = false;
+          for (const [appIdStr, name] of entries) {
+            const appId = Number(appIdStr);
+            if (!isValidGameId(appId) || isFallbackTitle(name)) continue;
+            const clean = name.trim();
+            if (next[appId]?.name !== clean) {
+              next[appId] = {
+                ...(next[appId] || {}),
+                appId,
+                name: clean,
+                lookupSucceeded: true,
+              };
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
+      })
+      .catch((error) => {
+        if (active) console.warn('Native Steam title resolution error:', error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [libraryGameIds, steamAppDetails, steamSnapshot]);
+
+  // Batch query Steam app details for unknown app names (web / fallback)
+  useEffect(() => {
+    if (window.__TAURI_INTERNALS__) return undefined;
     const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
     const appIds = [...new Set([
       ...(steamSnapshot?.luaAppIds || []),
@@ -202,13 +268,13 @@ export function useSteamManagement({
       ...(steamSnapshot?.gameStats || []).map((game) => game.appId),
       ...(steamSnapshot?.recentGames || []).map((game) => game.appId),
       ...libraryGameIds,
-    ].map(Number).filter(isValidGameId))].filter((appId) => !steamAppDetails[appId]?.name);
+    ].map(Number).filter(isValidGameId))].filter((appId) => isFallbackTitle(steamAppDetails[appId]?.name));
     if (!baseUrl || !appIds.length) return undefined;
 
     let active = true;
     const controller = new AbortController();
     const batches = [];
-    for (let index = 0; index < appIds.length; index += 100) batches.push(appIds.slice(index, index + 100));
+    for (let index = 0; index < appIds.length; index += 25) batches.push(appIds.slice(index, index + 25));
 
     let nextBatchIndex = 0;
     const fetchBatch = async (batch) => {
@@ -243,11 +309,17 @@ export function useSteamManagement({
         if (!results.length) throw new Error('No Steam game details could be loaded');
         setSteamAppDetails((current) => {
           const next = { ...current };
+          let changed = false;
           results.flat().forEach((game) => {
-            if (!isValidGameId(game?.appId) || typeof game?.name !== 'string' || !game.name.trim()) return;
-            next[game.appId] = { appId: game.appId, name: game.name.trim(), lookupSucceeded: game.lookupSucceeded !== false };
+            const name = typeof game?.name === 'string' ? game.name.trim() : '';
+            if (!isValidGameId(game?.appId) || !name || isFallbackTitle(name)) return;
+            if (game.lookupSucceeded === false) return;
+            if (next[game.appId]?.name !== name) {
+              next[game.appId] = { appId: game.appId, name, lookupSucceeded: true };
+              changed = true;
+            }
           });
-          return next;
+          return changed ? next : current;
         });
       })
       .catch((error) => {
@@ -258,7 +330,26 @@ export function useSteamManagement({
       active = false;
       controller.abort();
     };
-  }, [backendApiUrl, libraryGameIds, steamSnapshot]);
+  }, [backendApiUrl, libraryGameIds, steamAppDetails, steamSnapshot]);
+
+  // Real-time title resolution from background artwork queries
+  useEffect(() => {
+    const onTitleResolved = (event) => {
+      const { appId, name } = event?.detail || {};
+      const numId = Number(appId);
+      if (!isValidGameId(numId) || isFallbackTitle(name)) return;
+      const cleanName = name.trim();
+      setSteamAppDetails((current) => {
+        if (current[numId]?.name === cleanName) return current;
+        return {
+          ...current,
+          [numId]: { ...(current[numId] || {}), appId: numId, name: cleanName, lookupSucceeded: true },
+        };
+      });
+    };
+    window.addEventListener('deadstream:app-title-resolved', onTitleResolved);
+    return () => window.removeEventListener('deadstream:app-title-resolved', onTitleResolved);
+  }, []);
 
   // Derived sets and catalog views
   const steamLibraryIds = useMemo(() => new Set([
@@ -290,17 +381,21 @@ export function useSteamManagement({
       const details = steamAppDetails[appId];
       const activity = steamStatsById.get(appId);
       const playtimeMinutes = Number(activity?.playtimeMinutes) || 0;
+      const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
+      const candidateName = (!isFallbackTitle(details?.name) ? details.name : null)
+        || (!isFallbackTitle(manifestName) ? manifestName : null)
+        || (!isFallbackTitle(directGamesMap.get(Number(appId))?.title) ? directGamesMap.get(Number(appId))?.title : null);
       return toGame({
         ...details,
         appId,
-        name: details?.name || directGamesMap.get(Number(appId))?.title || `Game ${appId}`,
+        name: candidateName || `Steam game ${appId}`,
         playtimeMinutes,
         playtimeTwoWeeksMinutes: Number(activity?.playtimeTwoWeeksMinutes) || 0,
         lastPlayedAt: Number(activity?.lastPlayedAt) || 0,
         playtime: formatSteamPlaytime(playtimeMinutes),
       });
     });
-  }, [steamAppDetails, steamLibraryIds, steamStatsById, directGamesMap]);
+  }, [steamAppDetails, steamLibraryIds, steamStatsById, directGamesMap, steamSnapshot?.manifestGameNames]);
 
   const steamRecentGames = useMemo(() => {
     const knownGames = new Map(steamLibraryGames.map((game) => [game.appId, game]));
@@ -308,7 +403,12 @@ export function useSteamManagement({
       const appId = Number(activity.appId);
       const knownGame = knownGames.get(appId);
       const details = steamAppDetails[appId];
-      const name = details?.name || knownGame?.name || directGamesMap.get(Number(appId))?.title || `Steam game ${appId}`;
+      const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
+      const candidateName = (!isFallbackTitle(details?.name) ? details.name : null)
+        || (!isFallbackTitle(knownGame?.name) ? knownGame.name : null)
+        || (!isFallbackTitle(manifestName) ? manifestName : null)
+        || (!isFallbackTitle(directGamesMap.get(Number(appId))?.title) ? directGamesMap.get(Number(appId))?.title : null);
+      const name = candidateName || `Steam game ${appId}`;
       if (!isValidGameId(appId)) return [];
       return [normalizeLocalSteamGame({ ...(knownGame || {}), ...details, ...activity, appId, name })].filter(Boolean);
     }).slice(0, 20);
@@ -333,11 +433,15 @@ export function useSteamManagement({
       const stats = steamStatsById.get(appId);
       const playtimeMinutes = Number(stats?.playtimeMinutes) || 0;
       const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
+      const candidateName = (!isFallbackTitle(details?.name) ? details.name : null)
+        || (!isFallbackTitle(manifestName) ? manifestName : null)
+        || (!isFallbackTitle(game?.name) ? game.name : null)
+        || (!isFallbackTitle(directGamesMap.get(Number(appId))?.title) ? directGamesMap.get(Number(appId))?.title : null);
       return toGame({
         ...(game || {}),
         ...details,
         appId,
-        name: details?.name || manifestName || game?.name || directGamesMap.get(Number(appId))?.title || `Steam game ${appId}`,
+        name: candidateName || `Steam game ${appId}`,
         playtimeMinutes,
         playtimeTwoWeeksMinutes: Number(stats?.playtimeTwoWeeksMinutes) || 0,
         lastPlayedAt: Number(stats?.lastPlayedAt) || 0,
@@ -459,7 +563,7 @@ export function useSteamManagement({
     if (!isValidGameId(appId)) return;
 
     const candidateName = (game?.title || game?.name || '').trim();
-    if (candidateName && !candidateName.startsWith('Steam game ') && !candidateName.startsWith('Juego ')) {
+    if (!isFallbackTitle(candidateName)) {
       setSteamAppDetails((current) => {
         if (current[appId]?.name === candidateName) return current;
         return {
@@ -469,17 +573,6 @@ export function useSteamManagement({
       });
     }
     const allowPlaceholder = Boolean(options?.allowPlaceholder);
-
-    if (game && (game.name || game.title)) {
-      setSteamAppDetails((current) => ({
-        ...current,
-        [appId]: {
-          ...current[appId],
-          appId,
-          name: String(game.name || game.title).trim(),
-        },
-      }));
-    }
 
     setHiddenGameIds((current) => {
       const next = new Set(current);
@@ -566,7 +659,7 @@ export function useSteamManagement({
     if (!isValidGameId(appId)) return;
 
     const candidateName = (game?.title || game?.name || '').trim();
-    if (candidateName && !candidateName.startsWith('Steam game ') && !candidateName.startsWith('Juego ')) {
+    if (!isFallbackTitle(candidateName)) {
       setSteamAppDetails((current) => {
         if (current[appId]?.name === candidateName) return current;
         return {
