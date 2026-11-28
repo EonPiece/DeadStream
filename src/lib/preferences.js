@@ -7,6 +7,12 @@ export const loadBackendApiUrl = () => {
   try {
     const stored = window.localStorage.getItem('deadstream:backend-api-url')?.trim().replace(/\/$/, '');
     if (stored && /^https?:\/\//i.test(stored) && !stored.includes('127.0.0.1:3000') && !stored.includes('localhost:3000')) {
+      if (stored.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
+        try {
+          window.localStorage.setItem('deadstream:backend-api-url', DEFAULT_BACKEND_API_URL);
+        } catch {}
+        return DEFAULT_BACKEND_API_URL;
+      }
       return stored;
     }
   } catch {

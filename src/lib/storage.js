@@ -74,7 +74,11 @@ export async function initStorageSync() {
   try {
     const persisted = await invoke('load_persistent_storage');
     if (persisted && typeof persisted === 'object') {
-      for (const [key, val] of Object.entries(persisted)) {
+      for (const [key, rawVal] of Object.entries(persisted)) {
+        let val = rawVal;
+        if (typeof val === 'string' && val.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
+          val = val.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev');
+        }
         if (!window.localStorage.getItem(key) && val !== null && val !== undefined) {
           window.localStorage.setItem(key, String(val));
         }
@@ -89,9 +93,17 @@ export async function initStorageSync() {
         const k = window.localStorage.key(i);
         if (k && k.startsWith('deadsteam:')) {
           const migratedKey = k.replace('deadsteam:', 'deadstream:');
+          let val = window.localStorage.getItem(k);
+          if (val && typeof val === 'string' && val.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
+            val = val.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev');
+          }
           if (!window.localStorage.getItem(migratedKey)) {
-            const val = window.localStorage.getItem(k);
             if (val !== null) window.localStorage.setItem(migratedKey, val);
+          }
+        } else if (k === 'deadstream:backend-api-url') {
+          const val = window.localStorage.getItem(k);
+          if (val && typeof val === 'string' && val.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
+            window.localStorage.setItem(k, val.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev'));
           }
         }
       }

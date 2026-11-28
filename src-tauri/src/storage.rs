@@ -29,7 +29,10 @@ pub fn load_all_storage_sync(app: &AppHandle) -> Result<HashMap<String, String>,
             let legacy_path = parent.join("com.deadsteam.client").join("storage.json");
             if legacy_path.exists() {
                 if let Ok(legacy_contents) = fs::read_to_string(&legacy_path) {
-                    let _ = fs::write(&path, &legacy_contents);
+                    let sanitized = legacy_contents
+                        .replace("deadsteam:", "deadstream:")
+                        .replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+                    let _ = fs::write(&path, &sanitized);
                 }
             }
         }
@@ -43,7 +46,13 @@ pub fn load_all_storage_sync(app: &AppHandle) -> Result<HashMap<String, String>,
 
     let contents = fs::read_to_string(&path)
         .map_err(|e| format!("Failed to read storage file: {e}"))?;
-    let data: HashMap<String, String> = serde_json::from_str(&contents).unwrap_or_default();
+    let sanitized = contents
+        .replace("deadsteam:", "deadstream:")
+        .replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+    if sanitized != contents {
+        let _ = fs::write(&path, &sanitized);
+    }
+    let data: HashMap<String, String> = serde_json::from_str(&sanitized).unwrap_or_default();
     *cache = Some(data.clone());
     Ok(data)
 }
