@@ -16,7 +16,7 @@ export const GameBypassDialog = ({
 
   useEffect(() => {
     if (open) {
-      const savedPref = window.localStorage.getItem('deadsteam:prefer-auto-bypass') === 'true';
+      const savedPref = window.localStorage.getItem('deadstream:prefer-auto-bypass') === 'true';
       setPreferByDefault(savedPref);
       setProgress(null);
     }

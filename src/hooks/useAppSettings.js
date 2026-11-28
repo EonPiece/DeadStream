@@ -110,21 +110,21 @@ export function useAppSettings() {
   }, [goBack, goForward]);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() =>
-    loadBooleanPreference('deadsteam:compact-sidebar', false)
+    loadBooleanPreference('deadstream:compact-sidebar', false)
   );
   const [isCompactWindow, setIsCompactWindow] = useState(() => window.innerWidth < 920);
   const sidebarCollapsed = isSidebarCollapsed || isCompactWindow;
 
   const [isMaximized, setIsMaximized] = useState(false);
   const [frostedSidebar, setFrostedSidebar] = useState(() =>
-    loadBooleanPreference('deadsteam:frosted-sidebar', false)
+    loadBooleanPreference('deadstream:frosted-sidebar', false)
   );
   const [autoRotate, setAutoRotate] = useState(() =>
-    loadBooleanPreference('deadsteam:auto-rotate', true)
+    loadBooleanPreference('deadstream:auto-rotate', true)
   );
   const [reduceMotion, setReduceMotion] = useState(() =>
     loadBooleanPreference(
-      'deadsteam:reduce-motion',
+      'deadstream:reduce-motion',
       typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false
     )
   );
@@ -135,7 +135,7 @@ export function useAppSettings() {
 
   // Save UI preferences on change to both localStorage and Rust file store
   useEffect(() => {
-    setStorageItem('deadsteam:frosted-sidebar', String(frostedSidebar));
+    setStorageItem('deadstream:frosted-sidebar', String(frostedSidebar));
     if (window.__TAURI_INTERNALS__) {
       invoke('set_window_frosted_vibrancy', { enabled: Boolean(frostedSidebar) }).catch((err) => {
         console.error('Failed to set window frosted vibrancy:', err);
@@ -144,23 +144,23 @@ export function useAppSettings() {
   }, [frostedSidebar]);
 
   useEffect(() => {
-    setStorageItem('deadsteam:compact-sidebar', String(isSidebarCollapsed));
+    setStorageItem('deadstream:compact-sidebar', String(isSidebarCollapsed));
   }, [isSidebarCollapsed]);
 
   useEffect(() => {
-    setStorageItem('deadsteam:auto-rotate', String(autoRotate));
+    setStorageItem('deadstream:auto-rotate', String(autoRotate));
   }, [autoRotate]);
 
   useEffect(() => {
     document.documentElement.dataset.reduceMotion = String(reduceMotion);
-    setStorageItem('deadsteam:reduce-motion', String(reduceMotion));
+    setStorageItem('deadstream:reduce-motion', String(reduceMotion));
     return () => {
       delete document.documentElement.dataset.reduceMotion;
     };
   }, [reduceMotion]);
 
   useEffect(() => {
-    setStorageItem('deadsteam:startup-page', startupPage);
+    setStorageItem('deadstream:startup-page', startupPage);
   }, [startupPage]);
 
   // Window compact size observer - zero layout thrashing

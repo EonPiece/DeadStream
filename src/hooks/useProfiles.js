@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isValidGameId } from '../lib/gameIds';
 import { loadFavoriteGameIds, loadHiddenLuaAppIds, loadLibraryGameIds } from '../lib/preferences';
 
-const PROFILES_KEY = 'deadsteam:profiles-v1';
-const ACTIVE_PROFILE_KEY = 'deadsteam:active-profile-v1';
+const PROFILES_KEY = 'deadstream:profiles-v1';
+const ACTIVE_PROFILE_KEY = 'deadstream:active-profile-v1';
 const AVATAR_THEMES = ['blue-purple', 'emerald-teal', 'orange-red', 'indigo-cyan'];
 
 const normalizeIdList = (value) => Array.isArray(value)
@@ -36,7 +36,7 @@ const loadProfileState = () => {
   if (!profiles.length) {
     let showInstalledGames = true;
     try {
-      const savedDefault = window.localStorage.getItem('deadsteam:show-installed-games');
+      const savedDefault = window.localStorage.getItem('deadstream:show-installed-games');
       if (savedDefault !== null) showInstalledGames = savedDefault === 'true';
     } catch { /* Use the default enabled state. */ }
     profiles = [{
@@ -161,10 +161,10 @@ export const useProfiles = () => {
       window.localStorage.setItem(ACTIVE_PROFILE_KEY, profileState.activeProfileId);
       if (currentProfile) {
         // Keep these legacy values in sync so older builds can still migrate the active profile.
-        window.localStorage.setItem('deadsteam:library', JSON.stringify(currentProfile.libraryGameIds));
-        window.localStorage.setItem('deadsteam:favorites', JSON.stringify(currentProfile.favoriteGameIds));
-        window.localStorage.setItem('deadsteam:hidden-lua-apps', JSON.stringify(currentProfile.hiddenGameIds));
-        window.localStorage.setItem('deadsteam:show-installed-games', String(currentProfile.showInstalledGames));
+        window.localStorage.setItem('deadstream:library', JSON.stringify(currentProfile.libraryGameIds));
+        window.localStorage.setItem('deadstream:favorites', JSON.stringify(currentProfile.favoriteGameIds));
+        window.localStorage.setItem('deadstream:hidden-lua-apps', JSON.stringify(currentProfile.hiddenGameIds));
+        window.localStorage.setItem('deadstream:show-installed-games', String(currentProfile.showInstalledGames));
       }
     } catch { /* Keep profiles available in memory if local storage is unavailable. */ }
   }, [profileState]);

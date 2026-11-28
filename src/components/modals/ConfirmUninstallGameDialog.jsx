@@ -12,7 +12,7 @@ export const ConfirmUninstallGameDialog = ({ game, onCancel, onConfirm }) => (
       Uninstall {game?.title ? `“${game.title}”` : 'this game'}?
     </h2>
     <p id="uninstall-game-description" className="mt-3 text-sm leading-relaxed text-gray-300">
-      This deletes the game’s local Steam files. It will stay in your DeadSteam library.
+      This deletes the game’s local Steam files. It will stay in your DeadStream library.
     </p>
     <div className="mt-7 flex justify-end gap-3">
       <button

@@ -1,11 +1,11 @@
 import { isValidGameId } from './gameIds';
 import { toGame } from '../data/gameCatalog';
 
-export const DEFAULT_BACKEND_API_URL = 'https://deadsteam-backend.unt1tletalks.workers.dev';
+export const DEFAULT_BACKEND_API_URL = 'https://deadstream-backend.unt1tletalks.workers.dev';
 
 export const loadBackendApiUrl = () => {
   try {
-    const stored = window.localStorage.getItem('deadsteam:backend-api-url')?.trim().replace(/\/$/, '');
+    const stored = window.localStorage.getItem('deadstream:backend-api-url')?.trim().replace(/\/$/, '');
     if (stored && /^https?:\/\//i.test(stored) && !stored.includes('127.0.0.1:3000') && !stored.includes('localhost:3000')) {
       return stored;
     }
@@ -26,7 +26,7 @@ export const loadBooleanPreference = (key, fallback = false) => {
 
 export const loadStartupPage = () => {
   try {
-    const stored = window.localStorage.getItem('deadsteam:startup-page');
+    const stored = window.localStorage.getItem('deadstream:startup-page');
     return ['home', 'search', 'library'].includes(stored) ? stored : 'home';
   } catch {
     return 'home';
@@ -35,7 +35,7 @@ export const loadStartupPage = () => {
 
 export const loadLibraryGameIds = () => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem('deadsteam:library') || 'null');
+    const saved = JSON.parse(window.localStorage.getItem('deadstream:library') || 'null');
     if (Array.isArray(saved)) {
       return new Set(saved.map(Number).filter(isValidGameId));
     }
@@ -47,7 +47,7 @@ export const loadLibraryGameIds = () => {
 
 export const loadHiddenLuaAppIds = () => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem('deadsteam:hidden-lua-apps') || '[]');
+    const saved = JSON.parse(window.localStorage.getItem('deadstream:hidden-lua-apps') || '[]');
     return Array.isArray(saved) ? new Set(saved.map(Number).filter(isValidGameId)) : new Set();
   } catch {
     return new Set();
@@ -56,7 +56,7 @@ export const loadHiddenLuaAppIds = () => {
 
 export const loadFavoriteGameIds = () => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem('deadsteam:favorites') || 'null');
+    const saved = JSON.parse(window.localStorage.getItem('deadstream:favorites') || 'null');
     if (Array.isArray(saved)) {
       return new Set(saved.map(Number).filter(isValidGameId));
     }
@@ -66,9 +66,9 @@ export const loadFavoriteGameIds = () => {
   return new Set();
 };
 
-export const STEAM_LIBRARY_CACHE_KEY = 'deadsteam:local-steam-library-v3';
+export const STEAM_LIBRARY_CACHE_KEY = 'deadstream:local-steam-library-v3';
 
-export const STEAM_APP_DETAILS_CACHE_KEY = 'deadsteam:steam-app-details';
+export const STEAM_APP_DETAILS_CACHE_KEY = 'deadstream:steam-app-details';
 
 export const formatSteamPlaytime = (minutes) => {
   const totalMinutes = Number(minutes);
@@ -141,7 +141,7 @@ export const initialSteamScanStatus = () => {
 
 export const loadCustomSteamFolder = () => {
   try {
-    return window.localStorage.getItem('deadsteam:custom-steam-folder') || '';
+    return window.localStorage.getItem('deadstream:custom-steam-folder') || '';
   } catch {
     return '';
   }
@@ -149,7 +149,7 @@ export const loadCustomSteamFolder = () => {
 
 export const loadLastPlayedAt = () => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem('deadsteam:last-played') || '{}');
+    const saved = JSON.parse(window.localStorage.getItem('deadstream:last-played') || '{}');
     if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
       return Object.fromEntries(
         Object.entries(saved).filter(([appId, timestamp]) => isValidGameId(appId) && Number.isFinite(Number(timestamp))),

@@ -16,7 +16,7 @@ export const useAutoUpdater = () => {
   const [errorMessage, setErrorMessage] = useState(null);
   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
   const [autoCheckEnabled, setAutoCheckState] = useState(() =>
-    loadBooleanPreference('deadsteam:auto-check-updates', true)
+    loadBooleanPreference('deadstream:auto-check-updates', true)
   );
   const [lastChecked, setLastChecked] = useState(null);
 
@@ -120,7 +120,7 @@ export const useAutoUpdater = () => {
 
   const toggleAutoCheck = useCallback((enabled) => {
     setAutoCheckState(enabled);
-    setStorageItem('deadsteam:auto-check-updates', String(enabled));
+    setStorageItem('deadstream:auto-check-updates', String(enabled));
   }, []);
 
   // Immediate check on startup so the update dialog is the first thing that shows up

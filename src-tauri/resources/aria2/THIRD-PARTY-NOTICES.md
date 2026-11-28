@@ -1,6 +1,6 @@
 # aria2
 
-DeadSteam bundles the 64-bit Windows build of aria2 1.37.0 from the official
+DeadStream bundles the 64-bit Windows build of aria2 1.37.0 from the official
 aria2 project release:
 
 - Project: https://github.com/aria2/aria2
@@ -10,5 +10,5 @@ aria2 project release:
 - Windows build notes: `README.mingw`
 - OpenSSL license notice shipped with the binary: `LICENSE.OpenSSL`
 
-The aria2 executable remains a separate child process. DeadSteam communicates
+The aria2 executable remains a separate child process. DeadStream communicates
 with it over a loopback-only JSON-RPC endpoint protected by a per-process token.

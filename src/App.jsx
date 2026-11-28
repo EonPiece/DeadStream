@@ -18,7 +18,7 @@ class ErrorBoundary extends Component {
     return { hasError: true, error };
   }
   componentDidCatch(error, errorInfo) {
-    console.error('DeadSteam unhandled UI error:', error, errorInfo);
+    console.error('DeadStream unhandled UI error:', error, errorInfo);
   }
   render() {
     if (this.state.hasError) {

@@ -124,7 +124,7 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
   }, [isActive, searchQuery]);
 
   // The API supplies only the default catalogue. Entered queries use Steam's
-  // store search command and do not query the DeadSteam API.
+  // store search command and do not query the DeadStream API.
   const results = useMemo(() => {
     const hasQuery = Boolean(searchQuery.trim());
     if (!hasQuery) return apiCatalogGames;
@@ -192,7 +192,7 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
           {results.length === 0 && !searchQuery.trim() && catalogLoadStatus === 'offline' && (
             <div className="w-full pt-10 text-gray-500">
               <p className={typeClass('title')}>Catalog unavailable</p>
-              <p className="mt-2 text-gray-600">Reconnect to the DeadSteam API to load the curated game list.</p>
+              <p className="mt-2 text-gray-600">Reconnect to the DeadStream API to load the curated game list.</p>
             </div>
           )}
 

@@ -12,7 +12,7 @@ export const ApiOfflineDialog = ({ open, onDismiss }) => {
         API is offline
       </h2>
       <p id="api-offline-description" className="mt-3 text-sm leading-relaxed text-gray-300">
-        DeadSteam can’t reach the API right now. We’re working to fix it. You can keep using the app, but online features may be unavailable.
+        DeadStream can’t reach the API right now. We’re working to fix it. You can keep using the app, but online features may be unavailable.
       </p>
       <div className="mt-7 flex justify-end">
         <button

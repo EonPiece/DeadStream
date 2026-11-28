@@ -72,7 +72,7 @@ export function useSteamManagement({
   const [steamScanError, setSteamScanError] = useState('');
   const [steamScanRequest, setSteamScanRequest] = useState(0);
   const [includeManifests, setIncludeManifests] = useState(() =>
-    loadBooleanPreference('deadsteam:include-manifests', true)
+    loadBooleanPreference('deadstream:include-manifests', true)
   );
   const [installingGameIds, setInstallingGameIds] = useState(() => new Set());
   const [installError, setInstallError] = useState('');
@@ -85,15 +85,15 @@ export function useSteamManagement({
   }, [steamAppDetails]);
 
   useEffect(() => {
-    setStorageItem('deadsteam:include-manifests', JSON.stringify(includeManifests));
+    setStorageItem('deadstream:include-manifests', JSON.stringify(includeManifests));
   }, [includeManifests]);
 
   useEffect(() => {
     if (customSteamFolder) {
-      setStorageItem('deadsteam:custom-steam-folder', customSteamFolder);
+      setStorageItem('deadstream:custom-steam-folder', customSteamFolder);
     } else {
       try {
-        window.localStorage.removeItem('deadsteam:custom-steam-folder');
+        window.localStorage.removeItem('deadstream:custom-steam-folder');
       } catch {}
     }
   }, [customSteamFolder]);
@@ -406,7 +406,7 @@ export function useSteamManagement({
   }, [customSteamFolder, steamSnapshot]);
 
   const removeSteamGame = useCallback(async (appId, { preserveArtwork = false, keepLua = true } = {}) => {
-    if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadSteam desktop app.');
+    if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadStream desktop app.');
     const numId = Number(appId);
     const customPath = getDirectGamePath(numId);
     try {
@@ -452,7 +452,7 @@ export function useSteamManagement({
     setHiddenGameIds((current) => {
       const next = new Set(current);
       next.delete(appId);
-      setStorageItem('deadsteam:hidden-lua-apps', JSON.stringify([...next]));
+      setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
       return next;
     });
 
@@ -497,7 +497,7 @@ export function useSteamManagement({
         });
         setHiddenGameIds((current) => {
           const next = new Set(current).add(appId);
-          setStorageItem('deadsteam:hidden-lua-apps', JSON.stringify([...next]));
+          setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
           return next;
         });
         throw err;
@@ -545,7 +545,7 @@ export function useSteamManagement({
       }
       setHiddenGameIds((current) => {
         const next = new Set(current).add(appId);
-        setStorageItem('deadsteam:hidden-lua-apps', JSON.stringify([...next]));
+        setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
         return next;
       });
       setLibraryGameIds((current) => {

@@ -19,7 +19,7 @@ export function useGameRuntime({
   const gameActionIdsRef = useRef(new Set());
   const [executableStatus, setExecutableStatus] = useState(() => ({}));
   const [preferAutoBypass, setPreferAutoBypass] = useState(() =>
-    loadBooleanPreference('deadsteam:prefer-auto-bypass', false)
+    loadBooleanPreference('deadstream:prefer-auto-bypass', false)
   );
   const [pendingBypassGame, setPendingBypassGame] = useState(null);
   const [applyingBypass, setApplyingBypass] = useState(false);
@@ -30,13 +30,13 @@ export function useGameRuntime({
 
   const handlePreferAutoBypassChange = useCallback((enabled) => {
     setPreferAutoBypass(enabled);
-    setStorageItem('deadsteam:prefer-auto-bypass', String(enabled));
+    setStorageItem('deadstream:prefer-auto-bypass', String(enabled));
   }, []);
 
   const handleAskToInstallBypassChange = useCallback((enabled) => {
     const autoBypass = !enabled;
     setPreferAutoBypass(autoBypass);
-    setStorageItem('deadsteam:prefer-auto-bypass', String(autoBypass));
+    setStorageItem('deadstream:prefer-auto-bypass', String(autoBypass));
   }, []);
 
   const handleCancelBypass = useCallback(() => {
@@ -51,7 +51,7 @@ export function useGameRuntime({
     const customPath = getDirectGamePath(appId);
     let launchOptions = '';
     try {
-      launchOptions = window.localStorage.getItem(`deadsteam:launch-options:${appId}`) || '';
+      launchOptions = window.localStorage.getItem(`deadstream:launch-options:${appId}`) || '';
     } catch {}
 
     await invoke('launch_game', {
@@ -176,7 +176,7 @@ export function useGameRuntime({
           if (availableBypass) {
             let preferAuto = false;
             try {
-              preferAuto = window.localStorage.getItem('deadsteam:prefer-auto-bypass') === 'true';
+              preferAuto = window.localStorage.getItem('deadstream:prefer-auto-bypass') === 'true';
             } catch {
               preferAuto = false;
             }
@@ -236,7 +236,7 @@ export function useGameRuntime({
   }, [runningGameIds, customSteamFolder, steamSnapshot, allInstalledGameIds, libraryCatalogGames, executeLaunch, setLastPlayedAt]);
 
   const openGameFiles = useCallback(async (appId) => {
-    if (!window.__TAURI_INTERNALS__) throw new Error('Opening game folders is only available in the DeadSteam desktop app.');
+    if (!window.__TAURI_INTERNALS__) throw new Error('Opening game folders is only available in the DeadStream desktop app.');
     const customPath = getDirectGamePath(appId);
     return await invoke('open_game_folder', {
       appId: Number(appId),
@@ -246,7 +246,7 @@ export function useGameRuntime({
   }, [customSteamFolder, steamSnapshot]);
 
   const createDesktopShortcut = useCallback(async (appId, gameName) => {
-    if (!window.__TAURI_INTERNALS__) throw new Error('Desktop shortcuts are only available in the DeadSteam desktop app.');
+    if (!window.__TAURI_INTERNALS__) throw new Error('Desktop shortcuts are only available in the DeadStream desktop app.');
     const customPath = getDirectGamePath(appId);
     return await invoke('create_game_desktop_shortcut', {
       appId: Number(appId),

@@ -45,8 +45,8 @@ const GENERIC_FOLDER_NAMES = new Set([
   'desktop',
   'my games',
   'steam',
-  'deadsteamdownloads',
-  'deadsteam',
+  'deadstreamdownloads',
+  'deadstream',
 ]);
 
 function sanitizeFolderName(name) {

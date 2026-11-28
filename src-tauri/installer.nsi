@@ -537,8 +537,11 @@ Page custom PageSteamDirectory PageLeaveSteamDirectory
 
 Function AutoDetectSteamPath
   ${If} $SteamDir == ""
-    ; 1. DeadSteam registry if previously set
-    ReadRegStr $0 HKCU "Software\DeadSteam" "SteamPath"
+    ; 1. DeadStream registry if previously set (or legacy DeadSteam)
+    ReadRegStr $0 HKCU "Software\DeadStream" "SteamPath"
+    ${If} $0 == ""
+      ReadRegStr $0 HKCU "Software\DeadSteam" "SteamPath"
+    ${EndIf}
     ${If} $0 != ""
     ${AndIf} ${FileExists} "$0\steamapps\*.*"
       StrCpy $SteamDir $0
@@ -617,7 +620,7 @@ Function PageSteamDirectory
     StrCpy $OptLaunchApp 1
   ${EndIf}
 
-  !insertmacro MUI_HEADER_TEXT "Configuration & Preferences" "Configure your Steam directory and DeadSteam setup preferences."
+  !insertmacro MUI_HEADER_TEXT "Configuration & Preferences" "Configure your Steam directory and DeadStream setup preferences."
 
   nsDialogs::Create 1018
   Pop $DialogSteam
@@ -715,8 +718,8 @@ Function PageSteamDirectory
     ${NSD_SetState} $StartMenuShortcutCheckbox ${BST_UNCHECKED}
   ${EndIf}
 
-  ; Checkbox 5: Launch DeadSteam
-  ${NSD_CreateCheckbox} 0 111u 100% 12u "Launch DeadSteam after installation completes"
+  ; Checkbox 5: Launch DeadStream
+  ${NSD_CreateCheckbox} 0 111u 100% 12u "Launch DeadStream after installation completes"
   Pop $LaunchAppCheckbox
   SetCtlColors $LaunchAppCheckbox 0xEDEDED 0x1E1F20
   System::Call 'uxtheme::SetWindowTheme(p $LaunchAppCheckbox, w "DarkMode_Explorer", w NULL)'
@@ -732,7 +735,10 @@ Function PageSteamDirectory
 FunctionEnd
 
 Function LoadShowInstalledGamesPreference
-  ReadRegDWORD $ShowInstalledGames HKCU "Software\DeadSteam" "ShowInstalledGames"
+  ReadRegDWORD $ShowInstalledGames HKCU "Software\DeadStream" "ShowInstalledGames"
+  ${If} $ShowInstalledGames == ""
+    ReadRegDWORD $ShowInstalledGames HKCU "Software\DeadSteam" "ShowInstalledGames"
+  ${EndIf}
   ${If} $ShowInstalledGames == ""
     StrCpy $ShowInstalledGames 1
   ${EndIf}
@@ -1089,10 +1095,10 @@ Section Install
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
 
   ; Save Steam directory in registry
-  WriteRegDWORD HKCU "Software\DeadSteam" "ShowInstalledGames" $ShowInstalledGames
-  WriteRegDWORD HKCU "Software\DeadSteam" "PendingShowInstalledGames" $ShowInstalledGames
+  WriteRegDWORD HKCU "Software\DeadStream" "ShowInstalledGames" $ShowInstalledGames
+  WriteRegDWORD HKCU "Software\DeadStream" "PendingShowInstalledGames" $ShowInstalledGames
   ${If} $SteamDir != ""
-    WriteRegStr HKCU "Software\DeadSteam" "SteamPath" "$SteamDir"
+    WriteRegStr HKCU "Software\DeadStream" "SteamPath" "$SteamDir"
 
     ; Run initial BetterSteamTools installation into the set Steam path if opted in
     ${If} $OptBetterSteamTools = 1
@@ -1304,9 +1310,9 @@ Section Uninstall
     DeleteRegKey /ifempty HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
 
-    ; Clean DeadSteam registry
-    DeleteRegValue HKCU "Software\DeadSteam" "SteamPath"
-    DeleteRegKey /ifempty HKCU "Software\DeadSteam"
+    ; Clean DeadStream registry
+    DeleteRegValue HKCU "Software\DeadStream" "SteamPath"
+    DeleteRegKey /ifempty HKCU "Software\DeadStream"
 
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"

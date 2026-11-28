@@ -8,7 +8,7 @@ export const withMediaCacheVersion = (value) => {
   if (typeof value !== 'string' || !value.includes('/api/media/')) return value;
   try {
     const isAbsolute = /^https?:\/\//i.test(value);
-    const parsed = new URL(value, 'http://deadsteam.local');
+    const parsed = new URL(value, 'http://deadstream.local');
     parsed.searchParams.set('v', '6');
     return isAbsolute ? parsed.href : `${parsed.pathname}${parsed.search}`;
   } catch {
@@ -23,7 +23,7 @@ export const mediaRouteFor = (type, appId) => `/api/media/${type}/${appId}?v=6`;
   if (typeof url !== 'string' || !url) return '';
   if (/^https?:\/\//i.test(url)) return url;
   if (!url.startsWith('/api/')) return url.startsWith('/') ? url : `/${url}`;
-  const base = String(apiBaseUrl || 'https://deadsteam-backend.unt1tletalks.workers.dev').trim().replace(/\/$/, '');
+  const base = String(apiBaseUrl || 'https://deadstream-backend.unt1tletalks.workers.dev').trim().replace(/\/$/, '');
   return `${base}${url.startsWith('/') ? url : `/${url}`}`;
 };
 
@@ -33,7 +33,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
   return resolveMediaUrl(game.media?.[key] || mediaRouteFor(routeType, game.appId), apiBaseUrl);
 };
 
- const STEAM_ARTWORK_CACHE_KEY = 'deadsteam:steam-artwork-links:v2';
+ const STEAM_ARTWORK_CACHE_KEY = 'deadstream:steam-artwork-links:v2';
 
  const STEAM_ARTWORK_CACHE_TTL = 24 * 60 * 60 * 1000;
 
@@ -45,7 +45,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
 
  const readSteamArtworkCache = () => {
   try {
-    window.localStorage.removeItem('deadsteam:steam-artwork-links:v1');
+    window.localStorage.removeItem('deadstream:steam-artwork-links:v1');
     const value = JSON.parse(window.localStorage.getItem(STEAM_ARTWORK_CACHE_KEY) || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     return Object.fromEntries(Object.entries(value)
@@ -201,7 +201,7 @@ export const useSteamArtwork = (games) => {
   return false;
 };
 
- const ARTWORK_IMAGE_SRC_CACHE_KEY = 'deadsteam:artwork-image-paths:v1';
+ const ARTWORK_IMAGE_SRC_CACHE_KEY = 'deadstream:artwork-image-paths:v1';
 
  const ARTWORK_IMAGE_CACHE_TTL = 24 * 60 * 60 * 1000;
 

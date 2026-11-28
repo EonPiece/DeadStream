@@ -12,7 +12,7 @@ fn updater_client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .connect_timeout(Duration::from_secs(6))
-            .user_agent("DeadSteam-Client/1.0 (Windows NT 10.0; Win64; x64)")
+            .user_agent("DeadStream-Client/1.0 (Windows NT 10.0; Win64; x64)")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -140,7 +140,7 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
     let client = updater_client();
 
     let response = client
-        .get("https://api.github.com/repos/EonPiece/DeadSteam/releases?per_page=10")
+        .get("https://api.github.com/repos/EonPiece/DeadStream/releases?per_page=10")
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -174,7 +174,7 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateInfo, String> {
                 update_available: false,
                 current_version: current_version_str.clone(),
                 latest_version: current_version_str,
-                release_name: "DeadSteam".to_string(),
+                release_name: "DeadStream".to_string(),
                 release_notes: String::new(),
                 published_at: String::new(),
                 download_url: None,
@@ -233,7 +233,7 @@ pub async fn download_and_apply_update(
 ) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
-        .user_agent("DeadSteam-Client/1.0 (Windows NT 10.0; Win64; x64)")
+        .user_agent("DeadStream-Client/1.0 (Windows NT 10.0; Win64; x64)")
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -245,7 +245,7 @@ pub async fn download_and_apply_update(
 
     let temp_dir = std::env::temp_dir();
     let clean_version = version.replace(|c: char| !c.is_alphanumeric() && c != '.', "_");
-    let target_filename = format!("deadsteam_update_{clean_version}.exe");
+    let target_filename = format!("deadstream_update_{clean_version}.exe");
     let dest_path = temp_dir.join(&target_filename);
 
     let req = client
@@ -341,7 +341,7 @@ pub async fn download_and_apply_update(
     // The installer is a native GUI executable, so it runs without any command prompt window.
     // /UPDATE: Performs non-destructive update, preserving user data and existing shortcuts.
     // /P: Passive mode (clean progress dialog, automatically closes on completion).
-    // /R: Automatically relaunches the updated DeadSteam executable once installation completes.
+    // /R: Automatically relaunches the updated DeadStream executable once installation completes.
     // /ARGS "": Ensures the relaunched app receives clean empty launch arguments.
     #[cfg(windows)]
     {
@@ -409,23 +409,23 @@ mod tests {
     fn test_find_installer_asset() {
         let assets = vec![
             GitHubAsset {
-                name: "DeadSteam_1.0.1_x64_portable.zip".to_string(),
+                name: "DeadStream_1.0.1_x64_portable.zip".to_string(),
                 size: 20000000,
                 browser_download_url: "https://example.com/portable.zip".to_string(),
             },
             GitHubAsset {
-                name: "DeadSteam_1.0.1_x64-setup.exe".to_string(),
+                name: "DeadStream_1.0.1_x64-setup.exe".to_string(),
                 size: 15000000,
                 browser_download_url: "https://example.com/setup.exe".to_string(),
             },
             GitHubAsset {
-                name: "DeadSteam_1.0.1_x64_en-US.msi".to_string(),
+                name: "DeadStream_1.0.1_x64_en-US.msi".to_string(),
                 size: 18000000,
                 browser_download_url: "https://example.com/installer.msi".to_string(),
             },
         ];
 
         let chosen = find_installer_asset(&assets).unwrap();
-        assert_eq!(chosen.name, "DeadSteam_1.0.1_x64-setup.exe");
+        assert_eq!(chosen.name, "DeadStream_1.0.1_x64-setup.exe");
     }
 }

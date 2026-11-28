@@ -145,7 +145,7 @@ export const SettingsView = ({
         <div className="mx-auto max-w-4xl">
           <header className="mb-6 border-b border-white/10 pb-5">
             <h1 className="text-2xl font-bold leading-tight text-white">Settings</h1>
-            <p className="mt-1 text-xs text-gray-400">Make DeadSteam feel right on your desktop.</p>
+            <p className="mt-1 text-xs text-gray-400">Make DeadStream feel right on your desktop.</p>
           </header>
 
           {/* Profile Section */}
@@ -173,7 +173,7 @@ export const SettingsView = ({
                 </div>
               </SettingRow>
 
-              <SettingRow title="Profile picture" description="Choose a square image; DeadSteam crops it to fit your profile avatar.">
+              <SettingRow title="Profile picture" description="Choose a square image; DeadStream crops it to fit your profile avatar.">
                 <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:justify-end">
                   <span className="grid h-8 w-8 flex-shrink-0 place-items-center overflow-hidden rounded-full bg-[#3b3d3e]">
                     {activeProfile?.avatar ? (
@@ -232,7 +232,7 @@ export const SettingsView = ({
               <SettingRow title="Compact sidebar" description="Keep navigation icons-only when there is room to expand.">
                 <ToggleSwitch label="Compact sidebar" checked={sidebarCollapsed} onChange={onSidebarCollapsedChange} />
               </SettingRow>
-              <SettingRow title="Open on launch" description="Choose which page DeadSteam opens to." last>
+              <SettingRow title="Open on launch" description="Choose which page DeadStream opens to." last>
                 <div className="relative">
                   <select
                     value={startupPage}
@@ -258,7 +258,7 @@ export const SettingsView = ({
                 title="Current version"
                 description={
                   autoUpdater?.updateInfo?.update_available
-                    ? `DeadSteam v${autoUpdater.updateInfo.latest_version} is available for download. All your profiles, games, and settings will remain intact.`
+                    ? `DeadStream v${autoUpdater.updateInfo.latest_version} is available for download. All your profiles, games, and settings will remain intact.`
                     : autoUpdater?.lastChecked
                       ? `Up to date (v${autoUpdater.updateInfo?.current_version || '1.0.0'}). Checked ${autoUpdater.lastChecked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
                       : `Installed: v${autoUpdater?.updateInfo?.current_version || '1.0.0'}.`
@@ -316,7 +316,7 @@ export const SettingsView = ({
 
               <SettingRow
                 title="Automatic updates"
-                description="Check for new releases in the background when DeadSteam opens."
+                description="Check for new releases in the background when DeadStream opens."
                 last
               >
                 <ToggleSwitch
@@ -334,7 +334,7 @@ export const SettingsView = ({
             {autoUpdater?.status === 'up_to_date' && (
               <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
                 <CheckCircle2 size={13} />
-                <span>You're on the latest version of DeadSteam.</span>
+                <span>You're on the latest version of DeadStream.</span>
               </div>
             )}
           </section>
@@ -376,7 +376,7 @@ export const SettingsView = ({
                   )}
                 </div>
               </SettingRow>
-              <SettingRow title="Downloaded game images" description="Remove the local covers and headers DeadSteam saved for your library and search cards. Images download again when needed.">
+              <SettingRow title="Downloaded game images" description="Remove the local covers and headers DeadStream saved for your library and search cards. Images download again when needed.">
                 <button
                   type="button"
                   disabled={Boolean(cacheAction)}
@@ -386,7 +386,7 @@ export const SettingsView = ({
                   {cacheAction === 'artwork' ? 'Clearing…' : 'Clear downloaded images'}
                 </button>
               </SettingRow>
-              <SettingRow title="WebView cache" description="Clear the WebView’s cached files and site data. DeadSteam’s local settings and library data are restored afterward." last>
+              <SettingRow title="WebView cache" description="Clear the WebView’s cached files and site data. DeadStream’s local settings and library data are restored afterward." last>
                 <button
                   type="button"
                   disabled={Boolean(cacheAction)}
@@ -406,7 +406,7 @@ export const SettingsView = ({
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
               <SettingRow
                 title="Steam directory"
-                description="Location of your Steam installation. DeadSteam auto-detects this folder, or you can browse and set it manually."
+                description="Location of your Steam installation. DeadStream auto-detects this folder, or you can browse and set it manually."
               >
                 <div className="flex w-full min-w-0 flex-col gap-2 lg:w-[min(32rem,48vw)]">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -531,7 +531,7 @@ export const SettingsView = ({
 
               <SettingRow
                 title="Clear collection"
-                description={`${libraryCount} ${libraryCount === 1 ? 'game' : 'games'} shown in your DeadSteam library. This clears the local list until you add more.`}
+                description={`${libraryCount} ${libraryCount === 1 ? 'game' : 'games'} shown in your DeadStream library. This clears the local list until you add more.`}
                 last
               >
                 {confirmClear ? (
@@ -580,7 +580,7 @@ export const SettingsView = ({
           Delete “{activeProfile?.name || 'this profile'}”?
         </h2>
         <p id="delete-profile-description" className="mt-3 text-sm leading-relaxed text-gray-300">
-          This permanently deletes this profile’s library, favorites, and profile picture. DeadSteam will switch to another profile.
+          This permanently deletes this profile’s library, favorites, and profile picture. DeadStream will switch to another profile.
         </p>
         <div className="mt-7 flex justify-end gap-2.5">
           <button

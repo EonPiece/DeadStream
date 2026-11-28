@@ -14,7 +14,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const [activeRecentGame, setActiveRecentGame] = useState(null);
   const [heroManifest, setHeroManifest] = useState(() => {
     try {
-      const saved = JSON.parse(window.localStorage.getItem('deadsteam:home-hero-manifest') || 'null');
+      const saved = JSON.parse(window.localStorage.getItem('deadstream:home-hero-manifest') || 'null');
       if (Array.isArray(saved) && saved.length > 0) return saved;
     } catch {}
     return [];
@@ -73,7 +73,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
           if (!controller.signal.aborted) {
             setHeroManifest(heroes);
             try {
-              window.localStorage.setItem('deadsteam:home-hero-manifest', JSON.stringify(heroes));
+              window.localStorage.setItem('deadstream:home-hero-manifest', JSON.stringify(heroes));
             } catch {}
           }
         })
@@ -336,7 +336,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
         </div>
       </div>
 
-      {/* DeadSteam News Section */}
+      {/* DeadStream News Section */}
       <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
@@ -344,7 +344,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
             onClick={() => setIsNewsOpen(!isNewsOpen)}
             className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
           >
-            DeadSteam News
+            DeadStream News
             <button onClick={(e) => e.stopPropagation()} className="text-gray-400 hover:text-white transition-colors mt-0.5 ml-1">
               <Settings size={18} />
             </button>
@@ -402,7 +402,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
               ))}
               {newsItems.length === 0 && (
                 <p className="text-sm text-gray-500">
-                  {newsStatus === 'loading' ? 'Loading DeadSteam News…' : newsStatus === 'offline' ? 'DeadSteam News is unavailable right now.' : 'No DeadSteam News has been published yet.'}
+                  {newsStatus === 'loading' ? 'Loading DeadStream News…' : newsStatus === 'offline' ? 'DeadStream News is unavailable right now.' : 'No DeadStream News has been published yet.'}
                 </p>
               )}
             </div>

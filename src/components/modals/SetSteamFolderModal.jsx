@@ -65,7 +65,7 @@ export const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
           <div>
             <h2 className="text-lg font-bold text-white">Set Steam Directory</h2>
             <p className="mt-1 text-xs text-gray-400">
-              DeadSteam needs your Steam installation directory to place game configuration and manifest files.
+              DeadStream needs your Steam installation directory to place game configuration and manifest files.
             </p>
           </div>
           <button

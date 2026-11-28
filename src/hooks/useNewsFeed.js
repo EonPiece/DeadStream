@@ -15,12 +15,12 @@ export function useNewsFeed(backendApiUrl) {
       headers: { Accept: 'application/json' },
     })
       .then((response) => {
-        if (!response.ok) throw new Error(`DeadSteam News returned ${response.status}`);
+        if (!response.ok) throw new Error(`DeadStream News returned ${response.status}`);
         return response.json();
       })
       .then((payload) => {
         if (payload?.success !== true || !Array.isArray(payload.results)) {
-          throw new Error('DeadSteam News returned an invalid response');
+          throw new Error('DeadStream News returned an invalid response');
         }
         const results = payload.results.filter((item) =>
           item && typeof item.id === 'string' && typeof item.title === 'string' &&
@@ -33,7 +33,7 @@ export function useNewsFeed(backendApiUrl) {
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
-        console.warn('Unable to load DeadSteam News:', error);
+        console.warn('Unable to load DeadStream News:', error);
         setNewsItems([]);
         setNewsStatus('offline');
       });

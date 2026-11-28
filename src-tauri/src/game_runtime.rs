@@ -297,7 +297,7 @@ pub fn stop_game_sync(
         }
     }
 
-    Err("DeadSteam has no running process for this game.".to_owned())
+    Err("DeadStream has no running process for this game.".to_owned())
 }
 
 pub fn running_game_ids_sync(

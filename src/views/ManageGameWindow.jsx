@@ -61,7 +61,7 @@ export const ManageGameWindow = ({ game }) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [launchOptions, setLaunchOptions] = useState(() => {
     try {
-      return window.localStorage.getItem(`deadsteam:launch-options:${game.appId}`) || '';
+      return window.localStorage.getItem(`deadstream:launch-options:${game.appId}`) || '';
     } catch {
       return '';
     }
@@ -515,7 +515,7 @@ export const ManageGameWindow = ({ game }) => {
 
   const saveLaunchOptions = () => {
     try {
-      window.localStorage.setItem(`deadsteam:launch-options:${game.appId}`, launchOptions);
+      window.localStorage.setItem(`deadstream:launch-options:${game.appId}`, launchOptions);
     } catch {}
   };
 

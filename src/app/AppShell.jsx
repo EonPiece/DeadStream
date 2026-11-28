@@ -200,19 +200,19 @@ export default function AppShell({
           </button>
         </div>
 
-        {/* DeadSteam Logo & Profile Switcher */}
+        {/* DeadStream Logo & Profile Switcher */}
         <div className={`relative z-[80] flex items-center mb-4 h-12 whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
 
           {/* Left Aligned: Logo & Title */}
           <div className="flex items-center gap-0.5">
             <img
-              src="/deadsteam-logo.png"
-              alt="DeadSteam emblem"
+              src="/deadstream-logo.png"
+              alt="DeadStream emblem"
               className="w-7 h-7 object-contain flex-shrink-0"
             />
             {!sidebarCollapsed && (
               <span className={`${typeClass("subtitle")} text-white tracking-tight -ml-1 animate-in fade-in duration-150`}>
-                DeadSteam
+                DeadStream
               </span>
             )}
           </div>

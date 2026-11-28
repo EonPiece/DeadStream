@@ -271,8 +271,8 @@ pub(crate) fn discover_steam_roots() -> Vec<PathBuf> {
         use winreg::{HKCU, HKLM};
 
         for (root, subkey, value_name) in [
-            (&HKCU, r"Software\DeadSteam", "SteamPath"),
-            (&HKLM, r"Software\DeadSteam", "SteamPath"),
+            (&HKCU, r"Software\DeadStream", "SteamPath"),
+            (&HKLM, r"Software\DeadStream", "SteamPath"),
             (&HKCU, r"Software\Valve\Steam", "SteamPath"),
             (&HKLM, r"Software\WOW6432Node\Valve\Steam", "InstallPath"),
             (&HKLM, r"Software\Valve\Steam", "InstallPath"),
@@ -909,7 +909,7 @@ async fn fetch_steam_artwork_links(
     let client = STEAM_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("DeadSteam/0.1")
+            .user_agent("DeadStream/0.1")
             .build()
             .expect("valid Steam HTTP client configuration")
     });
@@ -1070,7 +1070,7 @@ async fn cache_artwork_image(
     let source = reqwest::Url::parse(&source_url)
         .map_err(|error| format!("Invalid artwork URL: {error}"))?;
     if !is_cacheable_artwork_source(&source) {
-        return Err("This artwork URL cannot be cached by DeadSteam.".to_owned());
+        return Err("This artwork URL cannot be cached by DeadStream.".to_owned());
     }
 
     let source_hash = artwork_source_hash(&source_url);
@@ -1098,7 +1098,7 @@ async fn cache_artwork_image(
     let client = STEAM_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("DeadSteam/0.1")
+            .user_agent("DeadStream/0.1")
             .build()
             .expect("valid Steam HTTP client configuration")
     });
@@ -1212,7 +1212,7 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
     let client = STEAM_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
-            .user_agent("DeadSteam/0.1")
+            .user_agent("DeadStream/0.1")
             .build()
             .expect("valid Steam HTTP client configuration")
     });
@@ -2016,7 +2016,7 @@ fn set_steam_folder_registry(path: String) -> Result<String, String> {
 
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (key, _) = hkcu
-            .create_subkey(r"Software\DeadSteam")
+            .create_subkey(r"Software\DeadStream")
             .map_err(|e| format!("Failed to create registry key: {e}"))?;
         key.set_value("SteamPath", &clean)
             .map_err(|e| format!("Failed to write SteamPath to registry: {e}"))?;
@@ -2032,7 +2032,7 @@ fn take_pending_show_installed_games() -> Option<bool> {
         use winreg::RegKey;
 
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        if let Ok(key) = hkcu.open_subkey(r"Software\DeadSteam") {
+        if let Ok(key) = hkcu.open_subkey(r"Software\DeadStream") {
             if let Ok(enabled) = key.get_value::<u32, _>("PendingShowInstalledGames") {
                 let _ = key.delete_value("PendingShowInstalledGames");
                 return Some(enabled != 0);
@@ -2051,7 +2051,7 @@ fn set_show_installed_games_preference(enabled: bool) -> Result<(), String> {
 
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (key, _) = hkcu
-            .create_subkey(r"Software\DeadSteam")
+            .create_subkey(r"Software\DeadStream")
             .map_err(|error| format!("Failed to save installed-games preference: {error}"))?;
         key.set_value("ShowInstalledGames", &u32::from(enabled))
             .map_err(|error| format!("Failed to save installed-games preference: {error}"))?;
@@ -2215,7 +2215,7 @@ pub fn run() {
             updater::get_app_version,
         ])
         .build(tauri::generate_context!())
-        .expect("error while running DeadSteam");
+        .expect("error while running DeadStream");
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             app_handle

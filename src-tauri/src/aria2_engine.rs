@@ -201,7 +201,7 @@ impl Aria2Service {
             .path()
             .app_data_dir()
             .ok()
-            .unwrap_or_else(|| std::env::temp_dir().join("DeadSteam"));
+            .unwrap_or_else(|| std::env::temp_dir().join("DeadStream"));
         let _ = std::fs::create_dir_all(&app_data_dir);
         let session_file = app_data_dir.join("aria2.session");
         let dht_file = app_data_dir.join("dht.dat");
@@ -286,7 +286,7 @@ impl Aria2Service {
             .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
             .arg("--seed-time=0")
             .arg("--bt-max-peers=120")
-            .arg("--peer-agent=DeadSteam/0.1")
+            .arg("--peer-agent=DeadStream/0.1")
             .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -516,7 +516,7 @@ pub(crate) fn resolve_default_download_directory(app: &AppHandle) -> PathBuf {
                 .map(|p| PathBuf::from(p).join("Downloads"))
                 .ok()
         })
-        .unwrap_or_else(|| std::env::temp_dir().join("DeadSteamDownloads"))
+        .unwrap_or_else(|| std::env::temp_dir().join("DeadStreamDownloads"))
 }
 
 fn validate_download_request(
@@ -805,7 +805,7 @@ fn is_safe_to_remove_directory(dir: &Path, app: &AppHandle) -> bool {
         let forbidden = [
             "downloads", "download", "desktop", "documents", "temp", "tmp",
             "windows", "system32", "program files", "program files (x86)",
-            "appdata", "local", "roaming", "deadsteam", "users",
+            "appdata", "local", "roaming", "deadstream", "users",
         ];
         if forbidden.contains(&lower.as_str()) {
             return false;

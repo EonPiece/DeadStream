@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 const desktopOnly = () => {
   if (!window.__TAURI_INTERNALS__) {
-    throw new Error('The aria2 download engine is only available in the DeadSteam desktop app.');
+    throw new Error('The aria2 download engine is only available in the DeadStream desktop app.');
   }
 };
 

@@ -5,5 +5,5 @@ src-tauri/target-*/
 src-tauri/gen/
 *.log
 installers/
-DeadSteam-source.zip
+DeadStream-source.zip
 public/steam-games/

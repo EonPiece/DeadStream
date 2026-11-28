@@ -1,12 +1,12 @@
 [package]
-name = "deadsteam"
+name = "deadstream"
 version = "1.0.0"
 description = "A desktop Steam game discovery and collection app"
-authors = ["DeadSteam"]
+authors = ["DeadStream"]
 edition = "2021"
 
 [lib]
-name = "deadsteam_lib"
+name = "deadstream_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

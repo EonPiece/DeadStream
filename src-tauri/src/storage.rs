@@ -24,6 +24,18 @@ pub fn load_all_storage_sync(app: &AppHandle) -> Result<HashMap<String, String>,
 
     let path = resolve_storage_path(app)?;
     if !path.exists() {
+        // Transparent migration from legacy com.deadsteam.client if present
+        if let Some(parent) = path.parent().and_then(|p| p.parent()) {
+            let legacy_path = parent.join("com.deadsteam.client").join("storage.json");
+            if legacy_path.exists() {
+                if let Ok(legacy_contents) = fs::read_to_string(&legacy_path) {
+                    let _ = fs::write(&path, &legacy_contents);
+                }
+            }
+        }
+    }
+
+    if !path.exists() {
         let empty = HashMap::new();
         *cache = Some(empty.clone());
         return Ok(empty);

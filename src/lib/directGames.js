@@ -1,6 +1,6 @@
 import { setStorageItem } from './storage';
 
-const DIRECT_GAMES_KEY = 'deadsteam:direct-games';
+const DIRECT_GAMES_KEY = 'deadstream:direct-games';
 
 export function getDirectGames() {
   try {
@@ -101,7 +101,7 @@ export function saveDirectGame(gameData) {
     console.error('Failed to save direct game:', err);
   }
 
-  window.dispatchEvent(new CustomEvent('deadsteam:direct-games-updated', { detail: nextGames }));
+  window.dispatchEvent(new CustomEvent('deadstream:direct-games-updated', { detail: nextGames }));
   return updatedItem;
 }
 
@@ -117,7 +117,7 @@ export function removeDirectGame(appId) {
     console.error('Failed to remove direct game:', err);
   }
 
-  window.dispatchEvent(new CustomEvent('deadsteam:direct-games-updated', { detail: nextGames }));
+  window.dispatchEvent(new CustomEvent('deadstream:direct-games-updated', { detail: nextGames }));
 }
 
 export async function syncWithAria2List(downloadsList, checkExecutableFn) {
@@ -260,6 +260,6 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
     try {
       setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(updatedGames));
     } catch {}
-    window.dispatchEvent(new CustomEvent('deadsteam:direct-games-updated', { detail: updatedGames }));
+    window.dispatchEvent(new CustomEvent('deadstream:direct-games-updated', { detail: updatedGames }));
   }
 }

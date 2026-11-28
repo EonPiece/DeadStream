@@ -1,8 +1,8 @@
  <div align="center">
 
-<img src="public/deadsteam-logo.png" width="150" alt="DeadSteam Logo">
+<img src="public/deadstream-logo.png" width="150" alt="DeadStream Logo">
 
-# DeadSteam
+# DeadStream
 
 A lightweight desktop client for discovering Steam games, managing local libraries, and handling manifests and game installations.
 
@@ -43,7 +43,7 @@ A lightweight desktop client for discovering Steam games, managing local librari
 
 ## Sources & External Resources
 
-DeadSteam uses or references the following third-party projects and services:
+DeadStream uses or references the following third-party projects and services:
 
 <ul>
 <li><a href="https://github.com/aria2/aria2">aria2</a> – Multi-connection download engine.</li>
@@ -60,8 +60,8 @@ DeadSteam uses or references the following third-party projects and services:
 Clone the repository:
 
 ```bash
-git clone https://github.com/EonPiece/DeadSteam.git
-cd DeadSteam
+git clone https://github.com/EonPiece/DeadStream.git
+cd DeadStream
 ```
 
 Install dependencies:
@@ -99,7 +99,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Project Structure
 
 ```text
-DeadSteam/
+DeadStream/
 ├── public/          # Static assets and artwork
 ├── src/             # React frontend
 ├── src-tauri/       # Rust backend
@@ -120,9 +120,9 @@ Join our [Discord server](https://discord.gg/yRk5nKPVJ).
 
 ## Disclaimer
 
-DeadSteam is an independent project and is not affiliated with, endorsed by, sponsored by, or officially associated with Valve Corporation or Steam. Steam is a trademark of Valve Corporation.
+DeadStream is an independent project and is not affiliated with, endorsed by, sponsored by, or officially associated with Valve Corporation or Steam. Steam is a trademark of Valve Corporation.
 
-DeadSteam is provided as a game library management and download utility. It does not grant ownership, licenses, or authorization to access third-party games or content.
+DeadStream is provided as a game library management and download utility. It does not grant ownership, licenses, or authorization to access third-party games or content.
 
 Features involving manifests, Lua configurations, game bypasses, online fixes, and third-party downloads are intended for personal, non-commercial use only. Users are solely responsible for how they use these features.
 
@@ -132,7 +132,7 @@ The Software is provided "AS IS", without warranties or guarantees of any kind. 
 
 ## License
 
-DeadSteam is distributed under the **Free Distribution, No Modification License (FDNM) v1.0**.
+DeadStream is distributed under the **Free Distribution, No Modification License (FDNM) v1.0**.
 
 The license permits free personal, non-commercial use and redistribution of the original, unmodified Software, subject to its terms.
 
@@ -150,7 +150,7 @@ Third-party dependencies, binaries, services, and other components may be subjec
 
 <div align="center">
 
-**DeadSteam — Built for the community.**
+**DeadStream — Built for the community.**
 
 <sub>© 2026 EonPiece. All rights reserved.</sub>
 

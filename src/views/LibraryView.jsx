@@ -430,7 +430,7 @@ export const LibraryView = ({
               </h2>
               <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-400">
                 {steamScanStatus === 'loading' || steamScanStatus === 'refreshing'
-                    ? 'DeadSteam is checking Steam’s local game files and account history.'
+                    ? 'DeadStream is checking Steam’s local game files and account history.'
                   : steamScanStatus === 'not-found'
                     ? 'Install or launch Steam on this PC, then refresh the scan.'
                     : steamScanStatus === 'error'

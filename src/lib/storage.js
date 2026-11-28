@@ -2,21 +2,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 /**
- * Prefix filter to only backup DeadSteam application data and preferences
+ * Prefix filter to only backup DeadStream application data and preferences
  */
-const IS_DEADSTEAM_KEY = (key) =>
+const IS_DEADSTREAM_KEY = (key) =>
   typeof key === 'string' &&
-  (key.startsWith('deadsteam:') || key.startsWith('steam:'));
+  (key.startsWith('deadstream:') || key.startsWith('deadsteam:') || key.startsWith('steam:'));
 
 /**
- * Read all DeadSteam localStorage entries as a key-value object
+ * Read all DeadStream localStorage entries as a key-value object
  */
-export function getLocalDeadSteamEntries() {
+export function getLocalDeadStreamEntries() {
   const entries = {};
   try {
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
-      if (key && IS_DEADSTEAM_KEY(key)) {
+      if (key && IS_DEADSTREAM_KEY(key)) {
         entries[key] = window.localStorage.getItem(key) || '';
       }
     }
@@ -61,7 +61,7 @@ export function removeStorageItem(key) {
   } catch {}
 
   if (window.__TAURI_INTERNALS__) {
-    const entries = getLocalDeadSteamEntries();
+    const entries = getLocalDeadStreamEntries();
     invoke('save_persistent_storage', { entries }).catch(() => {});
   }
 }
@@ -78,9 +78,25 @@ export async function initStorageSync() {
         if (!window.localStorage.getItem(key) && val !== null && val !== undefined) {
           window.localStorage.setItem(key, String(val));
         }
+        if (key.startsWith('deadsteam:')) {
+          const migratedKey = key.replace('deadsteam:', 'deadstream:');
+          if (!window.localStorage.getItem(migratedKey) && val !== null && val !== undefined) {
+            window.localStorage.setItem(migratedKey, String(val));
+          }
+        }
+      }
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('deadsteam:')) {
+          const migratedKey = k.replace('deadsteam:', 'deadstream:');
+          if (!window.localStorage.getItem(migratedKey)) {
+            const val = window.localStorage.getItem(k);
+            if (val !== null) window.localStorage.setItem(migratedKey, val);
+          }
+        }
       }
       // If we have items in localStorage that are not in persistent storage yet, flush them
-      const current = getLocalDeadSteamEntries();
+      const current = getLocalDeadStreamEntries();
       if (Object.keys(current).length > 0) {
         await invoke('save_persistent_storage', { entries: { ...persisted, ...current } });
       }
@@ -96,7 +112,7 @@ export async function initStorageSync() {
 export async function flushToPersistentStorage() {
   if (!window.__TAURI_INTERNALS__) return;
   try {
-    const entries = getLocalDeadSteamEntries();
+    const entries = getLocalDeadStreamEntries();
     await invoke('save_persistent_storage', { entries });
   } catch (err) {
     console.error('Failed to flush storage to disk:', err);
@@ -105,9 +121,9 @@ export async function flushToPersistentStorage() {
 
 /**
  * Safe WebView cache clearing:
- * 1. Flushes all DeadSteam state to Rust file store on disk (<app_data>/storage.json)
+ * 1. Flushes all DeadStream state to Rust file store on disk (<app_data>/storage.json)
  * 2. Clears webview browsing data
- * 3. Restores all DeadSteam entries from the disk file store back into localStorage
+ * 3. Restores all DeadStream entries from the disk file store back into localStorage
  */
 export async function safeClearWebviewCache() {
   if (!window.__TAURI_INTERNALS__) {
@@ -138,5 +154,5 @@ export async function safeClearWebviewCache() {
   }
 
   if (clearError) throw clearError;
-  return 'WebView cache cleared. DeadSteam settings and library data were safely preserved.';
+  return 'WebView cache cleared. DeadStream settings and library data were safely preserved.';
 }

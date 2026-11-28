@@ -212,11 +212,21 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
 
     let client = crate::installer::shared_http_client();
 
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to query game bypass API at {url}: {e}"))?;
+    let mut response_res = client.get(&url).send().await;
+
+    // Seamless fallback to legacy worker if new worker domain is not yet deployed on Cloudflare
+    if (response_res.is_err() || response_res.as_ref().map(|r| r.status() == reqwest::StatusCode::NOT_FOUND).unwrap_or(false))
+        && url.contains("deadstream-backend")
+    {
+        let fallback_url = url.replace("deadstream-backend", "deadsteam-backend");
+        if let Ok(fallback_resp) = client.get(&fallback_url).send().await {
+            if fallback_resp.status().is_success() {
+                response_res = Ok(fallback_resp);
+            }
+        }
+    }
+
+    let response = response_res.map_err(|e| format!("Failed to query game bypass API at {url}: {e}"))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
@@ -502,7 +512,7 @@ pub async fn install_game_bypass_files_impl(
     })
 }
 
-pub const GAME_BYPASS_MARKER_FILE: &str = ".deadsteam_bypass";
+pub const GAME_BYPASS_MARKER_FILE: &str = ".deadstream_bypass";
 
 pub fn write_bypass_marker(destination: &Path, app_id: u32, files_count: usize, extracted_archives: &[String]) {
     let marker_path = destination.join(GAME_BYPASS_MARKER_FILE);
@@ -546,11 +556,13 @@ pub fn is_game_bypass_applied_sync(
     }
 
     let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadsteam_bypass.json");
-    Ok(marker_file.is_file() || alt_marker_file.is_file())
+    let alt_marker_file = target.join(".deadstream_bypass.json");
+    let legacy_marker = target.join(".deadsteam_bypass");
+    let legacy_alt_marker = target.join(".deadsteam_bypass.json");
+    Ok(marker_file.is_file() || alt_marker_file.is_file() || legacy_marker.is_file() || legacy_alt_marker.is_file())
 }
 
-/// Removes game bypass files, restores any vanilla files saved in `.deadsteam_backup`,
+/// Removes game bypass files, restores any vanilla files saved in `.deadstream_backup`,
 /// and deletes the bypass marker.
 pub fn remove_game_bypass_sync(
     app_id: u32,
@@ -575,7 +587,7 @@ pub fn remove_game_bypass_sync(
         return Err(format!("Destination folder does not exist: {}", target.display()));
     }
 
-    let backup_dir = target.join(".deadsteam_backup");
+    let backup_dir = target.join(".deadstream_backup");
     let mut restored = 0;
     if backup_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&backup_dir) {
@@ -594,7 +606,7 @@ pub fn remove_game_bypass_sync(
     }
 
     let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadsteam_bypass.json");
+    let alt_marker_file = target.join(".deadstream_bypass.json");
     let _ = fs::remove_file(marker_file);
     let _ = fs::remove_file(alt_marker_file);
 
@@ -979,9 +991,9 @@ fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Res
     Ok(())
 }
 
-/// Backs up any existing files that would be overwritten by archive extraction to `.deadsteam_backup/`
+/// Backs up any existing files that would be overwritten by archive extraction to `.deadstream_backup/`
 fn backup_existing_archive_files(executable: &Path, archive: &Path, destination: &Path) {
-    let backup_dir = destination.join(".deadsteam_backup");
+    let backup_dir = destination.join(".deadstream_backup");
     if let Ok(output) = Command::new(executable)
         .arg("l")
         .arg("-slt")
@@ -1356,7 +1368,7 @@ fn process_detail(output: &[u8]) -> Option<String> {
     }
 }
 
-pub const ONLINE_FIX_MARKER_FILE: &str = ".deadsteam_onlinefix";
+pub const ONLINE_FIX_MARKER_FILE: &str = ".deadstream_onlinefix";
 
 pub fn write_online_fix_marker(
     destination: &Path,
@@ -1375,7 +1387,7 @@ pub fn write_online_fix_marker(
         "appliedAtSecs": now_secs,
     });
     let serialized = marker_json.to_string();
-    let _ = fs::write(destination.join(".deadsteam_onlinefix.json"), &serialized);
+    let _ = fs::write(destination.join(".deadstream_onlinefix.json"), &serialized);
     let _ = fs::write(destination.join(ONLINE_FIX_MARKER_FILE), &serialized);
 }
 
@@ -1395,12 +1407,25 @@ pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, 
 
     let client = crate::installer::shared_http_client();
 
-    let response = client
+    let mut response_res = client
         .get(&url)
         .query(&[("name", title)])
         .send()
-        .await
-        .map_err(|e| format!("Failed to query Online-Fix API at {url}: {e}"))?;
+        .await;
+
+    // Seamless fallback to legacy worker if new worker domain is not yet deployed on Cloudflare
+    if (response_res.is_err() || response_res.as_ref().map(|r| r.status() == reqwest::StatusCode::NOT_FOUND).unwrap_or(false))
+        && url.contains("deadstream-backend")
+    {
+        let fallback_url = url.replace("deadstream-backend", "deadsteam-backend");
+        if let Ok(fallback_resp) = client.get(&fallback_url).query(&[("name", title)]).send().await {
+            if fallback_resp.status().is_success() {
+                response_res = Ok(fallback_resp);
+            }
+        }
+    }
+
+    let response = response_res.map_err(|e| format!("Failed to query Online-Fix API at {url}: {e}"))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
@@ -1457,12 +1482,14 @@ pub fn is_online_fix_applied_sync(
     }
 
     let marker = target.join(ONLINE_FIX_MARKER_FILE);
-    let alt_marker = target.join(".deadsteam_onlinefix.json");
+    let alt_marker = target.join(".deadstream_onlinefix.json");
+    let legacy_marker = target.join(".deadsteam_onlinefix");
+    let legacy_alt_marker = target.join(".deadsteam_onlinefix.json");
     let of_dll64 = target.join("OnlineFix64.dll");
     let of_dll = target.join("OnlineFix.dll");
     let of_ini = target.join("OnlineFix.ini");
 
-    Ok(marker.is_file() || alt_marker.is_file() || of_dll64.is_file() || of_dll.is_file() || of_ini.is_file())
+    Ok(marker.is_file() || alt_marker.is_file() || legacy_marker.is_file() || legacy_alt_marker.is_file() || of_dll64.is_file() || of_dll.is_file() || of_ini.is_file())
 }
 
 pub async fn install_online_fix_impl(
@@ -1632,7 +1659,7 @@ pub fn remove_online_fix_sync(
         return Err(format!("Destination folder does not exist: {}", target.display()));
     }
 
-    let backup_dir = target.join(".deadsteam_backup");
+    let backup_dir = target.join(".deadstream_backup");
     let mut restored = 0;
     if backup_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&backup_dir) {
@@ -1660,7 +1687,7 @@ pub fn remove_online_fix_sync(
         "OnlineFix.url",
         "dlllist.txt",
         ONLINE_FIX_MARKER_FILE,
-        ".deadsteam_onlinefix.json",
+        ".deadstream_onlinefix.json",
     ];
 
     for name in files_to_clean {

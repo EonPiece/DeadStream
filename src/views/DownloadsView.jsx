@@ -101,7 +101,7 @@ function getCleanDirName(dirPath) {
   if (!dirPath) return '';
   const parts = dirPath.replace(/\\/g, '/').split('/').filter(Boolean);
   const last = parts.pop() || '';
-  const generic = ['downloads', 'temp', 'deadsteam', 'deadsteamdownloads', 'games'];
+  const generic = ['downloads', 'temp', 'deadstream', 'deadstreamdownloads', 'games'];
   if (generic.includes(last.toLowerCase())) return '';
   return last;
 }
@@ -183,8 +183,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       if (Array.isArray(e.detail)) setDirectGames(e.detail);
       else setDirectGames(getDirectGames());
     };
-    window.addEventListener('deadsteam:direct-games-updated', handleDirectUpdate);
-    return () => window.removeEventListener('deadsteam:direct-games-updated', handleDirectUpdate);
+    window.addEventListener('deadstream:direct-games-updated', handleDirectUpdate);
+    return () => window.removeEventListener('deadstream:direct-games-updated', handleDirectUpdate);
   }, []);
 
   const fetchDownloads = useCallback(async () => {

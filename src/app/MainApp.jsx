@@ -77,7 +77,7 @@ export default function MainApp() {
   const [backendApiUrl, setBackendApiUrl] = useState(loadBackendApiUrl);
   useEffect(() => {
     const trimmed = backendApiUrl.trim().replace(/\/$/, '');
-    setStorageItem('deadsteam:backend-api-url', trimmed);
+    setStorageItem('deadstream:backend-api-url', trimmed);
     if (window.__TAURI_INTERNALS__) {
       invoke('set_backend_api_url', { url: trimmed }).catch(() => {});
     }
@@ -104,8 +104,8 @@ export default function MainApp() {
     const handleUpdate = (e) => {
       setDirectGames(Array.isArray(e?.detail) ? e.detail : getDirectGames());
     };
-    window.addEventListener('deadsteam:direct-games-updated', handleUpdate);
-    return () => window.removeEventListener('deadsteam:direct-games-updated', handleUpdate);
+    window.addEventListener('deadstream:direct-games-updated', handleUpdate);
+    return () => window.removeEventListener('deadstream:direct-games-updated', handleUpdate);
   }, []);
 
   // Installed Steam games
@@ -117,7 +117,7 @@ export default function MainApp() {
   // Last played tracking
   const [lastPlayedAt, setLastPlayedAt] = useState(loadLastPlayedAt);
   useEffect(() => {
-    setStorageItem('deadsteam:last-played', JSON.stringify(lastPlayedAt));
+    setStorageItem('deadstream:last-played', JSON.stringify(lastPlayedAt));
   }, [lastPlayedAt]);
 
   // Steam management slice
@@ -205,11 +205,11 @@ export default function MainApp() {
 
   // Persist library and favorite lists
   useEffect(() => {
-    setStorageItem('deadsteam:library', JSON.stringify([...libraryGameIds]));
+    setStorageItem('deadstream:library', JSON.stringify([...libraryGameIds]));
   }, [libraryGameIds]);
 
   useEffect(() => {
-    setStorageItem('deadsteam:favorites', JSON.stringify([...favoriteGameIds]));
+    setStorageItem('deadstream:favorites', JSON.stringify([...favoriteGameIds]));
   }, [favoriteGameIds]);
 
   // Favorite games calculation

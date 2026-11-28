@@ -34,7 +34,7 @@ export const UpdateDialog = ({
       </h2>
 
       <p id="update-dialog-description" className="mt-3 text-sm leading-relaxed text-gray-300">
-        A new version of DeadSteam (<strong>v{updateInfo.latest_version}</strong>) is available. Would you like to update now? Your library, profiles, and settings will remain completely intact.
+        A new version of DeadStream (<strong>v{updateInfo.latest_version}</strong>) is available. Would you like to update now? Your library, profiles, and settings will remain completely intact.
       </p>
 
       {sizeMb && (
@@ -81,7 +81,7 @@ export const UpdateDialog = ({
       {isReady && (
         <div className="mt-5 flex items-center gap-2 text-xs text-gray-300">
           <LoaderCircle size={14} className="animate-spin text-white" />
-          <span>Update downloaded. Restarting DeadSteam…</span>
+          <span>Update downloaded. Restarting DeadStream…</span>
         </div>
       )}
 
