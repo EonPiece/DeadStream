@@ -1314,8 +1314,8 @@ async fn resolve_steam_app_titles(
 
     let mut results = HashMap::new();
 
-    // Query in concurrent chunks of 8 to prevent socket saturation
-    for chunk in unique_ids.chunks(8) {
+    // Query in concurrent chunks of 16 to prevent socket saturation while maximizing throughput
+    for chunk in unique_ids.chunks(16) {
         let mut handles = Vec::new();
         for &app_id in chunk {
             let client = client.clone();
@@ -2462,5 +2462,13 @@ mod tests {
         assert!(!depot_manifest.exists());
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_resolve_steam_app_titles_empty() {
+        tauri::async_runtime::block_on(async {
+            let titles = resolve_steam_app_titles(Vec::new()).await.unwrap();
+            assert!(titles.is_empty());
+        });
     }
 }

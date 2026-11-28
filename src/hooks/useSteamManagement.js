@@ -88,7 +88,7 @@ export function useSteamManagement({
   const [installError, setInstallError] = useState('');
   const [placeholderPrompt, setPlaceholderPrompt] = useState(null);
   const previousActiveTabRef = useRef(activeTab);
-  const attemptedTitleResolutionRef = useRef(new Set());
+  const inFlightTitleResolutionRef = useRef(new Set());
 
   // Sync preferences with storage
   useEffect(() => {
@@ -213,18 +213,17 @@ export function useSteamManagement({
     ].map(Number).filter(isValidGameId);
 
     const pendingIds = [...new Set(allAppIds)].filter((appId) => {
-      if (attemptedTitleResolutionRef.current.has(appId)) return false;
+      if (inFlightTitleResolutionRef.current.has(appId)) return false;
       return isFallbackTitle(steamAppDetails[appId]?.name);
     });
 
     if (!pendingIds.length) return undefined;
 
-    pendingIds.forEach((id) => attemptedTitleResolutionRef.current.add(id));
-    let active = true;
+    pendingIds.forEach((id) => inFlightTitleResolutionRef.current.add(id));
 
     invoke('resolve_steam_app_titles', { appIds: pendingIds })
       .then((resolvedMap) => {
-        if (!active || !resolvedMap || typeof resolvedMap !== 'object') return;
+        if (!resolvedMap || typeof resolvedMap !== 'object') return;
         const entries = Object.entries(resolvedMap);
         if (!entries.length) return;
 
@@ -249,12 +248,11 @@ export function useSteamManagement({
         });
       })
       .catch((error) => {
-        if (active) console.warn('Native Steam title resolution error:', error);
+        console.warn('Native Steam title resolution error:', error);
+      })
+      .finally(() => {
+        pendingIds.forEach((id) => inFlightTitleResolutionRef.current.delete(id));
       });
-
-    return () => {
-      active = false;
-    };
   }, [libraryGameIds, steamAppDetails, steamSnapshot]);
 
   // Batch query Steam app details for unknown app names (web / fallback)
