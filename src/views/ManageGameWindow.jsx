@@ -107,13 +107,28 @@ export const ManageGameWindow = ({ game }) => {
   const [gameSourceInfo, setGameSourceInfo] = useState({
     loading: true,
     isCustomImport: false,
+    isDeadstreamImport: false,
     hasLuaFile: false,
     hasManifest: false,
+    sourceType: '',
     sourceLabel: '',
   });
 
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    const directGame = getDirectGame(game.appId);
+    if (directGame) {
+      setGameSourceInfo({
+        loading: false,
+        isCustomImport: true,
+        isDeadstreamImport: true,
+        hasLuaFile: false,
+        hasManifest: false,
+        sourceType: 'deadstream',
+        sourceLabel: 'Added via DeadStream',
+      });
+      return;
+    }
     const steamFolder = loadCustomSteamFolder() || null;
     invoke('check_game_source', {
       appId: Number(game.appId),
@@ -123,8 +138,10 @@ export const ManageGameWindow = ({ game }) => {
         setGameSourceInfo({
           loading: false,
           isCustomImport: Boolean(info?.isCustomImport),
+          isDeadstreamImport: Boolean(info?.isDeadstreamImport),
           hasLuaFile: Boolean(info?.hasLuaFile),
           hasManifest: Boolean(info?.hasManifest),
+          sourceType: info?.sourceType || (info?.isDeadstreamImport ? 'deadstream' : info?.isCustomImport ? 'custom' : 'store'),
           sourceLabel: info?.sourceLabel || '',
         });
       })
@@ -657,16 +674,22 @@ export const ManageGameWindow = ({ game }) => {
                   <ManageOptionRow
                     title="Installation source"
                     description={
-                      gameSourceInfo.isCustomImport
-                        ? "This game was added via custom Lua or manifest files."
-                        : "Standard Steam license / Library game."
+                      gameSourceInfo.isDeadstreamImport
+                        ? "This game was added via DeadStream."
+                        : gameSourceInfo.isCustomImport
+                          ? "This game was added via custom Lua or manifest files."
+                          : "Standard Steam license / Library game."
                     }
                     last
                   >
                     {gameSourceInfo.loading ? (
                       <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">Checking…</span>
+                    ) : gameSourceInfo.isDeadstreamImport ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.08] px-2.5 py-1 text-xs font-medium text-white">
+                        Added via DeadStream
+                      </span>
                     ) : gameSourceInfo.isCustomImport ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-gray-200">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-gray-300">
                         Custom Lua / Manifest
                       </span>
                     ) : (

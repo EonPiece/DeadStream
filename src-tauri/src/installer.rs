@@ -1743,6 +1743,8 @@ fn execute_transactional_install(
         let _ = merge_depot_keys_into_vdf(&config_dest, &lua_depot_keys);
     }
 
+    mark_app_as_deadstream_installed(steam_root, app_id, "zip_install");
+
     Ok(TransactionResult {
         lua_count,
         manifest_count,
@@ -1754,6 +1756,66 @@ fn execute_transactional_install(
         is_placeholder: false,
         placeholder_reason: None,
     })
+}
+
+pub fn mark_app_as_deadstream_installed(steam_root: &Path, app_id: u32, source_tag: &str) {
+    let json_path = steam_root.join("config").join("deadstream_installed_apps.json");
+    let mut map: serde_json::Map<String, serde_json::Value> = if json_path.is_file() {
+        fs::read_to_string(&json_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("source".to_string(), serde_json::Value::String(source_tag.to_string()));
+    entry.insert("installedAt".to_string(), serde_json::Value::Number(timestamp.into()));
+
+    map.insert(app_id.to_string(), serde_json::Value::Object(entry));
+
+    if let Ok(serialized) = serde_json::to_string_pretty(&map) {
+        if let Some(parent) = json_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&json_path, serialized);
+    }
+}
+
+pub fn is_app_installed_by_deadstream(steam_root: &Path, app_id: u32) -> bool {
+    let json_path = steam_root.join("config").join("deadstream_installed_apps.json");
+    if json_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&json_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                if val.get(app_id.to_string()).is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Historical fallback: check deadstream-backups and deadsteam-backups directories
+    let backup_dirs = [
+        steam_root.join("config").join("deadstream-backups"),
+        steam_root.join("config").join("deadsteam-backups"),
+    ];
+    let prefix = format!("{app_id}_");
+    for b_dir in &backup_dirs {
+        if let Ok(entries) = fs::read_dir(b_dir) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 pub fn find_local_cover_art(steam_root: &Path, app_id: u32) -> Option<PathBuf> {
@@ -1981,6 +2043,8 @@ pub async fn install_steam_game_impl(
                     Some(dir) => format!(" Previous files backed up to '{}'.", dir.display()),
                     None => String::new(),
                 };
+
+                mark_app_as_deadstream_installed(&steam_root, app_id, "store_install");
 
                 return Ok(SteamInstallReceipt {
                     success: true,
@@ -3157,6 +3221,7 @@ pub fn import_game_files_impl(
     if let Some(app_id) = detected_app_id {
         clean_stale_appmanifest(&steam_root, app_id);
         purge_staging_cache_for_app(&steam_root, app_id);
+        mark_app_as_deadstream_installed(&steam_root, app_id, "import");
     }
     let _ = ensure_opensteamtool_manifest_config(&steam_root);
     let library_roots = library_roots(&steam_root);

@@ -1826,10 +1826,12 @@ async fn check_game_executable(
 #[serde(rename_all = "camelCase")]
 pub struct GameSourceInfo {
     pub is_custom_import: bool,
+    pub is_deadstream_import: bool,
     pub has_lua_file: bool,
     pub has_manifest: bool,
     pub lua_file_path: Option<String>,
     pub manifest_count: usize,
+    pub source_type: String,
     pub source_label: String,
 }
 
@@ -1847,8 +1849,13 @@ async fn check_game_source(
         let mut lua_file_path = None;
         let mut manifest_count = 0;
         let mut known_depot_ids = BTreeSet::new();
+        let mut is_deadstream_import = false;
 
         for steam_root in &steam_roots {
+            if installer::is_app_installed_by_deadstream(steam_root, app_id) {
+                is_deadstream_import = true;
+            }
+
             let candidates = [
                 steam_root.join("config").join("stplug-in").join(format!("{app_id}.lua")),
                 steam_root.join("config").join("stplug-in").join(format!("{app_id}_public.lua")),
@@ -1908,18 +1915,22 @@ async fn check_game_source(
         let has_manifest = manifest_count > 0;
         let is_custom_import = has_lua_file || has_manifest;
 
-        let source_label = if is_custom_import {
-            "Added via custom Lua or manifest files".to_string()
+        let (source_type, source_label) = if is_deadstream_import {
+            ("deadstream", "Added via DeadStream".to_string())
+        } else if is_custom_import {
+            ("custom", "Added via custom Lua or manifest files".to_string())
         } else {
-            "Standard Steam Store".to_string()
+            ("store", "Standard Steam Store".to_string())
         };
 
         Ok(GameSourceInfo {
             is_custom_import,
+            is_deadstream_import,
             has_lua_file,
             has_manifest,
             lua_file_path,
             manifest_count,
+            source_type: source_type.to_string(),
             source_label,
         })
     })

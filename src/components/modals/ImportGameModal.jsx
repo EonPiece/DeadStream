@@ -234,18 +234,18 @@ export const ImportGameModal = ({
       onDismiss={handleClose}
       labelledBy="import-game-dialog-title"
       describedBy="import-game-dialog-desc"
-      className="w-full max-w-lg rounded-xl border border-white/[0.08] bg-[#2F3030] p-6 shadow-2xl shadow-black/70 sm:p-7"
+      className="w-full max-w-lg rounded-xl border border-white/[0.08] bg-[#2F3030] p-5 shadow-2xl shadow-black/70 sm:p-5.5"
     >
       {/* Clean Minimal Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2
             id="import-game-dialog-title"
-            className="text-lg font-semibold leading-snug tracking-tight text-white"
+            className="text-base font-semibold leading-snug tracking-tight text-white"
           >
             Add Game to Library
           </h2>
-          <p id="import-game-dialog-desc" className="mt-1 text-xs leading-relaxed text-gray-300">
+          <p id="import-game-dialog-desc" className="mt-0.5 text-xs leading-relaxed text-gray-300">
             Upload game scripts or manifests to add the title directly to Steam.
           </p>
         </div>
@@ -256,18 +256,18 @@ export const ImportGameModal = ({
           aria-label="Close dialog"
           className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
         >
-          <X size={16} />
+          <X size={15} />
         </button>
       </div>
 
-      <div className="mt-5 space-y-3.5">
+      <div className="mt-3.5 space-y-3">
         {/* Error Alert */}
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-200 animate-in fade-in duration-150"
+            className="flex items-start gap-2.5 rounded-lg border border-red-500/20 bg-red-500/10 p-2.5 text-xs text-red-200 animate-in fade-in duration-150"
           >
-            <AlertCircle size={15} className="mt-0.5 flex-shrink-0 text-red-400" />
+            <AlertCircle size={14} className="mt-0.5 flex-shrink-0 text-red-400" />
             <div className="flex-1 min-w-0">
               <p className="leading-relaxed text-red-200">{error}</p>
             </div>
@@ -277,7 +277,7 @@ export const ImportGameModal = ({
               className="text-red-300/70 hover:text-red-100 flex-shrink-0 ml-1"
               aria-label="Dismiss error"
             >
-              <X size={13} />
+              <X size={12} />
             </button>
           </div>
         )}
@@ -286,17 +286,17 @@ export const ImportGameModal = ({
         {successReceipt ? (
           <div
             role="status"
-            className="rounded-lg border border-white/10 bg-black/20 p-4 text-xs text-gray-200 animate-in fade-in duration-150"
+            className="rounded-lg border border-white/10 bg-black/20 p-3.5 text-xs text-gray-200 animate-in fade-in duration-150"
           >
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 size={16} className="text-white flex-shrink-0" />
+              <CheckCircle2 size={15} className="text-white flex-shrink-0" />
               <span className="text-[13px] font-medium text-white">
                 {successReceipt.message || 'Game files successfully applied to your Steam library!'}
               </span>
             </div>
 
             {Array.isArray(successReceipt.details) && successReceipt.details.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5 pt-2.5 border-t border-white/[0.06]">
+              <div className="mt-2.5 flex flex-wrap gap-1.5 pt-2">
                 {successReceipt.details.map((detail, idx) => (
                   <span
                     key={idx}
@@ -316,7 +316,7 @@ export const ImportGameModal = ({
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
               onClick={handleNativeBrowse}
-              className={`group flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed py-7 px-4 text-center transition-colors ${
+              className={`group flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed py-5 px-4 text-center transition-colors ${
                 isDragging
                   ? 'border-white/40 bg-white/[0.06]'
                   : 'border-white/15 bg-black/20 hover:border-white/25 hover:bg-black/25'
@@ -332,14 +332,14 @@ export const ImportGameModal = ({
               />
 
               <UploadCloud
-                size={22}
+                size={20}
                 className="text-gray-400 group-hover:text-gray-200 transition-colors"
               />
 
-              <p className="mt-2.5 text-xs font-medium text-gray-200">
+              <p className="mt-2 text-xs font-medium text-gray-200">
                 Drop files here, or <span className="underline underline-offset-2 text-white">browse</span>
               </p>
-              <p className="mt-1 text-[11px] text-gray-400">
+              <p className="mt-0.5 text-[11px] text-gray-400">
                 Supports <span className="text-gray-300">.lua</span>,{' '}
                 <span className="text-gray-300">.manifest</span>, and{' '}
                 <span className="text-gray-300">.zip</span> packages
@@ -348,7 +348,7 @@ export const ImportGameModal = ({
 
             {/* Selected Files List */}
             {selectedFiles.length > 0 && (
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between text-[11px] text-gray-400 px-0.5">
                   <span>Selected files ({selectedFiles.length})</span>
                   <button
@@ -360,7 +360,7 @@ export const ImportGameModal = ({
                   </button>
                 </div>
 
-                <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
                   {selectedFiles.map((file, idx) => {
                     const ext = getFileExtension(file.name);
                     return (
@@ -399,8 +399,8 @@ export const ImportGameModal = ({
         )}
       </div>
 
-      {/* Footer Actions */}
-      <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-white/[0.06] pt-4">
+      {/* Footer Actions - Clean minimal without separator line */}
+      <div className="mt-4 flex items-center justify-end gap-2.5">
         {successReceipt ? (
           <>
             <button
