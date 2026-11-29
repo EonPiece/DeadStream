@@ -234,7 +234,7 @@ export const ImportGameModal = ({
       onDismiss={handleClose}
       labelledBy="import-game-dialog-title"
       describedBy="import-game-dialog-desc"
-      className="w-full max-w-lg rounded-xl border border-white/[0.08] bg-[#2F3030] p-5 shadow-2xl shadow-black/70 sm:p-5.5"
+      className="w-full max-w-lg rounded-xl border border-white/[0.08] bg-[#2F3030] px-5 pt-5 pb-3 shadow-2xl shadow-black/70 sm:px-6 sm:pt-5.5 sm:pb-3"
     >
       {/* Clean Minimal Header */}
       <div className="flex items-start justify-between gap-4">
@@ -316,7 +316,7 @@ export const ImportGameModal = ({
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
               onClick={handleNativeBrowse}
-              className={`group flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed py-5 px-4 text-center transition-colors ${
+              className={`group flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed py-9 sm:py-10 px-4 text-center transition-colors ${
                 isDragging
                   ? 'border-white/40 bg-white/[0.06]'
                   : 'border-white/15 bg-black/20 hover:border-white/25 hover:bg-black/25'
@@ -332,14 +332,14 @@ export const ImportGameModal = ({
               />
 
               <UploadCloud
-                size={20}
+                size={26}
                 className="text-gray-400 group-hover:text-gray-200 transition-colors"
               />
 
-              <p className="mt-2 text-xs font-medium text-gray-200">
+              <p className="mt-2.5 text-xs font-medium text-gray-200">
                 Drop files here, or <span className="underline underline-offset-2 text-white">browse</span>
               </p>
-              <p className="mt-0.5 text-[11px] text-gray-400">
+              <p className="mt-1 text-[11px] text-gray-400">
                 Supports <span className="text-gray-300">.lua</span>,{' '}
                 <span className="text-gray-300">.manifest</span>, and{' '}
                 <span className="text-gray-300">.zip</span> packages
@@ -400,7 +400,7 @@ export const ImportGameModal = ({
       </div>
 
       {/* Footer Actions - Clean minimal without separator line */}
-      <div className="mt-4 flex items-center justify-end gap-2.5">
+      <div className="mt-3.5 flex items-center justify-end gap-2.5">
         {successReceipt ? (
           <>
             <button
