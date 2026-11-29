@@ -41,9 +41,9 @@ export const LibrarySearchBar = ({ value, onChange, onOpenImportModal }) => {
           onClick={onOpenImportModal}
           aria-label="Add game: Upload .lua, .manifest, or .zip"
           title="Add game: Upload .lua, .manifest, or .zip"
-          className="group relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-gray-300 backdrop-blur-md transition-all hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-200 hover:shadow-lg hover:shadow-cyan-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-95"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-gray-300 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/[0.14] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 active:scale-95"
         >
-          <Plus size={16} strokeWidth={2.4} className="transition-transform group-hover:rotate-90 duration-200" />
+          <Plus size={16} strokeWidth={2} />
         </button>
       )}
       <div className="w-full max-w-[13.5rem]">
