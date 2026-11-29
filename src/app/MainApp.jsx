@@ -139,6 +139,7 @@ export default function MainApp() {
   const {
     steamSnapshot,
     steamAppDetails,
+    setSteamAppDetails,
     steamScanStatus,
     customSteamFolder,
     steamDirectoryStatus,
@@ -277,6 +278,22 @@ export default function MainApp() {
     // Currently reserved for a different function
   }, []);
 
+  const handleGameImported = useCallback(({ appId, name }) => {
+    if (appId) {
+      const numId = Number(appId);
+      setLibraryGameIds((current) => new Set(current).add(numId));
+      setInstalledGameIds((current) => new Set(current).add(numId));
+      if (name) {
+        setSteamAppDetails?.((current) => ({
+          ...current,
+          [numId]: { appId: numId, name, lookupSucceeded: true },
+          [String(numId)]: { appId: numId, name, lookupSucceeded: true },
+        }));
+      }
+      setSteamScanRequest((r) => r + 1);
+    }
+  }, [setLibraryGameIds, setInstalledGameIds, setSteamAppDetails, setSteamScanRequest]);
+
   return (
     <AppShell
       {...{
@@ -341,6 +358,7 @@ export default function MainApp() {
         askToInstallBypass,
         onAskToInstallBypassChange: handleAskToInstallBypassChange,
         onCancelBypass: handleCancelBypass,
+        onGameImported: handleGameImported,
         onPreferAutoBypassChange: handlePreferAutoBypassChange,
         pendingBypassGame,
         pendingSteamFolderInstall,

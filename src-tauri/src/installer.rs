@@ -58,6 +58,26 @@ pub struct SteamInstallReceipt {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ImportFileInput {
+    pub name: String,
+    pub path: Option<String>,
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportGameReceipt {
+    pub success: bool,
+    pub app_id: Option<u32>,
+    pub game_title: Option<String>,
+    pub lua_files_copied: usize,
+    pub manifest_files_copied: usize,
+    pub message: String,
+    pub details: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BetterSteamToolsReceipt {
     pub success: bool,
     pub steam_root: String,
@@ -2570,6 +2590,349 @@ pub fn repair_steam_download_cache_impl(
     })
 }
 
+pub fn detect_app_id_from_lua(path: &Path) -> Option<u32> {
+    // 1. Try filename: e.g. "1174180.lua" or "1174180_crackworld.lua"
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        let numeric_part: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(id) = numeric_part.parse::<u32>() {
+            if id > 0 {
+                return Some(id);
+            }
+        }
+    }
+
+    // 2. Try content: scan for addappid(\s*(\d+)\s*)
+    if let Ok(content) = fs::read_to_string(path) {
+        for line in content.lines() {
+            let lower = line.trim().to_ascii_lowercase();
+            if let Some(pos) = lower.find("addappid") {
+                let rest = &lower[pos + "addappid".len()..];
+                if let Some(open) = rest.find('(') {
+                    let inside = &rest[open + 1..];
+                    if let Some(close) = inside.find(')') {
+                        let arg = inside[..close].trim();
+                        if let Ok(id) = arg.parse::<u32>() {
+                            if id > 0 {
+                                return Some(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_depot_id_from_manifest(path: &Path) -> Option<u32> {
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        let numeric_part: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(id) = numeric_part.parse::<u32>() {
+            if id > 0 {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+fn collect_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(dir).map_err(|e| format!("Failed to read directory {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files_recursive(&path, files)?;
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+pub fn import_game_files_impl(
+    inputs: Vec<ImportFileInput>,
+    steam_folder: Option<String>,
+) -> Result<ImportGameReceipt, String> {
+    if inputs.is_empty() {
+        return Err("Check your file and try again: No files were provided.".to_string());
+    }
+
+    // 0. Preliminary fast validation of input file names and extensions
+    for input in &inputs {
+        let file_name = Path::new(&input.name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Check your file and try again: Invalid filename provided.".to_string())?;
+        let ext = Path::new(file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != "lua" && ext != "manifest" && ext != "zip" && !file_name.eq_ignore_ascii_case("key.vdf") {
+            return Err(format!(
+                "Check your file and try again: Unsupported file '{}'. Only .lua, .manifest, and .zip files are allowed.",
+                file_name
+            ));
+        }
+    }
+
+    let steam_root = resolve_steam_root(steam_folder.as_deref())
+        .map_err(|e| format!("Check your Steam folder: {e}"))?;
+
+    // Create a temporary staging area
+    let temp_nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!("deadstream_import_{}_{}", std::process::id(), temp_nonce));
+    fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Failed to create temporary directory: {e}"))?;
+
+    struct TempDirGuard<'a>(&'a Path);
+    impl<'a> Drop for TempDirGuard<'a> {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0);
+        }
+    }
+    let _guard = TempDirGuard(&temp_dir);
+
+    let stage_dir = temp_dir.join("staged");
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed to create staging directory: {e}"))?;
+
+    let mut detected_app_id: Option<u32> = None;
+    let mut lua_files: Vec<PathBuf> = Vec::new();
+    let mut manifest_files: Vec<PathBuf> = Vec::new();
+    let mut key_vdf_files: Vec<PathBuf> = Vec::new();
+
+    // 1. Validate and stage inputs
+    for (idx, input) in inputs.iter().enumerate() {
+        let file_name = Path::new(&input.name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Check your file and try again: Invalid filename provided.".to_string())?
+            .to_string();
+
+        let ext = Path::new(&file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if ext != "lua" && ext != "manifest" && ext != "zip" && file_name.to_ascii_lowercase() != "key.vdf" {
+            return Err(format!(
+                "Check your file and try again: Unsupported file '{}'. Only .lua, .manifest, and .zip files are allowed.",
+                file_name
+            ));
+        }
+
+        // Get file bytes
+        let bytes = if let Some(ref b) = input.bytes {
+            if b.is_empty() {
+                return Err(format!("Check your file and try again: File '{}' is empty.", file_name));
+            }
+            b.clone()
+        } else if let Some(ref p) = input.path {
+            let path_obj = Path::new(p);
+            if !path_obj.exists() {
+                return Err(format!("Check your file and try again: File '{}' not found at '{}'.", file_name, p));
+            }
+            fs::read(path_obj).map_err(|e| format!("Check your file and try again: Could not read '{}': {e}", file_name))?
+        } else {
+            return Err(format!("Check your file and try again: No data or path provided for '{}'.", file_name));
+        };
+
+        if bytes.is_empty() {
+            return Err(format!("Check your file and try again: File '{}' is empty.", file_name));
+        }
+
+        if bytes.len() > 200 * 1024 * 1024 {
+            return Err(format!("Check your file and try again: File '{}' exceeds 200 MB limit.", file_name));
+        }
+
+        if ext == "zip" {
+            // Verify magic bytes
+            if bytes.len() < 4 || (&bytes[0..4] != b"PK\x03\x04" && &bytes[0..4] != b"PK\x05\x06" && &bytes[0..4] != b"PK\x07\x08") {
+                return Err(format!("Check your file and try again: '{}' is not a valid ZIP file.", file_name));
+            }
+
+            let zip_temp = stage_dir.join(format!("archive_{idx}.zip"));
+            fs::write(&zip_temp, &bytes)
+                .map_err(|e| format!("Failed to write temporary ZIP: {e}"))?;
+
+            let zip_extract_dir = stage_dir.join(format!("extracted_{idx}"));
+            fs::create_dir_all(&zip_extract_dir)
+                .map_err(|e| format!("Failed to create extract directory: {e}"))?;
+
+            extract_zip_to_dir(&zip_temp, &zip_extract_dir)
+                .map_err(|e| format!("Check your file and try again: Corrupted or invalid ZIP file: {e}"))?;
+
+            // Scan extracted files recursively
+            let mut extracted_all = Vec::new();
+            collect_files_recursive(&zip_extract_dir, &mut extracted_all)?;
+
+            for path in extracted_all {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+                let lower = name.to_ascii_lowercase();
+                let e = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+
+                if e == "lua" {
+                    if let Some(id) = detect_app_id_from_lua(&path) {
+                        if detected_app_id.is_none() {
+                            detected_app_id = Some(id);
+                        }
+                    }
+                    lua_files.push(path);
+                } else if e == "manifest" {
+                    manifest_files.push(path);
+                } else if lower == "key.vdf" {
+                    key_vdf_files.push(path);
+                }
+            }
+        } else if ext == "lua" {
+            // Validate UTF-8 and no null bytes
+            let content_str = std::str::from_utf8(&bytes)
+                .map_err(|_| format!("Check your file and try again: '{}' is not a valid text-based Lua script.", file_name))?;
+            if content_str.contains('\0') {
+                return Err(format!("Check your file and try again: '{}' contains binary characters.", file_name));
+            }
+
+            let target_path = stage_dir.join(&file_name);
+            fs::write(&target_path, &bytes)
+                .map_err(|e| format!("Failed to save staged Lua file: {e}"))?;
+
+            if let Some(id) = detect_app_id_from_lua(&target_path) {
+                if detected_app_id.is_none() {
+                    detected_app_id = Some(id);
+                }
+            }
+            lua_files.push(target_path);
+        } else if ext == "manifest" {
+            // Validate manifest filename
+            let stem = Path::new(&file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let parts: Vec<&str> = stem.split('_').collect();
+            if parts.is_empty() || parts[0].parse::<u32>().is_err() {
+                return Err(format!(
+                    "Check your file and try again: Manifest '{}' must follow '<depot_id>_<manifest_id>.manifest' format.",
+                    file_name
+                ));
+            }
+
+            let target_path = stage_dir.join(&file_name);
+            fs::write(&target_path, &bytes)
+                .map_err(|e| format!("Failed to save staged manifest file: {e}"))?;
+
+            manifest_files.push(target_path);
+        } else if file_name.to_ascii_lowercase() == "key.vdf" {
+            let target_path = stage_dir.join(&file_name);
+            fs::write(&target_path, &bytes)
+                .map_err(|e| format!("Failed to save staged key.vdf: {e}"))?;
+            key_vdf_files.push(target_path);
+        }
+    }
+
+    if lua_files.is_empty() && manifest_files.is_empty() && key_vdf_files.is_empty() {
+        return Err("Check your file and try again: No valid .lua or .manifest files were found in the uploaded files.".to_string());
+    }
+
+    // Fallback: if no App ID detected from Lua, try manifest depot IDs
+    if detected_app_id.is_none() {
+        for m in &manifest_files {
+            if let Some(id) = detect_depot_id_from_manifest(m) {
+                detected_app_id = Some(id);
+                break;
+            }
+        }
+    }
+
+    // 2. Prepare Steam directories
+    let stplugin_dir = steam_root.join("config").join("stplug-in");
+    let lua_dir = steam_root.join("config").join("lua");
+    let config_depot = steam_root.join("config").join("depotcache");
+    let root_depot = steam_root.join("depotcache");
+
+    fs::create_dir_all(&stplugin_dir).map_err(|e| format!("Could not prepare {}: {e}", stplugin_dir.display()))?;
+    fs::create_dir_all(&lua_dir).map_err(|e| format!("Could not prepare {}: {e}", lua_dir.display()))?;
+    fs::create_dir_all(&config_depot).map_err(|e| format!("Could not prepare {}: {e}", config_depot.display()))?;
+    fs::create_dir_all(&root_depot).map_err(|e| format!("Could not prepare {}: {e}", root_depot.display()))?;
+
+    let mut details = Vec::new();
+    let mut lua_copied = 0;
+    let mut manifest_copied = 0;
+
+    // 3. Copy Lua files
+    for lua_path in &lua_files {
+        let file_name = lua_path.file_name().and_then(|n| n.to_str()).unwrap();
+        let lower = file_name.to_ascii_lowercase();
+        let target_name = if let Some(app_id) = detected_app_id {
+            if lower == format!("{app_id}_public.lua") {
+                format!("{app_id}.lua")
+            } else {
+                file_name.to_string()
+            }
+        } else {
+            file_name.to_string()
+        };
+
+        fs::copy(lua_path, lua_dir.join(&target_name))
+            .map_err(|e| format!("Failed to copy to config/lua/{target_name}: {e}"))?;
+        fs::copy(lua_path, stplugin_dir.join(&target_name))
+            .map_err(|e| format!("Failed to copy to config/stplug-in/{target_name}: {e}"))?;
+        lua_copied += 1;
+        details.push(format!("Installed Lua script: {target_name}"));
+    }
+
+    // 4. Copy Manifest files
+    for manifest_path in &manifest_files {
+        let file_name = manifest_path.file_name().and_then(|n| n.to_str()).unwrap();
+        fs::copy(manifest_path, config_depot.join(file_name))
+            .map_err(|e| format!("Failed to copy to config/depotcache/{file_name}: {e}"))?;
+        fs::copy(manifest_path, root_depot.join(file_name))
+            .map_err(|e| format!("Failed to copy to depotcache/{file_name}: {e}"))?;
+        manifest_copied += 1;
+        details.push(format!("Installed manifest: {file_name}"));
+    }
+
+    // 5. Merge key.vdf files
+    for key_path in &key_vdf_files {
+        let dest_st = stplugin_dir.join("key.vdf");
+        let dest_config = steam_root.join("config").join("key.vdf");
+        let _ = merge_key_vdf_files(&dest_st, key_path);
+        let _ = merge_key_vdf_files(&dest_config, key_path);
+        details.push("Merged decryption keys (key.vdf)".to_string());
+    }
+
+    // 6. Post-install housekeeping
+    if let Some(app_id) = detected_app_id {
+        clean_stale_appmanifest(&steam_root, app_id);
+        purge_staging_cache_for_app(&steam_root, app_id);
+    }
+    let _ = ensure_opensteamtool_manifest_config(&steam_root);
+    let library_roots = library_roots(&steam_root);
+    let _ = auto_sync_depotcache_manifests(&steam_root, &library_roots);
+
+    let success_message = match detected_app_id {
+        Some(app_id) => format!("Successful: Added game (App ID: {app_id}) to your library!"),
+        None => "Successful: Applied game files to your Steam library!".to_string(),
+    };
+
+    Ok(ImportGameReceipt {
+        success: true,
+        app_id: detected_app_id,
+        game_title: None,
+        lua_files_copied: lua_copied,
+        manifest_files_copied: manifest_copied,
+        message: success_message,
+        details,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3383,5 +3746,50 @@ mod tests {
         assert!(reason_legit.is_none());
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_detect_app_id_and_depot_id() {
+        assert_eq!(detect_app_id_from_lua(Path::new("1091500.lua")), Some(1091500));
+        assert_eq!(detect_depot_id_from_manifest(Path::new("1091501_123456789.manifest")), Some(1091501));
+        assert_eq!(detect_depot_id_from_manifest(Path::new("invalid.manifest")), None);
+    }
+
+    #[test]
+    fn test_import_game_files_safeguards_and_import() {
+        let temp_steam = std::env::temp_dir().join(format!("test_deadstream_import_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_steam);
+        fs::create_dir_all(temp_steam.join("steamapps")).unwrap();
+        fs::write(temp_steam.join("steam.exe"), b"dummy").unwrap();
+        fs::create_dir_all(temp_steam.join("config").join("lua")).unwrap();
+
+        // 1. Test invalid file rejection (.exe)
+        let inputs_invalid = vec![
+            ImportFileInput {
+                name: "malicious.exe".to_string(),
+                path: None,
+                bytes: Some(vec![0x4D, 0x5A, 0x90]),
+            }
+        ];
+        let err = import_game_files_impl(inputs_invalid, Some(temp_steam.to_str().unwrap().to_string())).unwrap_err();
+        assert!(err.contains("Check your file and try again"));
+
+        // 2. Test valid Lua import
+        let lua_bytes = b"addappid(730)\nsetmanifestid(731, \"123456789\", 0)\n".to_vec();
+        let inputs_valid = vec![
+            ImportFileInput {
+                name: "730.lua".to_string(),
+                path: None,
+                bytes: Some(lua_bytes),
+            }
+        ];
+        let res = import_game_files_impl(inputs_valid, Some(temp_steam.to_str().unwrap().to_string())).unwrap();
+        assert!(res.success);
+        assert_eq!(res.app_id, Some(730));
+        assert_eq!(res.lua_files_copied, 1);
+        assert!(temp_steam.join("config").join("lua").join("730.lua").exists());
+        assert!(temp_steam.join("config").join("stplug-in").join("730.lua").exists());
+
+        let _ = fs::remove_dir_all(&temp_steam);
     }
 }

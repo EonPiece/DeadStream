@@ -2213,6 +2213,39 @@ fn pick_game_executable(default_path: Option<String>) -> Option<String> {
     dialog.pick_file().map(|path| clean_path_str(&path))
 }
 
+#[tauri::command]
+fn pick_game_import_files() -> Vec<String> {
+    let dialog = rfd::FileDialog::new()
+        .set_title("Select Game Files (.lua, .manifest, .zip)")
+        .add_filter("Game Files (*.lua, *.manifest, *.zip)", &["lua", "manifest", "zip"])
+        .add_filter("Lua Script (*.lua)", &["lua"])
+        .add_filter("Depot Manifest (*.manifest)", &["manifest"])
+        .add_filter("ZIP Archive (*.zip)", &["zip"]);
+    dialog
+        .pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| clean_path_str(&path))
+        .collect()
+}
+
+#[tauri::command]
+async fn import_game_files(
+    inputs: Vec<installer::ImportFileInput>,
+    steam_folder: Option<String>,
+) -> Result<installer::ImportGameReceipt, String> {
+    let mut receipt = installer::import_game_files_impl(inputs, steam_folder)?;
+    if let Some(app_id) = receipt.app_id {
+        if let Ok(titles) = resolve_steam_app_titles(vec![app_id]).await {
+            if let Some(name) = titles.get(&app_id) {
+                receipt.game_title = Some(name.clone());
+                receipt.message = format!("Successful: Added {} (App ID: {}) to your library!", name, app_id);
+            }
+        }
+    }
+    Ok(receipt)
+}
+
 pub fn run_headless_better_steam_tools_install() {
     let args: Vec<String> = std::env::args().collect();
     let steam_folder = args
@@ -2256,6 +2289,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             resolve_steam_app_titles,
+            import_game_files,
+            pick_game_import_files,
             remove_steam_game,
             install_steam_game,
             repair_steam_download_cache,

@@ -81,6 +81,7 @@ export default function AppShell({
   onApplyBypass,
   onLaunchWithoutBypass,
   onCancelBypass,
+  onGameImported,
   askToInstallBypass,
   onAskToInstallBypassChange,
   onPreferAutoBypassChange,
@@ -385,6 +386,9 @@ export default function AppShell({
                 steamScanStatus={steamScanStatus}
                 backendApiUrl={backendApiUrl}
                 onNavigateToDownloads={() => navigateToTab('downloads')}
+                customSteamFolder={customSteamFolder}
+                onRefreshSteamLibrary={() => setSteamScanRequest?.((current) => current + 1)}
+                onGameImported={onGameImported}
               />
             </div>
           )}

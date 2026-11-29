@@ -8,6 +8,7 @@ import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/Librar
 import { ConfirmRemoveGameDialog } from '../components/modals/ConfirmRemoveGameDialog';
 import { ConfirmUninstallGameDialog } from '../components/modals/ConfirmUninstallGameDialog';
 import { InstallMethodDialog } from '../components/modals/InstallMethodDialog';
+import { ImportGameModal } from '../components/modals/ImportGameModal';
 
 export const LibraryView = ({
   featuredGames,
@@ -34,6 +35,9 @@ export const LibraryView = ({
   launchError = '',
   onDismissLaunchError,
   onNavigateToDownloads,
+  customSteamFolder = null,
+  onRefreshSteamLibrary,
+  onGameImported,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
@@ -42,6 +46,7 @@ export const LibraryView = ({
   const [pendingRemoveGame, setPendingRemoveGame] = useState(null);
   const [pendingUninstallGame, setPendingUninstallGame] = useState(null);
   const [pendingInstallGame, setPendingInstallGame] = useState(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [removeError, setRemoveError] = useState('');
   const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
@@ -218,7 +223,11 @@ export const LibraryView = ({
                   : `${allLibraryGames.length} ${allLibraryGames.length === 1 ? 'game' : 'games'} in your collection`}
               </p>
             </div>
-            <LibrarySearchBar value={librarySearchQuery} onChange={setLibrarySearchQuery} />
+            <LibrarySearchBar
+              value={librarySearchQuery}
+              onChange={setLibrarySearchQuery}
+              onOpenImportModal={() => setIsImportModalOpen(true)}
+            />
           </div>
 
           {libraryGames.length > 0 ? (
@@ -474,6 +483,15 @@ export const LibraryView = ({
       <ConfirmRemoveGameDialog game={pendingRemoveGame} onCancel={dismissRemoveDialog} onConfirm={confirmRemoveGame} />
       <ConfirmUninstallGameDialog game={pendingUninstallGame} onCancel={() => setPendingUninstallGame(null)} onConfirm={confirmUninstallGame} />
       <InstallMethodDialog game={pendingInstallGame} backendApiUrl={backendApiUrl} onNavigateToDownloads={onNavigateToDownloads} onCancel={() => setPendingInstallGame(null)} />
+      <ImportGameModal
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        steamFolder={customSteamFolder}
+        onGameImported={(result) => {
+          onGameImported?.(result);
+          onRefreshSteamLibrary?.();
+        }}
+      />
     </div>
   );
 };
