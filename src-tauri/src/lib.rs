@@ -2362,6 +2362,23 @@ fn pick_game_import_files() -> Vec<String> {
 }
 
 #[tauri::command]
+async fn check_game_import_conflicts(
+    inputs: Vec<installer::ImportFileInput>,
+    steam_folder: Option<String>,
+) -> Result<installer::ImportConflictInfo, String> {
+    let mut conflict = installer::check_game_import_conflicts_impl(inputs, steam_folder)?;
+    if let Some(app_id) = conflict.app_id {
+        if let Ok(titles) = resolve_steam_app_titles(vec![app_id]).await {
+            if let Some(name) = titles.get(&app_id) {
+                conflict.game_title = Some(name.clone());
+                conflict.message = format!("“{}” (App ID: {}) is already in your library.", name, app_id);
+            }
+        }
+    }
+    Ok(conflict)
+}
+
+#[tauri::command]
 async fn import_game_files(
     inputs: Vec<installer::ImportFileInput>,
     steam_folder: Option<String>,
@@ -2421,6 +2438,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             resolve_steam_app_titles,
+            check_game_import_conflicts,
             import_game_files,
             pick_game_import_files,
             remove_steam_game,

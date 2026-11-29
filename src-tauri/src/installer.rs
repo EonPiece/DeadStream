@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -74,6 +74,17 @@ pub struct ImportGameReceipt {
     pub manifest_files_copied: usize,
     pub message: String,
     pub details: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportConflictInfo {
+    pub has_conflict: bool,
+    pub app_id: Option<u32>,
+    pub game_title: Option<String>,
+    pub conflicting_files: Vec<String>,
+    pub is_game_installed: bool,
+    pub message: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -3244,6 +3255,242 @@ pub fn import_game_files_impl(
     })
 }
 
+pub fn check_game_import_conflicts_impl(
+    inputs: Vec<ImportFileInput>,
+    steam_folder: Option<String>,
+) -> Result<ImportConflictInfo, String> {
+    if inputs.is_empty() {
+        return Ok(ImportConflictInfo {
+            has_conflict: false,
+            app_id: None,
+            game_title: None,
+            conflicting_files: Vec::new(),
+            is_game_installed: false,
+            message: String::new(),
+        });
+    }
+
+    let steam_root = resolve_steam_root(steam_folder.as_deref())
+        .map_err(|e| format!("Check your Steam folder: {e}"))?;
+
+    let temp_nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!("deadstream_conflict_{}_{}", std::process::id(), temp_nonce));
+    fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Failed to create temporary directory: {e}"))?;
+
+    struct TempDirGuard<'a>(&'a Path);
+    impl<'a> Drop for TempDirGuard<'a> {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0);
+        }
+    }
+    let _guard = TempDirGuard(&temp_dir);
+
+    let stage_dir = temp_dir.join("staged");
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed to create staging directory: {e}"))?;
+
+    let mut detected_app_id: Option<u32> = None;
+    let mut detected_game_title: Option<String> = None;
+    let mut lua_files: Vec<PathBuf> = Vec::new();
+    let mut manifest_files: Vec<PathBuf> = Vec::new();
+
+    for (idx, input) in inputs.iter().enumerate() {
+        let file_name = Path::new(&input.name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        if file_name.is_empty() {
+            continue;
+        }
+
+        let ext = Path::new(&file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if ext != "lua" && ext != "manifest" && ext != "zip" && file_name.to_ascii_lowercase() != "key.vdf" {
+            continue;
+        }
+
+        let bytes = if let Some(ref b) = input.bytes {
+            b.clone()
+        } else if let Some(ref p) = input.path {
+            let path_obj = Path::new(p);
+            if path_obj.exists() {
+                fs::read(path_obj).unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
+        if bytes.is_empty() {
+            continue;
+        }
+
+        if ext == "zip" {
+            if bytes.len() >= 4 && (&bytes[0..4] == b"PK\x03\x04" || &bytes[0..4] == b"PK\x05\x06" || &bytes[0..4] == b"PK\x07\x08") {
+                let zip_temp = stage_dir.join(format!("archive_{idx}.zip"));
+                if fs::write(&zip_temp, &bytes).is_ok() {
+                    let zip_extract_dir = stage_dir.join(format!("extracted_{idx}"));
+                    if fs::create_dir_all(&zip_extract_dir).is_ok() {
+                        if extract_zip_to_dir(&zip_temp, &zip_extract_dir).is_ok() {
+                            let mut extracted_all = Vec::new();
+                            let _ = collect_files_recursive(&zip_extract_dir, &mut extracted_all);
+                            for path in extracted_all {
+                                let Some(_name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+                                let e = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                                if e == "lua" {
+                                    if let Some(id) = detect_app_id_from_lua(&path) {
+                                        if detected_app_id.is_none() {
+                                            detected_app_id = Some(id);
+                                        }
+                                    }
+                                    if let Ok(content) = fs::read_to_string(&path) {
+                                        if detected_game_title.is_none() {
+                                            detected_game_title = extract_game_title_from_lua(&content);
+                                        }
+                                    }
+                                    lua_files.push(path);
+                                } else if e == "manifest" {
+                                    manifest_files.push(path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if ext == "lua" {
+            let target_path = stage_dir.join(&file_name);
+            if fs::write(&target_path, &bytes).is_ok() {
+                if let Some(id) = detect_app_id_from_lua(&target_path) {
+                    if detected_app_id.is_none() {
+                        detected_app_id = Some(id);
+                    }
+                }
+                if let Ok(content) = fs::read_to_string(&target_path) {
+                    if detected_game_title.is_none() {
+                        detected_game_title = extract_game_title_from_lua(&content);
+                    }
+                }
+                lua_files.push(target_path);
+            }
+        } else if ext == "manifest" {
+            let target_path = stage_dir.join(&file_name);
+            if fs::write(&target_path, &bytes).is_ok() {
+                manifest_files.push(target_path);
+            }
+        }
+    }
+
+    if detected_app_id.is_none() {
+        for m in &manifest_files {
+            if let Some(id) = detect_depot_id_from_manifest(m) {
+                detected_app_id = Some(id);
+                break;
+            }
+        }
+    }
+
+    let stplugin_dir = steam_root.join("config").join("stplug-in");
+    let lua_dir = steam_root.join("config").join("lua");
+    let config_depot = steam_root.join("config").join("depotcache");
+    let root_depot = steam_root.join("depotcache");
+    let steamapps_dir = steam_root.join("steamapps");
+
+    let mut conflicting_files = Vec::new();
+    let mut checked_names = HashSet::new();
+
+    // Check Lua targets
+    for lua_path in &lua_files {
+        let file_name = lua_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let lower = file_name.to_ascii_lowercase();
+        let target_name = if let Some(app_id) = detected_app_id {
+            if lower == format!("{app_id}_public.lua") {
+                format!("{app_id}.lua")
+            } else {
+                file_name.to_string()
+            }
+        } else {
+            file_name.to_string()
+        };
+
+        if !checked_names.contains(&target_name) {
+            checked_names.insert(target_name.clone());
+            if stplugin_dir.join(&target_name).exists() || lua_dir.join(&target_name).exists() {
+                conflicting_files.push(target_name);
+            }
+        }
+    }
+
+    if let Some(app_id) = detected_app_id {
+        let app_lua = format!("{app_id}.lua");
+        if !checked_names.contains(&app_lua) {
+            checked_names.insert(app_lua.clone());
+            if stplugin_dir.join(&app_lua).exists() || lua_dir.join(&app_lua).exists() {
+                conflicting_files.push(app_lua);
+            }
+        }
+    }
+
+    // Check Manifest targets
+    for manifest_path in &manifest_files {
+        let file_name = manifest_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !file_name.is_empty() && !checked_names.contains(file_name) {
+            checked_names.insert(file_name.to_string());
+            if config_depot.join(file_name).exists() || root_depot.join(file_name).exists() {
+                conflicting_files.push(file_name.to_string());
+            }
+        }
+    }
+
+    let mut is_game_installed = false;
+    if let Some(app_id) = detected_app_id {
+        let manifest_acf = steamapps_dir.join(format!("appmanifest_{app_id}.acf"));
+        if manifest_acf.exists() || is_app_installed_by_deadstream(&steam_root, app_id) {
+            is_game_installed = true;
+        }
+
+        let backup_dir = steam_root.join("config").join("deadstream-backups");
+        if backup_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&backup_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with(&format!("{app_id}_")) || name == app_id.to_string() {
+                        is_game_installed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let has_conflict = !conflicting_files.is_empty() || is_game_installed;
+
+    let message = match (&detected_game_title, detected_app_id) {
+        (Some(title), Some(id)) => format!("“{title}” (App ID: {id}) is already in your library."),
+        (None, Some(id)) => format!("Game with App ID {id} is already in your library."),
+        (Some(title), None) => format!("“{title}” is already in your library."),
+        _ => "Matching game configuration or manifest files already exist in your library.".to_string(),
+    };
+
+    Ok(ImportConflictInfo {
+        has_conflict,
+        app_id: detected_app_id,
+        game_title: detected_game_title,
+        conflicting_files,
+        is_game_installed,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4137,5 +4384,44 @@ addappid(3950810) --Dlcname 007 First Light - Gleaming Earphones (Gadget Skin)
 
         let title = extract_game_title_from_lua(sample_lua);
         assert_eq!(title.as_deref(), Some("007 First Light"));
+    }
+
+    #[test]
+    fn test_check_game_import_conflicts() {
+        let temp_steam = std::env::temp_dir().join(format!("test_deadstream_conflict_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_steam);
+        fs::create_dir_all(temp_steam.join("steamapps")).unwrap();
+        fs::write(temp_steam.join("steam.exe"), b"dummy").unwrap();
+        fs::create_dir_all(temp_steam.join("config").join("lua")).unwrap();
+        fs::create_dir_all(temp_steam.join("config").join("stplug-in")).unwrap();
+
+        let lua_bytes = b"--Gamename Test Game\naddappid(550)\nsetmanifestid(551, \"999\", 0)\n".to_vec();
+        let inputs = vec![
+            ImportFileInput {
+                name: "550.lua".to_string(),
+                path: None,
+                bytes: Some(lua_bytes.clone()),
+            }
+        ];
+
+        // 1. Initial check: should have no conflicts
+        let check_before = check_game_import_conflicts_impl(inputs.clone(), Some(temp_steam.to_str().unwrap().to_string())).unwrap();
+        assert!(!check_before.has_conflict);
+        assert_eq!(check_before.app_id, Some(550));
+        assert_eq!(check_before.game_title.as_deref(), Some("Test Game"));
+        assert!(check_before.conflicting_files.is_empty());
+
+        // 2. Perform import
+        let res = import_game_files_impl(inputs.clone(), Some(temp_steam.to_str().unwrap().to_string())).unwrap();
+        assert!(res.success);
+
+        // 3. Second check with same files: should report conflict
+        let check_after = check_game_import_conflicts_impl(inputs, Some(temp_steam.to_str().unwrap().to_string())).unwrap();
+        assert!(check_after.has_conflict);
+        assert_eq!(check_after.app_id, Some(550));
+        assert!(check_after.is_game_installed);
+        assert!(check_after.conflicting_files.contains(&"550.lua".to_string()));
+
+        let _ = fs::remove_dir_all(&temp_steam);
     }
 }

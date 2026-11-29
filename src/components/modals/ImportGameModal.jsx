@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { DialogShell } from './DialogShell';
+import { ConfirmReplaceGameDialog } from './ConfirmReplaceGameDialog';
 
 export const formatFileSize = (bytes) => {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -51,6 +52,7 @@ export const ImportGameModal = ({
   const [isImporting, setIsImporting] = useState(false);
   const [error, setError] = useState('');
   const [successReceipt, setSuccessReceipt] = useState(null);
+  const [pendingConflict, setPendingConflict] = useState(null);
   const fileInputRef = useRef(null);
   const lastDropTimeRef = useRef(0);
   const mountedTimeRef = useRef(0);
@@ -67,6 +69,7 @@ export const ImportGameModal = ({
     setIsImporting(false);
     setError('');
     setSuccessReceipt(null);
+    setPendingConflict(null);
   }, []);
 
   const handleClose = () => {
@@ -78,11 +81,27 @@ export const ImportGameModal = ({
   const addFiles = useCallback((newFiles) => {
     setError('');
     setSuccessReceipt(null);
+    let duplicateCount = 0;
     setSelectedFiles((current) => {
-      const existingNames = new Set(current.map((f) => f.name));
-      const filtered = newFiles.filter((f) => !existingNames.has(f.name));
+      const existingNames = new Set(current.map((f) => f.name.toLowerCase()));
+      const filtered = [];
+      for (const file of newFiles) {
+        if (existingNames.has(file.name.toLowerCase())) {
+          duplicateCount++;
+        } else {
+          existingNames.add(file.name.toLowerCase());
+          filtered.push(file);
+        }
+      }
       return [...current, ...filtered];
     });
+    if (duplicateCount > 0) {
+      setError(
+        duplicateCount === 1
+          ? '1 duplicate file was already selected.'
+          : `${duplicateCount} duplicate files were already selected.`
+      );
+    }
   }, []);
 
   const handleNativeBrowse = async () => {
@@ -202,7 +221,7 @@ export const ImportGameModal = ({
     setError('');
   };
 
-  const handleImport = async () => {
+  const executeImport = async () => {
     if (selectedFiles.length === 0 || isImporting) return;
 
     setIsImporting(true);
@@ -244,8 +263,39 @@ export const ImportGameModal = ({
     }
   };
 
+  const handleImport = async () => {
+    if (selectedFiles.length === 0 || isImporting) return;
+    setError('');
+
+    try {
+      if (window.__TAURI_INTERNALS__) {
+        const payload = selectedFiles.map((f) => ({
+          name: f.name,
+          path: f.path || null,
+          bytes: f.bytes || null,
+        }));
+
+        // Check if game or files already exist
+        const conflict = await invoke('check_game_import_conflicts', {
+          inputs: payload,
+          steamFolder: steamFolder || null,
+        });
+
+        if (conflict && conflict.hasConflict) {
+          setPendingConflict(conflict);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Conflict check fell back to direct import:', err);
+    }
+
+    await executeImport();
+  };
+
   return (
-    <DialogShell
+    <>
+      <DialogShell
       open={open}
       onDismiss={handleClose}
       labelledBy="import-game-dialog-title"
@@ -485,5 +535,17 @@ export const ImportGameModal = ({
         )}
       </div>
     </DialogShell>
+
+    <ConfirmReplaceGameDialog
+      open={Boolean(pendingConflict)}
+      conflict={pendingConflict}
+      isReplacing={isImporting}
+      onCancel={() => setPendingConflict(null)}
+      onConfirm={async () => {
+        setPendingConflict(null);
+        await executeImport();
+      }}
+    />
+    </>
   );
 };
