@@ -203,7 +203,8 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
     }
 
     let base_url = get_backend_api_url();
-    let base = base_url.trim().trim_end_matches('/');
+    let sanitized_base = base_url.replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+    let base = sanitized_base.trim().trim_end_matches('/');
     let url = if base.ends_with("/api") {
         format!("{base}/bypass?id={app_id}")
     } else {
@@ -214,11 +215,11 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
 
     let mut response_res = client.get(&url).send().await;
 
-    // Seamless fallback to legacy worker if new worker domain is not yet deployed on Cloudflare
+    // Fallback to official production backend if custom URL failed
     if (response_res.is_err() || response_res.as_ref().map(|r| r.status() == reqwest::StatusCode::NOT_FOUND).unwrap_or(false))
-        && url.contains("deadstream-backend")
+        && !url.starts_with(crate::installer::DEFAULT_BACKEND_API_URL)
     {
-        let fallback_url = url.replace("deadstream-backend", "deadsteam-backend");
+        let fallback_url = format!("{}/api/bypass?id={app_id}", crate::installer::DEFAULT_BACKEND_API_URL);
         if let Ok(fallback_resp) = client.get(&fallback_url).send().await {
             if fallback_resp.status().is_success() {
                 response_res = Ok(fallback_resp);
@@ -1398,7 +1399,8 @@ pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, 
     }
 
     let base_url = get_backend_api_url();
-    let base = base_url.trim().trim_end_matches('/');
+    let sanitized_base = base_url.replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+    let base = sanitized_base.trim().trim_end_matches('/');
     let url = if base.ends_with("/api") {
         format!("{base}/fix")
     } else {
@@ -1413,11 +1415,11 @@ pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, 
         .send()
         .await;
 
-    // Seamless fallback to legacy worker if new worker domain is not yet deployed on Cloudflare
+    // Fallback to official production backend if custom URL failed
     if (response_res.is_err() || response_res.as_ref().map(|r| r.status() == reqwest::StatusCode::NOT_FOUND).unwrap_or(false))
-        && url.contains("deadstream-backend")
+        && !url.starts_with(crate::installer::DEFAULT_BACKEND_API_URL)
     {
-        let fallback_url = url.replace("deadstream-backend", "deadsteam-backend");
+        let fallback_url = format!("{}/api/fix", crate::installer::DEFAULT_BACKEND_API_URL);
         if let Ok(fallback_resp) = client.get(&fallback_url).query(&[("name", title)]).send().await {
             if fallback_resp.status().is_success() {
                 response_res = Ok(fallback_resp);

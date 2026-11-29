@@ -160,7 +160,11 @@ pub fn set_backend_api_url(url: String) -> Result<String, String> {
     let mut guard = url_lock
         .lock()
         .map_err(|e| format!("Failed to lock backend URL: {e}"))?;
-    *guard = url.trim().trim_end_matches('/').to_string();
+    let sanitized = url
+        .trim()
+        .trim_end_matches('/')
+        .replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+    *guard = sanitized;
     Ok(guard.clone())
 }
 

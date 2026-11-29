@@ -5,15 +5,22 @@ export const DEFAULT_BACKEND_API_URL = 'https://deadstream-backend.unt1tletalks.
 
 export const loadBackendApiUrl = () => {
   try {
-    const stored = window.localStorage.getItem('deadstream:backend-api-url')?.trim().replace(/\/$/, '');
-    if (stored && /^https?:\/\//i.test(stored) && !stored.includes('127.0.0.1:3000') && !stored.includes('localhost:3000')) {
+    let stored = window.localStorage.getItem('deadstream:backend-api-url');
+    if (!stored) {
+      stored = window.localStorage.getItem('deadsteam:backend-api-url');
+    }
+    if (stored) {
+      stored = stored.trim().replace(/\/$/, '');
       if (stored.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
+        stored = stored.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev');
         try {
-          window.localStorage.setItem('deadstream:backend-api-url', DEFAULT_BACKEND_API_URL);
+          window.localStorage.setItem('deadstream:backend-api-url', stored);
+          window.localStorage.removeItem('deadsteam:backend-api-url');
         } catch {}
-        return DEFAULT_BACKEND_API_URL;
       }
-      return stored;
+      if (/^https?:\/\//i.test(stored) && !stored.includes('127.0.0.1:3000') && !stored.includes('localhost:3000')) {
+        return stored;
+      }
     }
   } catch {
     // Use the production backend default if preferences are unavailable.
