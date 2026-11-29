@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   UploadCloud,
   FileCode,
@@ -52,6 +52,14 @@ export const ImportGameModal = ({
   const [error, setError] = useState('');
   const [successReceipt, setSuccessReceipt] = useState(null);
   const fileInputRef = useRef(null);
+  const lastDropTimeRef = useRef(0);
+  const mountedTimeRef = useRef(0);
+
+  useEffect(() => {
+    if (open) {
+      mountedTimeRef.current = Date.now();
+    }
+  }, [open]);
 
   const resetState = useCallback(() => {
     setSelectedFiles([]);
@@ -78,21 +86,28 @@ export const ImportGameModal = ({
   }, []);
 
   const handleNativeBrowse = async () => {
+    // Guard against unintended click leakage immediately after modal open or file drop
+    if (Date.now() - mountedTimeRef.current < 250) return;
+    if (Date.now() - lastDropTimeRef.current < 400) return;
+
     setError('');
     try {
       if (window.__TAURI_INTERNALS__) {
         const pickedPaths = await invoke('pick_game_import_files');
-        if (Array.isArray(pickedPaths) && pickedPaths.length > 0) {
-          const files = pickedPaths.map((fullPath) => {
-            const name = fullPath.split(/[/\\]/).pop();
-            return {
-              name,
-              path: fullPath,
-              size: null,
-              bytes: null,
-            };
-          });
-          addFiles(files);
+        if (Array.isArray(pickedPaths)) {
+          if (pickedPaths.length > 0) {
+            const files = pickedPaths.map((fullPath) => {
+              const name = fullPath.split(/[/\\]/).pop();
+              return {
+                name,
+                path: fullPath,
+                size: null,
+                bytes: null,
+              };
+            });
+            addFiles(files);
+          }
+          // Do not fall through to file input if native picker was invoked
           return;
         }
       }
@@ -150,6 +165,7 @@ export const ImportGameModal = ({
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
+    lastDropTimeRef.current = Date.now();
 
     const droppedFiles = event.dataTransfer.files;
     if (!droppedFiles || droppedFiles.length === 0) return;
@@ -315,11 +331,10 @@ export const ImportGameModal = ({
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              onClick={handleNativeBrowse}
-              className={`group flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed py-9 sm:py-10 px-4 text-center transition-colors ${
+              className={`group flex flex-col items-center justify-center rounded-lg border border-dashed py-9 sm:py-10 px-4 text-center transition-colors ${
                 isDragging
                   ? 'border-white/40 bg-white/[0.06]'
-                  : 'border-white/15 bg-black/20 hover:border-white/25 hover:bg-black/25'
+                  : 'border-white/15 bg-black/20 hover:border-white/25'
               }`}
             >
               <input
@@ -331,13 +346,36 @@ export const ImportGameModal = ({
                 className="hidden"
               />
 
-              <UploadCloud
-                size={26}
-                className="text-gray-400 group-hover:text-gray-200 transition-colors"
-              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleNativeBrowse();
+                }}
+                className="flex items-center justify-center text-gray-400 transition-transform hover:scale-110 hover:text-white focus:outline-none cursor-pointer"
+                aria-label="Browse files"
+                title="Browse files"
+              >
+                <UploadCloud
+                  size={26}
+                  className="transition-colors"
+                />
+              </button>
 
               <p className="mt-2.5 text-xs font-medium text-gray-200">
-                Drop files here, or <span className="underline underline-offset-2 text-white">browse</span>
+                Drop files here, or{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleNativeBrowse();
+                  }}
+                  className="underline underline-offset-2 text-white hover:text-gray-300 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/50 rounded-sm cursor-pointer font-medium"
+                >
+                  browse files
+                </button>
               </p>
               <p className="mt-1 text-[11px] text-gray-400">
                 Supports <span className="text-gray-300">.lua</span>,{' '}

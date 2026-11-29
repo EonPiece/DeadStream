@@ -38,7 +38,11 @@ export const LibrarySearchBar = ({ value, onChange, onOpenImportModal }) => {
       {onOpenImportModal && (
         <button
           type="button"
-          onClick={onOpenImportModal}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenImportModal();
+          }}
           aria-label="Add game: Upload .lua, .manifest, or .zip"
           title="Add game: Upload .lua, .manifest, or .zip"
           className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-gray-300 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/[0.14] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 active:scale-95"
