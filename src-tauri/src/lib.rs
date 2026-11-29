@@ -308,11 +308,12 @@ fn read_text(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>) {
+fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>, BTreeMap<u32, String>) {
     let config = steam_root.join("config");
     let folders = [config.join("lua"), config.join("stplug-in")];
     let mut folder_found = false;
     let mut app_ids = BTreeSet::new();
+    let mut titles = BTreeMap::new();
     for folder in &folders {
         folder_found |= folder.is_dir();
         let Ok(entries) = fs::read_dir(folder) else {
@@ -342,9 +343,15 @@ fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>) {
                 continue;
             };
             app_ids.insert(app_id);
+
+            if let Ok(content) = fs::read_to_string(&path) {
+                if let Some(title) = installer::extract_game_title_from_lua(&content) {
+                    titles.entry(app_id).or_insert(title);
+                }
+            }
         }
     }
-    (folder_found, app_ids.into_iter().collect())
+    (folder_found, app_ids.into_iter().collect(), titles)
 }
 
 pub(crate) fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
@@ -569,18 +576,27 @@ fn scan_steam_library_sync(custom_folder: Option<String>) -> SteamLibrarySnapsho
     let mut lua_folder_found = false;
     let mut lua_ids = BTreeSet::new();
     let mut library_ids = BTreeSet::new();
+    let mut lua_titles = BTreeMap::new();
     for root in &steam_roots {
-        let (folder_found, ids) = lua_app_ids(root);
+        let (folder_found, ids, titles) = lua_app_ids(root);
         lua_folder_found |= folder_found;
         lua_ids.extend(ids);
         library_ids.extend(libraryfolder_app_ids(root));
+        for (id, title) in titles {
+            lua_titles.entry(id).or_insert(title);
+        }
     }
     let roots = collect_library_roots(&steam_roots);
     // Automatically synchronize depotcache manifests: mirror any manifests in config/depotcache
     // to root depotcache (and secondary library folders) so Steam accurately calculates game sizes!
     let _ = installer::auto_sync_depotcache_manifests(&steam_root, &roots);
-    let (manifest_app_ids, installed_app_ids, manifest_game_names) = manifest_app_ids(&roots);
+    let (manifest_app_ids, installed_app_ids, mut manifest_game_names) = manifest_app_ids(&roots);
     library_ids.extend(manifest_app_ids);
+    library_ids.extend(lua_ids.iter().copied());
+
+    for (id, title) in lua_titles {
+        manifest_game_names.entry(id).or_insert(title);
+    }
     let (account_name, local_config) = account_details(&steam_root);
     let game_stats = game_stats(local_config.as_deref());
     let recent_games = game_stats
@@ -1806,6 +1822,111 @@ async fn check_game_executable(
     .map_err(|e| format!("Check game executable failed: {e}"))?
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSourceInfo {
+    pub is_custom_import: bool,
+    pub has_lua_file: bool,
+    pub has_manifest: bool,
+    pub lua_file_path: Option<String>,
+    pub manifest_count: usize,
+    pub source_label: String,
+}
+
+#[tauri::command]
+async fn check_game_source(
+    app_id: u32,
+    steam_folder: Option<String>,
+) -> Result<GameSourceInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let steam_roots = installer::resolve_steam_root(steam_folder.as_deref())
+            .map(|r| vec![r])
+            .unwrap_or_else(|_| discover_steam_roots());
+
+        let mut has_lua_file = false;
+        let mut lua_file_path = None;
+        let mut manifest_count = 0;
+        let mut known_depot_ids = BTreeSet::new();
+
+        for steam_root in &steam_roots {
+            let candidates = [
+                steam_root.join("config").join("stplug-in").join(format!("{app_id}.lua")),
+                steam_root.join("config").join("stplug-in").join(format!("{app_id}_public.lua")),
+                steam_root.join("config").join("lua").join(format!("{app_id}.lua")),
+                steam_root.join("config").join("lua").join(format!("{app_id}_public.lua")),
+            ];
+
+            for candidate in candidates {
+                if candidate.is_file() {
+                    has_lua_file = true;
+                    if lua_file_path.is_none() {
+                        lua_file_path = Some(candidate.to_string_lossy().into_owned());
+                    }
+                    if let Ok(content) = fs::read_to_string(&candidate) {
+                        for line in content.lines() {
+                            let trimmed = line.trim();
+                            if trimmed.starts_with("addappid(") || trimmed.starts_with("setManifestid(") {
+                                if let Some(open) = trimmed.find('(') {
+                                    let after = &trimmed[open + 1..];
+                                    let end = after.find([',', ')']).unwrap_or(after.len());
+                                    let id_str = after[..end].trim().trim_matches(|c| c == '"' || c == '\'');
+                                    if let Ok(id) = id_str.parse::<u32>() {
+                                        if id > 0 {
+                                            known_depot_ids.insert(id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let depotcache_dirs = [
+                steam_root.join("depotcache"),
+                steam_root.join("config").join("depotcache"),
+            ];
+
+            for dir in &depotcache_dirs {
+                if let Ok(entries) = fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if name.ends_with(".manifest") {
+                            let stem = name.strip_suffix(".manifest").unwrap_or(&name);
+                            let depot_part = stem.split('_').next().unwrap_or("");
+                            if let Ok(d_id) = depot_part.parse::<u32>() {
+                                if d_id == app_id || known_depot_ids.contains(&d_id) {
+                                    manifest_count += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let has_manifest = manifest_count > 0;
+        let is_custom_import = has_lua_file || has_manifest;
+
+        let source_label = if is_custom_import {
+            "Added via custom Lua or manifest files".to_string()
+        } else {
+            "Standard Steam Store".to_string()
+        };
+
+        Ok(GameSourceInfo {
+            is_custom_import,
+            has_lua_file,
+            has_manifest,
+            lua_file_path,
+            manifest_count,
+            source_label,
+        })
+    })
+    .await
+    .map_err(|e| format!("Failed to check game source: {e}"))?
+}
+
 
 #[tauri::command]
 async fn install_steam_game(
@@ -2317,6 +2438,7 @@ pub fn run() {
             open_external_url,
             create_game_desktop_shortcut,
             check_game_executable,
+            check_game_source,
             get_lua_game_cards,
             fetch_steam_game_details,
             get_configured_repositories,
@@ -2433,12 +2555,15 @@ mod tests {
         let stplugin_dir = temp_dir.join("config").join("stplug-in");
         fs::create_dir_all(&lua_dir).unwrap();
         fs::create_dir_all(&stplugin_dir).unwrap();
-        fs::write(lua_dir.join("12345.lua"), "lua").unwrap();
+        fs::write(lua_dir.join("12345.lua"), "--Gamename Cool Game\naddappid(12345)").unwrap();
         fs::write(lua_dir.join("23456_extra.lua"), "lua").unwrap();
         fs::write(lua_dir.join("not-an-app-id.lua"), "lua").unwrap();
         fs::write(stplugin_dir.join("34567_plugin.LUA"), "lua").unwrap();
 
-        assert_eq!(lua_app_ids(&temp_dir), (true, vec![12345, 23456, 34567]));
+        let (found, ids, titles) = lua_app_ids(&temp_dir);
+        assert!(found);
+        assert_eq!(ids, vec![12345, 23456, 34567]);
+        assert_eq!(titles.get(&12345).map(|s| s.as_str()), Some("Cool Game"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

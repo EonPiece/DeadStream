@@ -633,6 +633,18 @@ pub fn is_package_placeholder(
                     }
                 }
             }
+        } else if candidate.extension == "lua" {
+            if let Ok(content) = fs::read_to_string(&candidate.abs_path) {
+                let mut keys = BTreeMap::new();
+                extract_depot_keys_from_lua(&content, &mut keys);
+                for (_depot, key) in keys {
+                    let is_dummy = key.starts_with("0000000000000000000000000000000000000000000000000000000000000000");
+                    if !is_dummy && !key.trim().is_empty() {
+                        has_real_key = true;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -1220,6 +1232,131 @@ pub fn clear_steam_download_cache_impl(
     Ok(receipt)
 }
 
+pub fn extract_depot_keys_from_lua(content: &str, keys: &mut BTreeMap<String, String>) {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("--") {
+            continue;
+        }
+
+        // Collect all quoted string literals on this line
+        let mut quoted_strings = Vec::new();
+        let mut in_quote = false;
+        let mut quote_char = '"';
+        let mut current_str = String::new();
+
+        for c in line.chars() {
+            if in_quote {
+                if c == quote_char {
+                    quoted_strings.push(current_str.clone());
+                    current_str.clear();
+                    in_quote = false;
+                } else {
+                    current_str.push(c);
+                }
+            } else if c == '"' || c == '\'' {
+                in_quote = true;
+                quote_char = c;
+            }
+        }
+
+        // Find any 64-character hex key in quotes
+        let hex_key = quoted_strings.into_iter().find(|s| {
+            s.len() == 64
+                && s.chars().all(|c| c.is_ascii_hexdigit())
+                && !s.chars().all(|c| c == '0')
+        });
+
+        let Some(key) = hex_key else {
+            continue;
+        };
+
+        let mut found_depot_id = None;
+
+        // Try extracting first numeric argument from function call (e.g. addappid(3768761, ...) or setDepotKey(...))
+        if let Some(open_paren) = line.find('(') {
+            let after_paren = &line[open_paren + 1..];
+            let end_arg = after_paren.find([',', ')']).unwrap_or(after_paren.len());
+            let first_arg = after_paren[..end_arg].trim().trim_matches(|c| c == '"' || c == '\'');
+            if !first_arg.is_empty() && first_arg.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(id) = first_arg.parse::<u32>() {
+                    if id > 0 {
+                        found_depot_id = Some(id.to_string());
+                    }
+                }
+            }
+        }
+
+        // Fallback: search for bracketed index ["3768761"] or [3768761]
+        if found_depot_id.is_none() {
+            if let Some(open_bracket) = line.find('[') {
+                let after_bracket = &line[open_bracket + 1..];
+                if let Some(close_bracket) = after_bracket.find(']') {
+                    let inside = after_bracket[..close_bracket].trim().trim_matches(|c| c == '"' || c == '\'');
+                    if !inside.is_empty() && inside.chars().all(|c| c.is_ascii_digit()) {
+                        if let Ok(id) = inside.parse::<u32>() {
+                            if id > 0 {
+                                found_depot_id = Some(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(depot_id) = found_depot_id {
+            keys.insert(depot_id, key.to_ascii_lowercase());
+        }
+    }
+}
+
+pub fn extract_game_title_from_lua(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        // Look for comments starting with --
+        if let Some(comment_pos) = trimmed.find("--") {
+            let comment_text = trimmed[comment_pos + 2..].trim();
+            let lower = comment_text.to_ascii_lowercase();
+
+            // Skip DLC names or common generic download headers
+            if lower.starts_with("dlcname")
+                || lower.starts_with("dlc name")
+                || lower.starts_with("dlc:")
+                || lower.starts_with("share depot")
+                || lower.starts_with("shared depot")
+                || lower.starts_with("downloaded using")
+                || lower.starts_with("original file")
+            {
+                continue;
+            }
+
+            let prefixes = [
+                "gamename",
+                "game name",
+                "game:",
+                "mainappid",
+                "main app id",
+                "main app",
+                "title:",
+                "title",
+            ];
+
+            for prefix in prefixes {
+                if lower.starts_with(prefix) {
+                    let remainder = comment_text[prefix.len()..].trim();
+                    let clean = remainder
+                        .trim_start_matches(|c| c == ':' || c == '=' || c == '-' || c == ' ')
+                        .trim();
+                    if !clean.is_empty() && !clean.chars().all(|c| c.is_ascii_digit()) {
+                        return Some(clean.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn parse_vdf_depot_keys(content: &str, keys: &mut BTreeMap<String, String>) {
     let mut current_depot: Option<String> = None;
     for line in content.lines() {
@@ -1248,6 +1385,44 @@ pub fn parse_vdf_depot_keys(content: &str, keys: &mut BTreeMap<String, String>) 
             }
         }
     }
+}
+
+pub fn merge_depot_keys_into_vdf(
+    dest_path: &Path,
+    incoming_keys: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if incoming_keys.is_empty() {
+        return Ok(());
+    }
+
+    let mut keys: BTreeMap<String, String> = BTreeMap::new();
+
+    if dest_path.is_file() {
+        if let Ok(content) = fs::read_to_string(dest_path) {
+            parse_vdf_depot_keys(&content, &mut keys);
+        }
+    }
+
+    for (depot_id, key) in incoming_keys {
+        let is_dummy = key.starts_with("0000000000000000000000000000000000000000000000000000000000000000");
+        if !is_dummy && !key.trim().is_empty() {
+            keys.insert(depot_id.clone(), key.clone());
+        }
+    }
+
+    let mut output = String::from("\"depots\"\n{\n");
+    for (depot_id, key) in keys {
+        output.push_str(&format!(
+            "    \"{depot_id}\"\n    {{\n        \"DecryptionKey\" \"{key}\"\n    }}\n"
+        ));
+    }
+    output.push_str("}\n");
+
+    if let Some(parent) = dest_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(dest_path, output).map_err(|e| format!("Failed to write merged key.vdf: {e}"))?;
+    Ok(())
 }
 
 pub fn merge_key_vdf_files(dest_path: &Path, incoming_path: &Path) -> Result<(), String> {
@@ -1287,9 +1462,35 @@ pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBu
 
     let _ = fs::create_dir_all(&root_depotcache);
 
-    // Synchronize and merge key.vdf between config/stplug-in and config/lua
+    // Synchronize and merge key.vdf between config/stplug-in, config/lua, and config
     let st_key = steam_root.join("config").join("stplug-in").join("key.vdf");
     let lua_key = steam_root.join("config").join("lua").join("key.vdf");
+    let config_key = steam_root.join("config").join("key.vdf");
+
+    // Scan all .lua files in config/stplug-in and config/lua to extract any embedded depot decryption keys!
+    let mut extracted_lua_keys = BTreeMap::new();
+    let stplugin_dir = steam_root.join("config").join("stplug-in");
+    let lua_dir = steam_root.join("config").join("lua");
+
+    for dir in [&stplugin_dir, &lua_dir] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("lua")) {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        extract_depot_keys_from_lua(&content, &mut extracted_lua_keys);
+                    }
+                }
+            }
+        }
+    }
+
+    if !extracted_lua_keys.is_empty() {
+        let _ = merge_depot_keys_into_vdf(&st_key, &extracted_lua_keys);
+        let _ = merge_depot_keys_into_vdf(&lua_key, &extracted_lua_keys);
+        let _ = merge_depot_keys_into_vdf(&config_key, &extracted_lua_keys);
+    }
+
     if st_key.is_file() && lua_key.is_file() {
         let _ = merge_key_vdf_files(&st_key, &lua_key);
         let _ = fs::copy(&st_key, &lua_key);
@@ -1523,6 +1724,23 @@ fn execute_transactional_install(
         let lua_dest = lua_dir.join("key.vdf");
         let _ = merge_key_vdf_files(&st_dest, key_src);
         let _ = merge_key_vdf_files(&lua_dest, key_src);
+    }
+
+    let mut lua_depot_keys = BTreeMap::new();
+    for candidate in candidates {
+        if candidate.extension == "lua" {
+            if let Ok(content) = fs::read_to_string(&candidate.abs_path) {
+                extract_depot_keys_from_lua(&content, &mut lua_depot_keys);
+            }
+        }
+    }
+    if !lua_depot_keys.is_empty() {
+        let st_dest = stplugin_dir.join("key.vdf");
+        let lua_dest = lua_dir.join("key.vdf");
+        let config_dest = steam_root.join("config").join("key.vdf");
+        let _ = merge_depot_keys_into_vdf(&st_dest, &lua_depot_keys);
+        let _ = merge_depot_keys_into_vdf(&lua_dest, &lua_depot_keys);
+        let _ = merge_depot_keys_into_vdf(&config_dest, &lua_depot_keys);
     }
 
     Ok(TransactionResult {
@@ -2869,6 +3087,17 @@ pub fn import_game_files_impl(
     let mut details = Vec::new();
     let mut lua_copied = 0;
     let mut manifest_copied = 0;
+    let mut staged_lua_keys = BTreeMap::new();
+    let mut detected_game_title: Option<String> = None;
+
+    for lua_path in &lua_files {
+        if let Ok(content) = fs::read_to_string(lua_path) {
+            extract_depot_keys_from_lua(&content, &mut staged_lua_keys);
+            if detected_game_title.is_none() {
+                detected_game_title = extract_game_title_from_lua(&content);
+            }
+        }
+    }
 
     // 3. Copy Lua files
     for lua_path in &lua_files {
@@ -2903,13 +3132,25 @@ pub fn import_game_files_impl(
         details.push(format!("Installed manifest: {file_name}"));
     }
 
-    // 5. Merge key.vdf files
+    // 5. Merge key.vdf files and extracted Lua depot keys
     for key_path in &key_vdf_files {
         let dest_st = stplugin_dir.join("key.vdf");
+        let dest_lua = lua_dir.join("key.vdf");
         let dest_config = steam_root.join("config").join("key.vdf");
         let _ = merge_key_vdf_files(&dest_st, key_path);
+        let _ = merge_key_vdf_files(&dest_lua, key_path);
         let _ = merge_key_vdf_files(&dest_config, key_path);
         details.push("Merged decryption keys (key.vdf)".to_string());
+    }
+
+    if !staged_lua_keys.is_empty() {
+        let dest_st = stplugin_dir.join("key.vdf");
+        let dest_lua = lua_dir.join("key.vdf");
+        let dest_config = steam_root.join("config").join("key.vdf");
+        let _ = merge_depot_keys_into_vdf(&dest_st, &staged_lua_keys);
+        let _ = merge_depot_keys_into_vdf(&dest_lua, &staged_lua_keys);
+        let _ = merge_depot_keys_into_vdf(&dest_config, &staged_lua_keys);
+        details.push(format!("Extracted and registered {} depot decryption key(s)", staged_lua_keys.len()));
     }
 
     // 6. Post-install housekeeping
@@ -2921,15 +3162,16 @@ pub fn import_game_files_impl(
     let library_roots = library_roots(&steam_root);
     let _ = auto_sync_depotcache_manifests(&steam_root, &library_roots);
 
-    let success_message = match detected_app_id {
-        Some(app_id) => format!("Successful: Added game (App ID: {app_id}) to your library!"),
-        None => "Successful: Applied game files to your Steam library!".to_string(),
+    let success_message = match (&detected_game_title, detected_app_id) {
+        (Some(title), Some(app_id)) => format!("Successful: Added {title} (App ID: {app_id}) to your library!"),
+        (None, Some(app_id)) => format!("Successful: Added game (App ID: {app_id}) to your library!"),
+        _ => "Successful: Applied game files to your Steam library!".to_string(),
     };
 
     Ok(ImportGameReceipt {
         success: true,
         app_id: detected_app_id,
-        game_title: None,
+        game_title: detected_game_title,
         lua_files_copied: lua_copied,
         manifest_files_copied: manifest_copied,
         message: success_message,
@@ -3795,5 +4037,40 @@ mod tests {
         assert!(temp_steam.join("config").join("stplug-in").join("730.lua").exists());
 
         let _ = fs::remove_dir_all(&temp_steam);
+    }
+
+    #[test]
+    fn test_extract_depot_keys_and_title_from_lua() {
+        let sample_lua = r#"-- Downloaded using DepotBox - https://depotbox.lol/
+-- Original file: 3768760.lua
+--Gamename 007 First Light
+addappid(3768760, 1, "6f7c66b16f0ee1cfe2e337a85cf54359c812b65f322a21fbd1c9725197e60062") --Mainappid 007 First Light
+addappid(3768761, 1, "8284c5e8921ec5acbe53f4d45af0260905841dc698ca179dd218ce5a2657ef09") --Main Windows Depot 007 First Light
+setManifestid(3768761, "1478322893789026911", 53240286064)
+--Share Depots
+addappid(228989, 1, "ad69276eb476cf06c40312df7376d63deac0c838b9a2767005be8bb306ffb853") --Share Windows Depot Steamworks Common Redistributables
+setManifestid(228989, "5753583882400741046", 25108528)
+addappid(3950810) --Dlcname 007 First Light - Gleaming Earphones (Gadget Skin)
+"#;
+
+        let mut keys = BTreeMap::new();
+        extract_depot_keys_from_lua(sample_lua, &mut keys);
+
+        assert_eq!(keys.len(), 3);
+        assert_eq!(
+            keys.get("3768760").unwrap(),
+            "6f7c66b16f0ee1cfe2e337a85cf54359c812b65f322a21fbd1c9725197e60062"
+        );
+        assert_eq!(
+            keys.get("3768761").unwrap(),
+            "8284c5e8921ec5acbe53f4d45af0260905841dc698ca179dd218ce5a2657ef09"
+        );
+        assert_eq!(
+            keys.get("228989").unwrap(),
+            "ad69276eb476cf06c40312df7376d63deac0c838b9a2767005be8bb306ffb853"
+        );
+
+        let title = extract_game_title_from_lua(sample_lua);
+        assert_eq!(title.as_deref(), Some("007 First Light"));
     }
 }

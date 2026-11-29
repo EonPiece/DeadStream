@@ -104,6 +104,35 @@ export const ManageGameWindow = ({ game }) => {
     error: '',
   });
   const [pathFeedback, setPathFeedback] = useState({ text: '', isError: false });
+  const [gameSourceInfo, setGameSourceInfo] = useState({
+    loading: true,
+    isCustomImport: false,
+    hasLuaFile: false,
+    hasManifest: false,
+    sourceLabel: '',
+  });
+
+  useEffect(() => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    const steamFolder = loadCustomSteamFolder() || null;
+    invoke('check_game_source', {
+      appId: Number(game.appId),
+      steamFolder,
+    })
+      .then((info) => {
+        setGameSourceInfo({
+          loading: false,
+          isCustomImport: Boolean(info?.isCustomImport),
+          hasLuaFile: Boolean(info?.hasLuaFile),
+          hasManifest: Boolean(info?.hasManifest),
+          sourceLabel: info?.sourceLabel || '',
+        });
+      })
+      .catch((err) => {
+        console.warn('Could not check game source:', err);
+        setGameSourceInfo((prev) => ({ ...prev, loading: false }));
+      });
+  }, [game?.appId]);
 
   const runExeCheck = useCallback(async (folderPath, exePath) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -622,8 +651,34 @@ export const ManageGameWindow = ({ game }) => {
             {/* GENERAL TAB */}
             {section === 'general' && (
               <div className="max-w-[700px]">
+                {/* Game origin & source */}
+                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Game details</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title="Installation source"
+                    description={
+                      gameSourceInfo.isCustomImport
+                        ? "This game was added via custom Lua or manifest files."
+                        : "Standard Steam license / Library game."
+                    }
+                    last
+                  >
+                    {gameSourceInfo.loading ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">Checking…</span>
+                    ) : gameSourceInfo.isCustomImport ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-gray-200">
+                        Custom Lua / Manifest
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1 text-xs font-medium text-gray-400">
+                        Steam Store
+                      </span>
+                    )}
+                  </ManageOptionRow>
+                </div>
+
                 {/* Launch options */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Launch parameters</h3>
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Launch parameters</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
                   <ManageOptionRow
                     title="Custom launch arguments"

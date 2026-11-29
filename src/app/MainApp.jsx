@@ -283,16 +283,30 @@ export default function MainApp() {
       const numId = Number(appId);
       setLibraryGameIds((current) => new Set(current).add(numId));
       setInstalledGameIds((current) => new Set(current).add(numId));
+      setHiddenGameIds((current) => {
+        const next = new Set(current);
+        next.delete(numId);
+        next.delete(String(numId));
+        return next;
+      });
       if (name) {
-        setSteamAppDetails?.((current) => ({
-          ...current,
-          [numId]: { appId: numId, name, lookupSucceeded: true },
-          [String(numId)]: { appId: numId, name, lookupSucceeded: true },
-        }));
+        setSteamAppDetails?.((current) => {
+          const next = {
+            ...current,
+            [numId]: { appId: numId, name, lookupSucceeded: true },
+            [String(numId)]: { appId: numId, name, lookupSucceeded: true },
+          };
+          try {
+            window.localStorage.setItem('deadstream:steam-app-details', JSON.stringify(next));
+          } catch {
+            // Ignore storage write issues
+          }
+          return next;
+        });
       }
       setSteamScanRequest((r) => r + 1);
     }
-  }, [setLibraryGameIds, setInstalledGameIds, setSteamAppDetails, setSteamScanRequest]);
+  }, [setLibraryGameIds, setInstalledGameIds, setHiddenGameIds, setSteamAppDetails, setSteamScanRequest]);
 
   return (
     <AppShell
