@@ -300,7 +300,7 @@ export const ImportGameModal = ({
       onDismiss={handleClose}
       labelledBy="import-game-dialog-title"
       describedBy="import-game-dialog-desc"
-      className="w-full max-w-lg rounded-xl border border-white/[0.08] bg-[#2F3030] px-5 pt-5 pb-3 shadow-2xl shadow-black/70 sm:px-6 sm:pt-5.5 sm:pb-3"
+      className="w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2F3030] px-5 pt-5 pb-3 shadow-2xl shadow-black/70 sm:px-6 sm:pt-5.5 sm:pb-3"
     >
       {/* Clean Minimal Header */}
       <div className="flex items-start justify-between gap-4">
@@ -331,7 +331,7 @@ export const ImportGameModal = ({
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-lg border border-red-500/20 bg-red-500/10 p-2.5 text-xs text-red-200 animate-in fade-in duration-150"
+            className="flex items-start gap-2.5 rounded-md border border-red-500/20 bg-red-500/10 p-2.5 text-xs text-red-200 animate-in fade-in duration-150"
           >
             <AlertCircle size={14} className="mt-0.5 flex-shrink-0 text-red-400" />
             <div className="flex-1 min-w-0">
@@ -352,7 +352,7 @@ export const ImportGameModal = ({
         {successReceipt ? (
           <div
             role="status"
-            className="rounded-lg border border-white/10 bg-black/20 p-3.5 text-xs text-gray-200 animate-in fade-in duration-150"
+            className="rounded-md border border-white/10 bg-black/20 p-3.5 text-xs text-gray-200 animate-in fade-in duration-150"
           >
             <div className="flex items-center gap-2.5">
               <CheckCircle2 size={15} className="text-white flex-shrink-0" />
@@ -381,7 +381,7 @@ export const ImportGameModal = ({
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              className={`group flex flex-col items-center justify-center rounded-lg border border-dashed py-9 sm:py-10 px-4 text-center transition-colors ${
+              className={`group flex flex-col items-center justify-center rounded-md border border-dashed py-9 sm:py-10 px-4 text-center transition-colors ${
                 isDragging
                   ? 'border-white/40 bg-white/[0.06]'
                   : 'border-white/15 bg-black/20 hover:border-white/25'

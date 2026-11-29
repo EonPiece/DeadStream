@@ -23,12 +23,12 @@ export const ConfirmReplaceGameDialog = ({
       onDismiss={isReplacing ? undefined : onCancel}
       labelledBy="replace-game-title"
       describedBy="replace-game-desc"
-      className="w-full max-w-md rounded-xl border border-white/[0.08] bg-[#2F3030] px-5 pt-5 pb-3.5 shadow-2xl shadow-black/80 sm:px-6 sm:pt-5.5 sm:pb-3.5 animate-in fade-in duration-150"
+      className="w-full max-w-md rounded-lg border border-white/[0.08] bg-[#2F3030] px-5 pt-5 pb-3.5 shadow-2xl shadow-black/80 sm:px-6 sm:pt-5.5 sm:pb-3.5 animate-in fade-in duration-150"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-gray-200">
+          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-white/[0.06] text-gray-200">
             <RefreshCw size={15} />
           </div>
           <div>
@@ -58,7 +58,7 @@ export const ConfirmReplaceGameDialog = ({
       {/* Content */}
       <div className="mt-4 space-y-3">
         {/* Game summary box */}
-        <div className="rounded-lg border border-white/[0.06] bg-black/25 p-3 text-xs">
+        <div className="rounded-md border border-white/[0.06] bg-black/25 p-3 text-xs">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-white text-[13px] truncate">
               {conflict.gameTitle ? `“${conflict.gameTitle}”` : 'This Game'}
