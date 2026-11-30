@@ -2074,6 +2074,70 @@ async fn remove_online_fix(
 }
 
 #[tauri::command]
+async fn is_goldberg_applied(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::is_goldberg_applied_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Check Goldberg status failed: {e}"))?
+}
+
+#[tauri::command]
+async fn install_goldberg_bypass(
+    app: AppHandle,
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    nickname: Option<String>,
+) -> Result<game_bypasses::GameBypassInstallReceipt, String> {
+    game_bypasses::install_goldberg_bypass_impl(app, app_id, steam_folder, custom_target_folder, nickname).await
+}
+
+#[tauri::command]
+async fn remove_goldberg_bypass(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::remove_goldberg_bypass_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Remove Goldberg bypass failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_goldberg_nickname(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::get_goldberg_nickname_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Get Goldberg nickname failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_goldberg_nickname(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    nickname: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::set_goldberg_nickname_sync(app_id, steam_folder, custom_target_folder, nickname)
+    })
+    .await
+    .map_err(|e| format!("Set Goldberg nickname failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_lua_game_cards(
     steam_folder: Option<String>,
 ) -> Result<Vec<installer::LuaGameCardItem>, String> {
@@ -2458,6 +2522,11 @@ pub fn run() {
             is_online_fix_applied,
             install_online_fix,
             remove_online_fix,
+            is_goldberg_applied,
+            install_goldberg_bypass,
+            remove_goldberg_bypass,
+            get_goldberg_nickname,
+            set_goldberg_nickname,
             launch_game,
             stop_game,
             get_running_game_ids,

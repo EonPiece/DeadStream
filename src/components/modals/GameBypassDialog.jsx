@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 export const GameBypassDialog = ({
   open,
   game,
+  bypassType = 'community',
   onCancel,
   onApply,
   onLaunchWithoutBypass,
@@ -12,7 +13,10 @@ export const GameBypassDialog = ({
   error = '',
 }) => {
   const [preferByDefault, setPreferByDefault] = useState(false);
+  const [nickname, setNickname] = useState('DeadStream Player');
   const [progress, setProgress] = useState(null);
+
+  const isGoldberg = bypassType === 'goldberg';
 
   useEffect(() => {
     if (open) {
@@ -78,19 +82,59 @@ export const GameBypassDialog = ({
           {/* Header */}
           <div className="mb-5">
             <h2 id="bypass-dialog-title" className="text-xl font-semibold text-white tracking-tight mb-1.5">
-              Available Game Bypass
+              {isGoldberg ? 'Apply Goldberg Bypass' : 'Available Game Bypass'}
             </h2>
             <p className="text-gray-300 text-sm leading-relaxed">
-              A game bypass is available for <span className="text-white font-medium">{game?.name || game?.title || 'this game'}</span>. Would you like to download and deploy it now?
+              {isGoldberg ? (
+                <>
+                  Universal Steam emulator hooks can be deployed for{' '}
+                  <span className="text-white font-medium">{game?.name || game?.title || 'this game'}</span>.
+                  This enables offline play and LAN co-op without requiring third-party Steam accounts or community patches.
+                </>
+              ) : (
+                <>
+                  A game bypass is available for{' '}
+                  <span className="text-white font-medium">{game?.name || game?.title || 'this game'}</span>. Would you like to download and deploy it now?
+                </>
+              )}
             </p>
           </div>
 
-          {/* Important Note */}
-          <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 mb-5">
-            <p className="text-amber-300/90 text-xs leading-relaxed">
-              <span className="font-semibold text-amber-300">Note:</span> Running without applying the bypass may result in Steam DRM errors or the game being unplayable.
-            </p>
-          </div>
+          {/* Info Banner */}
+          {isGoldberg ? (
+            <div className="bg-sky-500/10 border border-sky-500/20 rounded-lg p-3 mb-5">
+              <p className="text-sky-300/90 text-xs leading-relaxed">
+                <span className="font-semibold text-sky-300">Features:</span> Offline DRM emulation, LAN co-op support, unlocked DLCs, and isolated save files.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 mb-5">
+              <p className="text-amber-300/90 text-xs leading-relaxed">
+                <span className="font-semibold text-amber-300">Note:</span> Running without applying the bypass may result in Steam DRM errors or the game being unplayable.
+              </p>
+            </div>
+          )}
+
+          {/* Goldberg Nickname Input */}
+          {isGoldberg && !applying && (
+            <div className="mb-5 rounded-lg border border-white/[0.07] bg-black/25 p-3.5">
+              <label htmlFor="goldberg-dialog-nickname" className="block text-xs font-medium text-gray-300 mb-1.5">
+                In-Game Nickname (LAN Co-op)
+              </label>
+              <input
+                id="goldberg-dialog-nickname"
+                type="text"
+                value={nickname}
+                onChange={(e) => setNickname(e.target.value)}
+                disabled={applying}
+                placeholder="DeadStream Player"
+                className="h-8 w-full rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-white placeholder-gray-500 outline-none transition-colors focus:border-white/30"
+              />
+              <p className="mt-1 text-[11px] text-gray-400">
+                Saved to <span className="font-mono text-gray-300">steam_settings/steam_user_name.txt</span> in the game folder.
+              </p>
+            </div>
+          )}
 
           {/* Real-time Progress Bar when Applying */}
           {applying ? (
@@ -178,7 +222,7 @@ export const GameBypassDialog = ({
               </button>
               <button
                 type="button"
-                onClick={() => onApply?.(preferByDefault)}
+                onClick={() => onApply?.(preferByDefault, isGoldberg ? (nickname.trim() || 'DeadStream Player') : null)}
                 disabled={applying}
                 className="bg-white text-black hover:bg-gray-100 active:scale-95 text-sm font-normal py-1.5 px-5 rounded-lg transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 min-w-[90px]"
               >
@@ -187,6 +231,8 @@ export const GameBypassDialog = ({
                     <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-r-transparent" />
                     <span>Deploying…</span>
                   </>
+                ) : isGoldberg ? (
+                  'Apply & Launch'
                 ) : (
                   'Apply Bypass'
                 )}

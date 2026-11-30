@@ -1787,6 +1787,307 @@ pub fn remove_online_fix_sync(
     ))
 }
 
+pub const GOLDBERG_MARKER_FILE: &str = ".deadstream_goldberg";
+pub const GOLDBERG_MARKER_JSON: &str = ".deadstream_goldberg.json";
+
+fn resolve_bundled_goldberg(app: &AppHandle, is_64bit: bool) -> Result<PathBuf, String> {
+    let file_name = if is_64bit { "steam_api64.dll" } else { "steam_api.dll" };
+    let resource_subpath = format!("resources/goldberg/{file_name}");
+    let resource_path = app
+        .path()
+        .resolve(&resource_subpath, BaseDirectory::Resource)
+        .ok();
+    let development_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("resources")
+        .join("goldberg")
+        .join(file_name);
+    let dll_path = resource_path
+        .filter(|p| p.is_file())
+        .unwrap_or(development_path);
+    if !dll_path.is_file() {
+        return Err(format!("Bundled Goldberg file '{file_name}' not found"));
+    }
+    Ok(dll_path)
+}
+
+pub fn is_goldberg_applied_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<bool, String> {
+    if app_id == 0 {
+        return Ok(false);
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
+            Ok(dir) => normalize_target_folder(&dir),
+            Err(_) => return Ok(false),
+        },
+    };
+
+    if !target.is_dir() {
+        return Ok(false);
+    }
+
+    let target = fs::canonicalize(&target).unwrap_or(target);
+
+    let marker = target.join(GOLDBERG_MARKER_FILE);
+    let marker_json = target.join(GOLDBERG_MARKER_JSON);
+
+    if marker.is_file() || marker_json.is_file() {
+        return Ok(true);
+    }
+
+    // Check one level of subdirectories
+    if let Ok(entries) = fs::read_dir(&target) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if sub.is_dir() {
+                if sub.join(GOLDBERG_MARKER_FILE).is_file() || sub.join(GOLDBERG_MARKER_JSON).is_file() {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+
+    Ok(false)
+}
+
+pub async fn install_goldberg_bypass_impl(
+    app: AppHandle,
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    nickname: Option<String>,
+) -> Result<GameBypassInstallReceipt, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to install a Goldberg bypass.".to_owned());
+    }
+
+    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+
+    let target_folder_path = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+
+    let destination = fs::canonicalize(&target_folder_path).map_err(|e| {
+        format!("Could not resolve destination folder '{}': {e}", target_folder_path.display())
+    })?;
+
+    if !destination.is_dir() {
+        return Err(format!("Destination folder does not exist: {}", destination.display()));
+    }
+
+    // Determine 64-bit or 32-bit:
+    // If destination has steam_api.dll and NOT steam_api64.dll, it's 32-bit.
+    // Otherwise default to 64-bit.
+    let is_32bit = destination.join("steam_api.dll").is_file() && !destination.join("steam_api64.dll").is_file();
+    let is_64bit = !is_32bit;
+    let target_dll_name = if is_64bit { "steam_api64.dll" } else { "steam_api.dll" };
+
+    let bundled_dll = resolve_bundled_goldberg(&app, is_64bit)?;
+
+    // Backup existing vanilla dll if it exists and hasn't been backed up yet
+    let target_dll = destination.join(target_dll_name);
+    let backup_dir = destination.join(".deadstream_backup");
+    if target_dll.is_file() {
+        let backup_file = backup_dir.join(target_dll_name);
+        if !backup_file.is_file() {
+            let _ = fs::create_dir_all(&backup_dir);
+            let _ = fs::copy(&target_dll, &backup_file);
+        }
+    }
+
+    // Copy Goldberg DLL
+    fs::copy(&bundled_dll, &target_dll).map_err(|e| {
+        format!("Failed to copy Goldberg DLL '{target_dll_name}': {e}")
+    })?;
+
+    // Write steam_appid.txt
+    let appid_file = destination.join("steam_appid.txt");
+    fs::write(&appid_file, app_id.to_string()).map_err(|e| {
+        format!("Failed to write steam_appid.txt: {e}")
+    })?;
+
+    // Create steam_settings directory and write configs
+    let settings_dir = destination.join("steam_settings");
+    let _ = fs::create_dir_all(&settings_dir);
+
+    let clean_nick = nickname
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("DeadStream Player");
+    let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
+    let _ = fs::write(settings_dir.join("language.txt"), "english");
+
+    // Write Goldberg marker files
+    let marker_data = serde_json::json!({
+        "type": "goldberg",
+        "appId": app_id,
+        "is64bit": is_64bit,
+        "nickname": clean_nick,
+        "installedAt": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    });
+    let serialized = marker_data.to_string();
+    let _ = fs::write(destination.join(GOLDBERG_MARKER_FILE), &serialized);
+    let _ = fs::write(destination.join(GOLDBERG_MARKER_JSON), &serialized);
+    // Also mark .deadstream_bypass.json so generic bypass detection sees it
+    let _ = fs::write(destination.join(".deadstream_bypass.json"), &serialized);
+    let _ = fs::write(destination.join(GAME_BYPASS_MARKER_FILE), &serialized);
+
+    Ok(GameBypassInstallReceipt {
+        app_id,
+        target_folder: destination.to_string_lossy().into_owned(),
+        downloaded_file_count: 0,
+        extracted_archives: vec![],
+        kept_loose_file_count: 1,
+        deleted_archive_file_count: 0,
+        message: format!("Goldberg Steam emulator deployed successfully for App ID {app_id}."),
+    })
+}
+
+pub fn remove_goldberg_bypass_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid Steam App ID is required to remove a Goldberg bypass.".to_owned());
+    }
+
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+
+    if !target.is_dir() {
+        return Err(format!("Destination folder does not exist: {}", target.display()));
+    }
+
+    let target = fs::canonicalize(&target).unwrap_or(target);
+
+    // Restore from backup
+    let backup_dir = target.join(".deadstream_backup");
+    let mut restored = 0;
+    if backup_dir.is_dir() {
+        for dll_name in &["steam_api64.dll", "steam_api.dll"] {
+            let backup_file = backup_dir.join(dll_name);
+            let dest_file = target.join(dll_name);
+            if backup_file.is_file() {
+                if fs::copy(&backup_file, &dest_file).is_ok() {
+                    restored += 1;
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+
+    // Clean Goldberg files
+    let _ = fs::remove_file(target.join("steam_appid.txt"));
+    let _ = fs::remove_dir_all(target.join("steam_settings"));
+    let _ = fs::remove_file(target.join(GOLDBERG_MARKER_FILE));
+    let _ = fs::remove_file(target.join(GOLDBERG_MARKER_JSON));
+    let _ = fs::remove_file(target.join(".deadstream_bypass.json"));
+    let _ = fs::remove_file(target.join(GAME_BYPASS_MARKER_FILE));
+
+    Ok(format!(
+        "Goldberg bypass removed for App ID {app_id} (restored {restored} original file(s))."
+    ))
+}
+
+pub fn get_goldberg_nickname_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Ok("DeadStream Player".to_owned());
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
+            Ok(dir) => normalize_target_folder(&dir),
+            Err(_) => return Ok("DeadStream Player".to_owned()),
+        },
+    };
+    let target = fs::canonicalize(&target).unwrap_or(target);
+    let name_file = target.join("steam_settings").join("steam_user_name.txt");
+    if name_file.is_file() {
+        if let Ok(name) = fs::read_to_string(&name_file) {
+            let trimmed = name.trim().to_string();
+            if !trimmed.is_empty() {
+                return Ok(trimmed);
+            }
+        }
+    }
+    Ok("DeadStream Player".to_owned())
+}
+
+pub fn set_goldberg_nickname_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    nickname: String,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid App ID is required.".to_owned());
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+    let target = fs::canonicalize(&target).unwrap_or(target);
+    let clean_nick = nickname.trim();
+    if clean_nick.is_empty() {
+        return Err("Nickname cannot be empty.".to_owned());
+    }
+    let settings_dir = target.join("steam_settings");
+    let _ = fs::create_dir_all(&settings_dir);
+    let name_file = settings_dir.join("steam_user_name.txt");
+    fs::write(&name_file, clean_nick).map_err(|e| format!("Failed to write nickname: {e}"))?;
+    Ok(clean_nick.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2029,6 +2330,37 @@ Symbolic Link = evil_target\n\
         let err_result = validate_listing_stream(&listing_real_link[..], &temp_dir);
         assert!(err_result.is_err(), "Expected non-empty symbolic link to fail validation");
         assert!(err_result.unwrap_err().contains("is a link; link entries are not extracted"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_goldberg_marker_and_nickname_lifecycle() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_gb_marker_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let folder_str = temp_dir.to_str().unwrap().to_string();
+
+        // 1. Initially false
+        assert_eq!(is_goldberg_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 2. Default nickname
+        assert_eq!(get_goldberg_nickname_sync(620, None, Some(folder_str.clone())).unwrap(), "DeadStream Player");
+
+        // 3. Set nickname
+        let set_res = set_goldberg_nickname_sync(620, None, Some(folder_str.clone()), "Slayer99".to_string());
+        assert!(set_res.is_ok());
+        assert_eq!(get_goldberg_nickname_sync(620, None, Some(folder_str.clone())).unwrap(), "Slayer99");
+
+        // 4. Mark as applied
+        fs::write(temp_dir.join(GOLDBERG_MARKER_FILE), b"test").unwrap();
+        assert_eq!(is_goldberg_applied_sync(620, None, Some(folder_str.clone())).unwrap(), true);
+
+        // 5. Test removal
+        let remove_res = remove_goldberg_bypass_sync(620, None, Some(folder_str.clone()));
+        assert!(remove_res.is_ok());
+        assert_eq!(is_goldberg_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

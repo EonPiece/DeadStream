@@ -11,6 +11,7 @@ import {
   Wrench,
   Globe,
   ExternalLink,
+  Cpu,
 } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -85,6 +86,14 @@ export const ManageGameWindow = ({ game }) => {
   const [checkingOnlineFix, setCheckingOnlineFix] = useState(true);
   const [onlineFixLoading, setOnlineFixLoading] = useState(false);
   const [onlineFixMessage, setOnlineFixMessage] = useState({ type: '', text: '' });
+
+  // Goldberg Emulator state
+  const [isGoldbergApplied, setIsGoldbergApplied] = useState(false);
+  const [checkingGoldberg, setCheckingGoldberg] = useState(true);
+  const [goldbergLoading, setGoldbergLoading] = useState(false);
+  const [goldbergNickname, setGoldbergNickname] = useState('DeadStream Player');
+  const [savingNickname, setSavingNickname] = useState(false);
+  const [goldbergMessage, setGoldbergMessage] = useState({ type: '', text: '' });
 
   // Download Health & Repair state
   const [repairLoading, setRepairLoading] = useState(false);
@@ -409,10 +418,43 @@ export const ManageGameWindow = ({ game }) => {
     }
   }, [game?.appId, game?.title, game?.name, customFolder]);
 
+  const checkGoldbergState = useCallback(async (preserveMessage = false) => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setCheckingGoldberg(true);
+    if (!preserveMessage) {
+      setGoldbergMessage({ type: '', text: '' });
+    }
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+
+    try {
+      const applied = await invoke('is_goldberg_applied', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      }).catch(() => false);
+      setIsGoldbergApplied(Boolean(applied));
+
+      const nick = await invoke('get_goldberg_nickname', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      }).catch(() => null);
+      if (nick && nick.trim()) {
+        setGoldbergNickname(nick.trim());
+      }
+    } catch {
+      // keep existing state
+    } finally {
+      setCheckingGoldberg(false);
+    }
+  }, [game?.appId, customFolder]);
+
   useEffect(() => {
     checkBypassState();
     checkOnlineFixState();
-  }, [checkBypassState, checkOnlineFixState]);
+    checkGoldbergState();
+  }, [checkBypassState, checkOnlineFixState, checkGoldbergState]);
 
   // Real-time progress events during bypass or online-fix operations
   useEffect(() => {
@@ -552,6 +594,93 @@ export const ManageGameWindow = ({ game }) => {
     }
   };
 
+  const handleApplyGoldberg = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setGoldbergLoading(true);
+    setGoldbergMessage({ type: '', text: '' });
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      const receipt = await invoke('install_goldberg_bypass', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+        nickname: goldbergNickname?.trim() || null,
+      });
+      setIsGoldbergApplied(true);
+      setGoldbergMessage({
+        type: 'success',
+        text: receipt?.message || (isGoldbergApplied ? 'Goldberg emulator re-applied successfully.' : 'Goldberg emulator applied successfully.'),
+      });
+    } catch (err) {
+      setGoldbergMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to apply Goldberg emulator.'),
+      });
+    } finally {
+      setGoldbergLoading(false);
+      checkGoldbergState(true);
+    }
+  };
+
+  const handleRemoveGoldberg = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setGoldbergLoading(true);
+    setGoldbergMessage({ type: '', text: '' });
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      const msg = await invoke('remove_goldberg_bypass', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      });
+      setIsGoldbergApplied(false);
+      setGoldbergMessage({
+        type: 'success',
+        text: msg || 'Goldberg emulator removed and original files restored.',
+      });
+    } catch (err) {
+      setGoldbergMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to remove Goldberg emulator.'),
+      });
+    } finally {
+      setGoldbergLoading(false);
+      checkGoldbergState(true);
+    }
+  };
+
+  const handleSaveNickname = async () => {
+    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    setSavingNickname(true);
+    setGoldbergMessage({ type: '', text: '' });
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
+    const steamFolder = loadCustomSteamFolder() || null;
+    try {
+      await invoke('set_goldberg_nickname', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+        nickname: goldbergNickname?.trim() || 'DeadStream Player',
+      });
+      setGoldbergMessage({
+        type: 'success',
+        text: 'In-game nickname updated successfully.',
+      });
+      setTimeout(() => {
+        setGoldbergMessage((prev) => (prev.text === 'In-game nickname updated successfully.' ? { type: '', text: '' } : prev));
+      }, 3000);
+    } catch (err) {
+      setGoldbergMessage({
+        type: 'error',
+        text: String(err?.message || err || 'Failed to save nickname.'),
+      });
+    } finally {
+      setSavingNickname(false);
+    }
+  };
+
   useEffect(() => {
     const appWindow = getCurrentWindow();
     let active = true;
@@ -621,7 +750,7 @@ export const ManageGameWindow = ({ game }) => {
   useRegisterFluidHoverItem(hover.registerItem, 2, bypassRef);
 
   const itemRefs = [generalRef, installedFilesRef, bypassRef];
-  const isBusy = actionLoading || onlineFixLoading;
+  const isBusy = actionLoading || onlineFixLoading || goldbergLoading;
 
   return (
     <main className="manage-game-window relative flex h-screen w-screen overflow-hidden bg-[#161616] text-gray-200 select-none">
@@ -1145,6 +1274,124 @@ export const ManageGameWindow = ({ game }) => {
                   </ManageOptionRow>
                 </div>
 
+                {/* 3. Goldberg Steam Emulator */}
+                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Goldberg Steam emulator</h3>
+                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  <ManageOptionRow
+                    title={
+                      <div className="flex items-center gap-2">
+                        {checkingGoldberg ? (
+                          <>
+                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                            <span>Checking Goldberg emulator…</span>
+                          </>
+                        ) : isGoldbergApplied ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                            <span className="text-emerald-400">Goldberg emulator deployed</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                            <span className="text-sky-400">Goldberg emulator ready</span>
+                          </>
+                        )}
+                      </div>
+                    }
+                    description={
+                      isGoldbergApplied
+                        ? 'Universal Goldberg emulator hooks (steam_api DLLs) and configuration are active in the game directory.'
+                        : 'Deploy clean offline Steam emulator hooks for offline play, LAN co-op, and automatic DLC unlocking.'
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => checkGoldbergState(false)}
+                      disabled={checkingGoldberg || isBusy}
+                      title="Refresh Goldberg status"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                    >
+                      <RefreshCw size={12} className={checkingGoldberg ? 'animate-spin' : ''} />
+                      <span>Refresh</span>
+                    </button>
+                  </ManageOptionRow>
+
+                  {/* Nickname Row */}
+                  <ManageOptionRow
+                    title="In-game nickname"
+                    description="Custom player name for LAN co-op sessions and local profile saves (saved to steam_settings/steam_user_name.txt)."
+                    stacked
+                  >
+                    <div className="flex w-full items-center gap-2">
+                      <input
+                        type="text"
+                        value={goldbergNickname}
+                        onChange={(e) => setGoldbergNickname(e.target.value)}
+                        placeholder="DeadStream Player"
+                        aria-label="Goldberg in-game nickname"
+                        className="h-8 flex-1 min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 placeholder:text-gray-500"
+                      />
+                      {isGoldbergApplied && (
+                        <button
+                          type="button"
+                          onClick={handleSaveNickname}
+                          disabled={savingNickname || isBusy}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                        >
+                          {savingNickname ? (
+                            <>
+                              <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                              <span>Saving…</span>
+                            </>
+                          ) : (
+                            <span>Save</span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </ManageOptionRow>
+
+                  {/* Deploy / Re-apply & Remove Row */}
+                  <ManageOptionRow
+                    title="Deploy Goldberg bypass"
+                    description="Installs bundled clean steam_api.dll and steam_api64.dll with steam_appid.txt and steam_settings."
+                    last
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplyGoldberg}
+                        disabled={isBusy || checkingGoldberg}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {goldbergLoading ? (
+                          <>
+                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                            <span>{isGoldbergApplied ? 'Re-applying…' : 'Applying…'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Cpu size={13} />
+                            <span>{isGoldbergApplied ? 'Re-apply Goldberg bypass' : 'Apply Goldberg bypass'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isGoldbergApplied && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveGoldberg}
+                          disabled={isBusy || checkingGoldberg}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={13} />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  </ManageOptionRow>
+                </div>
+
                 {/* Progress bar during download/extraction */}
                 {isBusy && (
                   <div className="mt-3 overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] p-3.5">
@@ -1197,6 +1444,23 @@ export const ManageGameWindow = ({ game }) => {
                       <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
                     )}
                     <span>{onlineFixMessage.text}</span>
+                  </div>
+                )}
+
+                {goldbergMessage.text && (
+                  <div
+                    className={`mt-3 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+                      goldbergMessage.type === 'error'
+                        ? 'border-red-400/20 bg-red-500/10 text-red-200'
+                        : 'border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
+                    }`}
+                  >
+                    {goldbergMessage.type === 'error' ? (
+                      <ShieldAlert size={14} className="shrink-0 text-red-300" />
+                    ) : (
+                      <CheckCircle2 size={14} className="shrink-0 text-emerald-300" />
+                    )}
+                    <span>{goldbergMessage.text}</span>
                   </div>
                 )}
               </div>

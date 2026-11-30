@@ -80,9 +80,9 @@ export function useGameRuntime({
     await executeLaunch(appId);
   }, [pendingBypassGame, executeLaunch]);
 
-  const handleApplyBypass = useCallback(async (preferByDefault) => {
+  const handleApplyBypass = useCallback(async (preferByDefault, customNickname = null) => {
     if (!pendingBypassGame) return;
-    const { appId, customPath } = pendingBypassGame;
+    const { appId, customPath, bypassType } = pendingBypassGame;
     setApplyingBypass(true);
     setBypassError('');
     try {
@@ -90,11 +90,20 @@ export function useGameRuntime({
         handlePreferAutoBypassChange(true);
       }
       const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
-      await invoke('install_game_bypass', {
-        appId,
-        steamFolder,
-        customTargetFolder: customPath || null,
-      });
+      if (bypassType === 'goldberg') {
+        await invoke('install_goldberg_bypass', {
+          appId,
+          steamFolder,
+          customTargetFolder: customPath || null,
+          nickname: customNickname || null,
+        });
+      } else {
+        await invoke('install_game_bypass', {
+          appId,
+          steamFolder,
+          customTargetFolder: customPath || null,
+        });
+      }
       setPendingBypassGame(null);
       await executeLaunch(appId);
     } catch (err) {
@@ -199,12 +208,28 @@ export function useGameRuntime({
                 game,
                 bypassInfo: availableBypass,
                 customPath: customPath || null,
+                bypassType: 'community',
               });
               return false;
             }
           }
 
-          // If bypass is already applied or none available, launch immediately
+          // If no community bypass found and game is not yet bypassed, show Goldberg prompt!
+          if (!isBypassApplied) {
+            const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || {
+              appId,
+              title: `Game ${appId}`,
+            };
+            setPendingBypassGame({
+              appId,
+              game,
+              customPath: customPath || null,
+              bypassType: 'goldberg',
+            });
+            return false;
+          }
+
+          // If bypass is already applied, launch immediately
           await executeLaunch(appId);
         }
       } else {

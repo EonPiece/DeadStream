@@ -465,6 +465,7 @@ export default function AppShell({
             <GameBypassDialog
               open={Boolean(pendingBypassGame)}
               game={pendingBypassGame.game}
+              bypassType={pendingBypassGame?.bypassType || 'community'}
               onCancel={onCancelBypass}
               onApply={onApplyBypass}
               onLaunchWithoutBypass={onLaunchWithoutBypass}
