@@ -188,11 +188,37 @@ fn emit_progress(
 
 /// Normalizes a target path (e.g. if pointing to an .exe or file, extracts its parent directory)
 pub fn normalize_target_folder(raw_path: &Path) -> PathBuf {
-    if raw_path.is_file() {
+    let base = if raw_path.is_file()
+        || raw_path
+            .extension()
+            .map_or(false, |ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("dll"))
+    {
         raw_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| raw_path.to_path_buf())
     } else {
         raw_path.to_path_buf()
+    };
+
+    // If the base directory does not contain steam_api or OnlineFix DLLs,
+    // check common subdirectories where games place their binaries (e.g. Game/, Binaries/Win64/, bin/)
+    if !base.join("steam_api64.dll").is_file()
+        && !base.join("steam_api.dll").is_file()
+        && !base.join("OnlineFix64.dll").is_file()
+        && !base.join("OnlineFix.dll").is_file()
+    {
+        for sub in &["Game", "game", "bin", "Bin", "Binaries/Win64", "binaries/win64"] {
+            let candidate = base.join(sub);
+            if candidate.is_dir()
+                && (candidate.join("steam_api64.dll").is_file()
+                    || candidate.join("steam_api.dll").is_file()
+                    || candidate.join("OnlineFix64.dll").is_file()
+                    || candidate.join("OnlineFix.dll").is_file())
+            {
+                return candidate;
+            }
+        }
     }
+
+    base
 }
 
 /// Queries the backend API (`/api/bypass?id=<app_id>`) for game bypass availability and files.
@@ -1131,11 +1157,18 @@ fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usi
             if line.starts_with("Physical Size = ") {
                 current_has_physical_size = true;
             }
-            if line.starts_with("Symbolic Link = ")
-                || line.starts_with("Hard Link = ")
-                || line.starts_with("Reparse Point = ")
-            {
-                current_is_link = true;
+            if let Some(target) = line.strip_prefix("Symbolic Link = ") {
+                if !target.trim().is_empty() {
+                    current_is_link = true;
+                }
+            } else if let Some(target) = line.strip_prefix("Hard Link = ") {
+                if !target.trim().is_empty() {
+                    current_is_link = true;
+                }
+            } else if let Some(target) = line.strip_prefix("Reparse Point = ") {
+                if !target.trim().is_empty() {
+                    current_is_link = true;
+                }
             }
         }
     }
@@ -1948,6 +1981,54 @@ mod tests {
         let remove_res2 = remove_online_fix_sync(1966720, None, Some(folder_str.clone()));
         assert!(remove_res2.is_ok());
         assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str)).unwrap(), false);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_validate_listing_stream_with_empty_and_non_empty_links() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_listing_{}", std::process::id()));
+        let _ = fs::create_dir_all(&temp_dir);
+
+        // 1. Listing with standard empty 7-Zip link attributes (e.g. Rar5 output for dlllist.txt)
+        let listing_empty_links = b"\
+Path = test.rar\n\
+Type = Rar5\n\
+Physical Size = 12345\n\
+\n\
+Path = dlllist.txt\n\
+Folder = -\n\
+Size = 15\n\
+Symbolic Link = \n\
+Hard Link = \n\
+Copy Link = \n\
+\n\
+Path = OnlineFix64.dll\n\
+Folder = -\n\
+Size = 1000\n\
+Symbolic Link = \n\
+Hard Link = \n\
+\n";
+
+        let result = validate_listing_stream(&listing_empty_links[..], &temp_dir);
+        assert!(result.is_ok(), "Expected valid listing with empty link attributes to succeed, got: {:?}", result);
+        assert_eq!(result.unwrap(), 2);
+
+        // 2. Listing with an actual non-empty Symbolic Link
+        let listing_real_link = b"\
+Path = test.rar\n\
+Type = Rar5\n\
+Physical Size = 12345\n\
+\n\
+Path = dlllist.txt\n\
+Folder = -\n\
+Size = 15\n\
+Symbolic Link = evil_target\n\
+\n";
+
+        let err_result = validate_listing_stream(&listing_real_link[..], &temp_dir);
+        assert!(err_result.is_err(), "Expected non-empty symbolic link to fail validation");
+        assert!(err_result.unwrap_err().contains("is a link; link entries are not extracted"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
