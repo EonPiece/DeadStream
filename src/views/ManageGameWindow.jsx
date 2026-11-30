@@ -94,6 +94,13 @@ export const ManageGameWindow = ({ game }) => {
   const [goldbergNickname, setGoldbergNickname] = useState('DeadStream Player');
   const [savingNickname, setSavingNickname] = useState(false);
   const [goldbergMessage, setGoldbergMessage] = useState({ type: '', text: '' });
+  const [drmStatus, setDrmStatus] = useState({
+    checked: false,
+    hasThirdPartyDrm: false,
+    drmName: '',
+    drmDetails: '',
+    isGoldbergCompatible: true,
+  });
 
   // Download Health & Repair state
   const [repairLoading, setRepairLoading] = useState(false);
@@ -428,6 +435,21 @@ export const ManageGameWindow = ({ game }) => {
     const steamFolder = loadCustomSteamFolder() || null;
 
     try {
+      const drmRes = await invoke('check_game_drm', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      }).catch(() => null);
+      if (drmRes) {
+        setDrmStatus({
+          checked: true,
+          hasThirdPartyDrm: Boolean(drmRes.hasThirdPartyDrm),
+          drmName: drmRes.drmName || '',
+          drmDetails: drmRes.drmDetails || '',
+          isGoldbergCompatible: Boolean(drmRes.isGoldbergCompatible),
+        });
+      }
+
       const applied = await invoke('is_goldberg_applied', {
         appId: Number(game.appId),
         steamFolder,
@@ -1277,6 +1299,19 @@ export const ManageGameWindow = ({ game }) => {
                 {/* 3. Goldberg Steam Emulator */}
                 <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Goldberg Steam emulator</h3>
                 <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                  {/* Third-Party DRM Alert */}
+                  {drmStatus.hasThirdPartyDrm && (
+                    <div className="border-b border-white/[0.06] bg-amber-500/10 p-3.5">
+                      <div className="flex items-start gap-2.5">
+                        <ShieldAlert size={14} className="shrink-0 text-amber-400 mt-0.5" />
+                        <p className="text-xs text-amber-200/90 leading-relaxed">
+                          <span className="font-semibold text-amber-300">Third-Party DRM Detected ({drmStatus.drmName || 'Denuvo / Anti-Tamper'}):</span>{' '}
+                          This game incorporates external DRM protection. Goldberg Steam emulator only emulates Steamworks and cannot bypass third-party DRM. Please use the <span className="font-semibold text-white">Offline DRM bypass</span> section above to apply a dedicated community crack package.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   <ManageOptionRow
                     title={
                       <div className="flex items-center gap-2">
@@ -1284,6 +1319,11 @@ export const ManageGameWindow = ({ game }) => {
                           <>
                             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
                             <span>Checking Goldberg emulator…</span>
+                          </>
+                        ) : drmStatus.hasThirdPartyDrm ? (
+                          <>
+                            <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
+                            <span className="text-amber-400">Incompatible ({drmStatus.drmName || '3rd-Party DRM'})</span>
                           </>
                         ) : isGoldbergApplied ? (
                           <>
@@ -1299,22 +1339,13 @@ export const ManageGameWindow = ({ game }) => {
                       </div>
                     }
                     description={
-                      isGoldbergApplied
+                      drmStatus.hasThirdPartyDrm
+                        ? 'External third-party DRM detected. Goldberg is not compatible; use curated community cracks instead.'
+                        : isGoldbergApplied
                         ? 'Universal Goldberg emulator hooks (steam_api DLLs) and configuration are active in the game directory.'
                         : 'Deploy clean offline Steam emulator hooks for offline play, LAN co-op, and automatic DLC unlocking.'
                     }
-                  >
-                    <button
-                      type="button"
-                      onClick={() => checkGoldbergState(false)}
-                      disabled={checkingGoldberg || isBusy}
-                      title="Refresh Goldberg status"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
-                    >
-                      <RefreshCw size={12} className={checkingGoldberg ? 'animate-spin' : ''} />
-                      <span>Refresh</span>
-                    </button>
-                  </ManageOptionRow>
+                  />
 
                   {/* Nickname Row */}
                   <ManageOptionRow
@@ -1361,13 +1392,18 @@ export const ManageGameWindow = ({ game }) => {
                       <button
                         type="button"
                         onClick={handleApplyGoldberg}
-                        disabled={isBusy || checkingGoldberg}
+                        disabled={isBusy || checkingGoldberg || (drmStatus.hasThirdPartyDrm && !isGoldbergApplied)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         {goldbergLoading ? (
                           <>
                             <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
                             <span>{isGoldbergApplied ? 'Re-applying…' : 'Applying…'}</span>
+                          </>
+                        ) : drmStatus.hasThirdPartyDrm && !isGoldbergApplied ? (
+                          <>
+                            <ShieldAlert size={13} className="text-amber-400" />
+                            <span>Incompatible (3rd-Party DRM)</span>
                           </>
                         ) : (
                           <>

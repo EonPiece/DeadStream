@@ -2138,6 +2138,45 @@ async fn set_goldberg_nickname(
 }
 
 #[tauri::command]
+async fn check_game_drm(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<game_bypasses::DrmCheckResult, String> {
+    game_bypasses::check_game_drm_impl(app_id, steam_folder, custom_target_folder).await
+}
+
+#[tauri::command]
+async fn get_global_goldberg_config() -> Result<game_bypasses::GlobalGoldbergConfig, String> {
+    tauri::async_runtime::spawn_blocking(game_bypasses::get_global_goldberg_config_sync)
+        .await
+        .map_err(|e| format!("Get global Goldberg config failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_global_goldberg_config(
+    config: game_bypasses::GlobalGoldbergConfig,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || game_bypasses::set_global_goldberg_config_sync(config))
+        .await
+        .map_err(|e| format!("Set global Goldberg config failed: {e}"))?
+}
+
+#[tauri::command]
+async fn open_goldberg_saves_folder() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(game_bypasses::open_goldberg_saves_folder_sync)
+        .await
+        .map_err(|e| format!("Open Goldberg saves folder failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_goldberg_saves_list() -> Result<Vec<game_bypasses::GoldbergSaveEntry>, String> {
+    tauri::async_runtime::spawn_blocking(game_bypasses::get_goldberg_saves_list_sync)
+        .await
+        .map_err(|e| format!("Get Goldberg saves list failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_lua_game_cards(
     steam_folder: Option<String>,
 ) -> Result<Vec<installer::LuaGameCardItem>, String> {
@@ -2527,6 +2566,11 @@ pub fn run() {
             remove_goldberg_bypass,
             get_goldberg_nickname,
             set_goldberg_nickname,
+            check_game_drm,
+            get_global_goldberg_config,
+            set_global_goldberg_config,
+            open_goldberg_saves_folder,
+            get_goldberg_saves_list,
             launch_game,
             stop_game,
             get_running_game_ids,

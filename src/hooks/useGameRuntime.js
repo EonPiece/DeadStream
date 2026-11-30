@@ -214,19 +214,36 @@ export function useGameRuntime({
             }
           }
 
-          // If no community bypass found and game is not yet bypassed, show Goldberg prompt!
+          // If no community bypass found and game is not yet bypassed, check if the game has 3rd-party DRM
           if (!isBypassApplied) {
-            const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || {
-              appId,
-              title: `Game ${appId}`,
-            };
-            setPendingBypassGame({
-              appId,
-              game,
-              customPath: customPath || null,
-              bypassType: 'goldberg',
-            });
-            return false;
+            let isGoldbergCompatible = true;
+            try {
+              const drmCheck = await invoke('check_game_drm', {
+                appId,
+                steamFolder,
+                customTargetFolder: customPath || null,
+              });
+              if (drmCheck && drmCheck.hasThirdPartyDrm) {
+                isGoldbergCompatible = false;
+              }
+            } catch {
+              isGoldbergCompatible = true;
+            }
+
+            // Only prompt Goldberg bypass for games compatible with Steam DRM emulation
+            if (isGoldbergCompatible) {
+              const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || {
+                appId,
+                title: `Game ${appId}`,
+              };
+              setPendingBypassGame({
+                appId,
+                game,
+                customPath: customPath || null,
+                bypassType: 'goldberg',
+              });
+              return false;
+            }
           }
 
           // If bypass is already applied, launch immediately

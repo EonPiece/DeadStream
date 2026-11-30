@@ -2088,6 +2088,290 @@ pub fn set_goldberg_nickname_sync(
     Ok(clean_nick.to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrmCheckResult {
+    pub has_third_party_drm: bool,
+    pub drm_name: Option<String>,
+    pub drm_details: Option<String>,
+    pub is_goldberg_compatible: bool,
+}
+
+pub async fn check_game_drm_impl(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<DrmCheckResult, String> {
+    let mut detected_drm: Option<String> = None;
+
+    // 1. Query Steam store API for official DRM notice
+    if app_id != 0 {
+        let store_url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l=english");
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_default();
+        if let Ok(res) = client.get(&store_url).send().await {
+            if let Ok(json) = res.json::<serde_json::Value>().await {
+                if let Some(app_data) = json.get(&app_id.to_string()).and_then(|v| v.get("data")) {
+                    if let Some(notice) = app_data.get("drm_notice").and_then(|v| v.as_str()) {
+                        let lower = notice.to_lowercase();
+                        if lower.contains("denuvo") {
+                            detected_drm = Some("Denuvo Anti-Tamper".to_string());
+                        } else if lower.contains("ea") || lower.contains("origin") {
+                            detected_drm = Some("EA App / Origin".to_string());
+                        } else if lower.contains("ubisoft") || lower.contains("uplay") {
+                            detected_drm = Some("Ubisoft Connect".to_string());
+                        } else if lower.contains("rockstar") {
+                            detected_drm = Some("Rockstar Games Launcher".to_string());
+                        } else if lower.contains("vmprotect") {
+                            detected_drm = Some("VMProtect".to_string());
+                        } else if lower.contains("easy anti-cheat") || lower.contains("battleye") {
+                            detected_drm = Some("Anti-Cheat System".to_string());
+                        } else if !notice.trim().is_empty() {
+                            detected_drm = Some(notice.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. If not detected via store, check local files in the game folder
+    if detected_drm.is_none() {
+        let target = match custom_target_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+        {
+            Some(folder) => Some(normalize_target_folder(&folder)),
+            None => {
+                if app_id != 0 {
+                    crate::game_runtime::installed_game_directory(app_id, steam_folder)
+                        .ok()
+                        .map(|d| normalize_target_folder(&d))
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(dir) = target {
+            if dir.is_dir() {
+                fn check_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
+                    if depth > 2 {
+                        return None;
+                    }
+                    if let Ok(rd) = fs::read_dir(p) {
+                        for e in rd.flatten() {
+                            let ep = e.path();
+                            let name = e.file_name().to_string_lossy().to_lowercase();
+                            if name.contains("dbdata") {
+                                return Some("Denuvo Anti-Tamper".to_string());
+                            } else if name == "uplay_r164.dll" || name == "uplay_r1.dll" || name == "upc.exe" {
+                                return Some("Ubisoft Connect DRM".to_string());
+                            } else if name == "eawebkit.dll" || name == "activation64.dll" {
+                                return Some("EA DRM".to_string());
+                            } else if name.contains("easyanticheat") || name.contains("beservice.exe") {
+                                return Some("Anti-Cheat System".to_string());
+                            }
+                            if ep.is_dir() {
+                                if let Some(found) = check_dir_for_drm(&ep, depth + 1) {
+                                    return Some(found);
+                                }
+                            }
+                        }
+                    }
+                    None
+                }
+                detected_drm = check_dir_for_drm(&dir, 0);
+            }
+        }
+    }
+
+    if let Some(drm) = detected_drm {
+        Ok(DrmCheckResult {
+            has_third_party_drm: true,
+            drm_name: Some(drm.clone()),
+            drm_details: Some(format!(
+                "This game incorporates third-party DRM ({drm}). Goldberg Steam emulator only emulates Steamworks and cannot bypass third-party DRM. Please use the Offline DRM Bypass section to apply a dedicated community crack."
+            )),
+            is_goldberg_compatible: false,
+        })
+    } else {
+        Ok(DrmCheckResult {
+            has_third_party_drm: false,
+            drm_name: None,
+            drm_details: None,
+            is_goldberg_compatible: true,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalGoldbergConfig {
+    pub account_name: String,
+    pub user_steam_id: String,
+    pub language: String,
+    pub listen_port: u16,
+    pub offline: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoldbergSaveEntry {
+    pub app_id: String,
+    pub path: String,
+    pub modified_timestamp: u64,
+    pub size_bytes: u64,
+}
+
+pub fn get_goldberg_saves_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        PathBuf::from(appdata).join("Goldberg SteamEmu Saves")
+    } else {
+        PathBuf::from(".").join("Goldberg SteamEmu Saves")
+    }
+}
+
+pub fn get_global_goldberg_config_sync() -> Result<GlobalGoldbergConfig, String> {
+    let base = get_goldberg_saves_dir().join("settings");
+    let account_name = fs::read_to_string(base.join("account_name.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "DeadStream Player".to_string());
+    let user_steam_id = fs::read_to_string(base.join("user_steam_id.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "76561197960287930".to_string());
+    let language = fs::read_to_string(base.join("language.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "english".to_string());
+    let listen_port = fs::read_to_string(base.join("listen_port.txt"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(4788);
+    let offline = base.join("offline.txt").is_file();
+
+    Ok(GlobalGoldbergConfig {
+        account_name,
+        user_steam_id,
+        language,
+        listen_port,
+        offline,
+    })
+}
+
+pub fn set_global_goldberg_config_sync(config: GlobalGoldbergConfig) -> Result<(), String> {
+    let base = get_goldberg_saves_dir().join("settings");
+    fs::create_dir_all(&base).map_err(|e| format!("Failed to create settings directory: {e}"))?;
+
+    let account_name = if config.account_name.trim().is_empty() {
+        "DeadStream Player"
+    } else {
+        config.account_name.trim()
+    };
+    fs::write(base.join("account_name.txt"), account_name)
+        .map_err(|e| format!("Failed to write account_name: {e}"))?;
+
+    let user_steam_id = if config.user_steam_id.trim().is_empty() {
+        "76561197960287930"
+    } else {
+        config.user_steam_id.trim()
+    };
+    fs::write(base.join("user_steam_id.txt"), user_steam_id)
+        .map_err(|e| format!("Failed to write user_steam_id: {e}"))?;
+
+    let language = if config.language.trim().is_empty() {
+        "english"
+    } else {
+        config.language.trim()
+    };
+    fs::write(base.join("language.txt"), language)
+        .map_err(|e| format!("Failed to write language: {e}"))?;
+
+    let port = if config.listen_port == 0 { 4788 } else { config.listen_port };
+    fs::write(base.join("listen_port.txt"), port.to_string())
+        .map_err(|e| format!("Failed to write listen_port: {e}"))?;
+
+    let offline_file = base.join("offline.txt");
+    if config.offline {
+        let _ = fs::write(&offline_file, "");
+    } else if offline_file.exists() {
+        let _ = fs::remove_file(&offline_file);
+    }
+
+    Ok(())
+}
+
+pub fn open_goldberg_saves_folder_sync() -> Result<String, String> {
+    let dir = get_goldberg_saves_dir();
+    let _ = fs::create_dir_all(&dir);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
+pub fn get_goldberg_saves_list_sync() -> Result<Vec<GoldbergSaveEntry>, String> {
+    let dir = get_goldberg_saves_dir();
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    if let Ok(read_dir) = fs::read_dir(&dir) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == "settings" {
+                    continue;
+                }
+                if name.chars().all(|c| c.is_ascii_digit()) {
+                    let mut size_bytes = 0u64;
+                    let mut latest_mod = 0u64;
+                    if let Ok(meta) = entry.metadata() {
+                        if let Ok(modified) = meta.modified() {
+                            if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
+                                latest_mod = duration.as_secs();
+                            }
+                        }
+                    }
+                    fn calc_dir_size(p: &Path, size: &mut u64) {
+                        if let Ok(rd) = fs::read_dir(p) {
+                            for e in rd.flatten() {
+                                let ep = e.path();
+                                if ep.is_dir() {
+                                    calc_dir_size(&ep, size);
+                                } else if let Ok(m) = e.metadata() {
+                                    *size += m.len();
+                                }
+                            }
+                        }
+                    }
+                    calc_dir_size(&path, &mut size_bytes);
+
+                    entries.push(GoldbergSaveEntry {
+                        app_id: name,
+                        path: path.to_string_lossy().to_string(),
+                        modified_timestamp: latest_mod,
+                        size_bytes,
+                    });
+                }
+            }
+        }
+    }
+    entries.sort_by(|a, b| b.modified_timestamp.cmp(&a.modified_timestamp));
+    Ok(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2363,5 +2647,29 @@ Symbolic Link = evil_target\n\
         assert_eq!(is_goldberg_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_drm_check_and_local_detection() {
+        tauri::async_runtime::block_on(async {
+            let temp_dir = std::env::temp_dir().join(format!("ds_test_drm_check_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&temp_dir);
+            fs::create_dir_all(&temp_dir).unwrap();
+            let folder_str = temp_dir.to_str().unwrap().to_string();
+
+            // 1. Clean folder -> no DRM
+            let res = check_game_drm_impl(0, None, Some(folder_str.clone())).await.unwrap();
+            assert_eq!(res.has_third_party_drm, false);
+            assert_eq!(res.is_goldberg_compatible, true);
+
+            // 2. Add dbdata.dll (Denuvo)
+            fs::write(temp_dir.join("dbdata64.dll"), b"denuvo_data").unwrap();
+            let res_denuvo = check_game_drm_impl(0, None, Some(folder_str.clone())).await.unwrap();
+            assert_eq!(res_denuvo.has_third_party_drm, true);
+            assert_eq!(res_denuvo.is_goldberg_compatible, false);
+            assert!(res_denuvo.drm_name.unwrap().contains("Denuvo"));
+
+            let _ = fs::remove_dir_all(&temp_dir);
+        });
     }
 }

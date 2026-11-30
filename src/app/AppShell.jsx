@@ -20,6 +20,9 @@ const DownloadsView = lazy(() =>
 const SettingsView = lazy(() =>
   import('../views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+const GoldbergView = lazy(() =>
+  import('../views/GoldbergView').then((m) => ({ default: m.GoldbergView }))
+);
 const GameBypassDialog = lazy(() =>
   import('../components/modals/GameBypassDialog').then((m) => ({ default: m.GameBypassDialog }))
 );
@@ -397,6 +400,17 @@ export default function AppShell({
               <Suspense fallback={null}>
                 <DownloadsView
                   isActive={activeTab === 'downloads'}
+                />
+              </Suspense>
+            </div>
+          )}
+          {mountedTabs.has('goldberg') && (
+            <div className={activeTab === 'goldberg' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'goldberg'} inert={activeTab !== 'goldberg'}>
+              <Suspense fallback={null}>
+                <GoldbergView
+                  isActive={activeTab === 'goldberg'}
+                  installedGames={libraryCatalogGames.filter((g) => installedGameIds.has(Number(g.appId)) || installedGameIds.has(String(g.appId)) || directGamesMap?.[g.appId])}
+                  steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
                 />
               </Suspense>
             </div>
