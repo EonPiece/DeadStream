@@ -337,54 +337,77 @@ export const ManageGameWindow = ({ game }) => {
     }
   };
 
-  const checkBypassState = useCallback(async () => {
+  const checkBypassState = useCallback(async (preserveMessage = false, verifyLocalOnly = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
     setCheckingBypass(true);
-    setActionMessage({ type: '', text: '' });
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    if (!preserveMessage) {
+      setActionMessage({ type: '', text: '' });
+    }
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
+
     try {
-      const [applied, info] = await Promise.all([
-        invoke('is_game_bypass_applied', {
-          appId: Number(game.appId),
-          steamFolder,
-          customTargetFolder,
-        }).catch(() => false),
-        invoke('check_game_bypass', { appId: Number(game.appId) }).catch(() => null),
-      ]);
-      setIsBypassApplied(Boolean(applied));
-      setBypassInfo(info);
+      const localApplied = await invoke('is_game_bypass_applied', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      }).catch(() => false);
+      setIsBypassApplied(Boolean(localApplied));
     } catch {
-      setIsBypassApplied(false);
+      // keep existing state
+    }
+
+    if (verifyLocalOnly) {
+      setCheckingBypass(false);
+      return;
+    }
+
+    try {
+      const info = await invoke('check_game_bypass', { appId: Number(game.appId) }).catch(() => null);
+      if (info) setBypassInfo(info);
+    } catch {
+      // keep existing state
     } finally {
       setCheckingBypass(false);
     }
-  }, [game?.appId]);
+  }, [game?.appId, customFolder]);
 
-  const checkOnlineFixState = useCallback(async () => {
+  const checkOnlineFixState = useCallback(async (preserveMessage = false, verifyLocalOnly = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
     setCheckingOnlineFix(true);
-    setOnlineFixMessage({ type: '', text: '' });
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    if (!preserveMessage) {
+      setOnlineFixMessage({ type: '', text: '' });
+    }
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
     const gameTitle = game.title || game.name || '';
+
+    // Fast local verification first so UI updates immediately
     try {
-      const [applied, info] = await Promise.all([
-        invoke('is_online_fix_applied', {
-          appId: Number(game.appId),
-          steamFolder,
-          customTargetFolder,
-        }).catch(() => false),
-        invoke('check_online_fix', { gameTitle }).catch(() => null),
-      ]);
-      setIsOnlineFixApplied(Boolean(applied));
-      setOnlineFixInfo(info);
+      const localApplied = await invoke('is_online_fix_applied', {
+        appId: Number(game.appId),
+        steamFolder,
+        customTargetFolder,
+      }).catch(() => false);
+      setIsOnlineFixApplied(Boolean(localApplied));
     } catch {
-      setIsOnlineFixApplied(false);
+      // keep existing state
+    }
+
+    if (verifyLocalOnly) {
+      setCheckingOnlineFix(false);
+      return;
+    }
+
+    try {
+      const info = await invoke('check_online_fix', { gameTitle }).catch(() => null);
+      if (info) setOnlineFixInfo(info);
+    } catch {
+      // keep existing state
     } finally {
       setCheckingOnlineFix(false);
     }
-  }, [game?.appId, game?.title, game?.name]);
+  }, [game?.appId, game?.title, game?.name, customFolder]);
 
   useEffect(() => {
     checkBypassState();
@@ -416,7 +439,7 @@ export const ManageGameWindow = ({ game }) => {
     setActionLoading(true);
     setActionMessage({ type: '', text: '' });
     setActionProgress(null);
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
     try {
       const receipt = await invoke('install_game_bypass', {
@@ -436,7 +459,7 @@ export const ManageGameWindow = ({ game }) => {
       });
     } finally {
       setActionLoading(false);
-      checkBypassState();
+      checkBypassState(true, true);
     }
   };
 
@@ -445,7 +468,7 @@ export const ManageGameWindow = ({ game }) => {
     setActionLoading(true);
     setActionMessage({ type: '', text: '' });
     setActionProgress(null);
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
     try {
       const msg = await invoke('remove_game_bypass', {
@@ -465,7 +488,7 @@ export const ManageGameWindow = ({ game }) => {
       });
     } finally {
       setActionLoading(false);
-      checkBypassState();
+      checkBypassState(true, true);
     }
   };
 
@@ -474,7 +497,7 @@ export const ManageGameWindow = ({ game }) => {
     setOnlineFixLoading(true);
     setOnlineFixMessage({ type: '', text: '' });
     setActionProgress(null);
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
     const gameTitle = game.title || game.name || '';
     try {
@@ -496,7 +519,7 @@ export const ManageGameWindow = ({ game }) => {
       });
     } finally {
       setOnlineFixLoading(false);
-      checkOnlineFixState();
+      checkOnlineFixState(true, true);
     }
   };
 
@@ -505,7 +528,7 @@ export const ManageGameWindow = ({ game }) => {
     setOnlineFixLoading(true);
     setOnlineFixMessage({ type: '', text: '' });
     setActionProgress(null);
-    const customTargetFolder = getDirectGamePath(game.appId) || null;
+    const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
     const steamFolder = loadCustomSteamFolder() || null;
     try {
       const msg = await invoke('remove_online_fix', {
@@ -525,7 +548,7 @@ export const ManageGameWindow = ({ game }) => {
       });
     } finally {
       setOnlineFixLoading(false);
-      checkOnlineFixState();
+      checkOnlineFixState(true, true);
     }
   };
 
@@ -981,7 +1004,7 @@ export const ManageGameWindow = ({ game }) => {
                   >
                     <button
                       type="button"
-                      onClick={checkBypassState}
+                      onClick={() => checkBypassState(false, false)}
                       disabled={checkingBypass || isBusy}
                       title="Refresh bypass status"
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
@@ -1040,12 +1063,12 @@ export const ManageGameWindow = ({ game }) => {
                         {checkingOnlineFix ? (
                           <>
                             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
-                            <span>Checking Online-Fix hosters…</span>
+                            <span>Checking Online-Fix…</span>
                           </>
                         ) : isOnlineFixApplied ? (
                           <>
                             <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                            <span className="text-emerald-400">Online-Fix active (multiplayer enabled)</span>
+                            <span className="text-emerald-400">Online-Fix deployed</span>
                           </>
                         ) : onlineFixInfo?.hasFix ? (
                           <>
@@ -1057,22 +1080,22 @@ export const ManageGameWindow = ({ game }) => {
                         ) : (
                           <>
                             <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
-                            <span className="text-gray-400">No Online-Fix repair pack available</span>
+                            <span className="text-gray-400">No Online-Fix available</span>
                           </>
                         )}
                       </div>
                     }
                     description={
                       isOnlineFixApplied
-                        ? 'Online-Fix emulator is active in this game folder. Multiplayer is routed via Steam / Spacewar (AppID 480).'
+                        ? 'Online-Fix multiplayer emulator is deployed. Multiplayer is routed via Steam / Spacewar (AppID 480).'
                         : onlineFixInfo?.hasFix
                         ? `Multiplayer repair package (${onlineFixInfo?.rawFileName || 'Repair_Steam.rar'}) is available to install.`
-                        : `No Online-Fix repair pack is registered for "${game.title}".`
+                        : `No Online-Fix package is available for "${game.title || game.name}".`
                     }
                   >
                     <button
                       type="button"
-                      onClick={checkOnlineFixState}
+                      onClick={() => checkOnlineFixState(false, false)}
                       disabled={checkingOnlineFix || isBusy}
                       title="Refresh Online-Fix status"
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"

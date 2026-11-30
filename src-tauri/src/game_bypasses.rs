@@ -556,6 +556,8 @@ pub fn is_game_bypass_applied_sync(
         return Ok(false);
     }
 
+    let target = fs::canonicalize(&target).unwrap_or(target);
+
     let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
     let alt_marker_file = target.join(".deadstream_bypass.json");
     let legacy_marker = target.join(".deadsteam_bypass");
@@ -1483,6 +1485,8 @@ pub fn is_online_fix_applied_sync(
         return Ok(false);
     }
 
+    let target = fs::canonicalize(&target).unwrap_or(target);
+
     let marker = target.join(ONLINE_FIX_MARKER_FILE);
     let alt_marker = target.join(".deadstream_onlinefix.json");
     let legacy_marker = target.join(".deadsteam_onlinefix");
@@ -1491,7 +1495,35 @@ pub fn is_online_fix_applied_sync(
     let of_dll = target.join("OnlineFix.dll");
     let of_ini = target.join("OnlineFix.ini");
 
-    Ok(marker.is_file() || alt_marker.is_file() || legacy_marker.is_file() || legacy_alt_marker.is_file() || of_dll64.is_file() || of_dll.is_file() || of_ini.is_file())
+    if marker.is_file()
+        || alt_marker.is_file()
+        || legacy_marker.is_file()
+        || legacy_alt_marker.is_file()
+        || of_dll64.is_file()
+        || of_dll.is_file()
+        || of_ini.is_file()
+    {
+        return Ok(true);
+    }
+
+    // Check one level of subdirectories in case the archive extracted with a root folder
+    if let Ok(entries) = fs::read_dir(&target) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if sub.is_dir() {
+                if sub.join(ONLINE_FIX_MARKER_FILE).is_file()
+                    || sub.join(".deadstream_onlinefix.json").is_file()
+                    || sub.join("OnlineFix64.dll").is_file()
+                    || sub.join("OnlineFix.dll").is_file()
+                    || sub.join("OnlineFix.ini").is_file()
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+
+    Ok(false)
 }
 
 pub async fn install_online_fix_impl(
@@ -1661,6 +1693,8 @@ pub fn remove_online_fix_sync(
         return Err(format!("Destination folder does not exist: {}", target.display()));
     }
 
+    let target = fs::canonicalize(&target).unwrap_or(target);
+
     let backup_dir = target.join(".deadstream_backup");
     let mut restored = 0;
     if backup_dir.is_dir() {
@@ -1690,12 +1724,28 @@ pub fn remove_online_fix_sync(
         "dlllist.txt",
         ONLINE_FIX_MARKER_FILE,
         ".deadstream_onlinefix.json",
+        ".deadsteam_onlinefix",
+        ".deadsteam_onlinefix.json",
     ];
 
     for name in files_to_clean {
         let path = target.join(name);
         if path.is_file() {
             let _ = fs::remove_file(path);
+        }
+    }
+
+    if let Ok(entries) = fs::read_dir(&target) {
+        for entry in entries.flatten() {
+            let sub = entry.path();
+            if sub.is_dir() {
+                for name in files_to_clean {
+                    let sub_file = sub.join(name);
+                    if sub_file.is_file() {
+                        let _ = fs::remove_file(sub_file);
+                    }
+                }
+            }
         }
     }
 
