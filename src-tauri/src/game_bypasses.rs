@@ -2090,6 +2090,167 @@ pub fn set_goldberg_nickname_sync(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GoldbergGameSettings {
+    pub nickname: String,
+    pub user_steam_id: String,
+    pub language: String,
+    pub listen_port: u16,
+    pub offline: bool,
+}
+
+pub fn get_goldberg_game_settings_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<GoldbergGameSettings, String> {
+    if app_id == 0 {
+        return Err("A valid App ID is required.".to_owned());
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+    let target = fs::canonicalize(&target).unwrap_or(target);
+    let settings_dir = target.join("steam_settings");
+
+    let nickname = fs::read_to_string(settings_dir.join("steam_user_name.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            get_global_goldberg_config_sync()
+                .map(|g| g.account_name)
+                .unwrap_or_else(|_| "DeadStream Player".to_string())
+        });
+
+    let user_steam_id = fs::read_to_string(settings_dir.join("user_steam_id.txt"))
+        .or_else(|_| fs::read_to_string(settings_dir.join("steam_user_steam_id.txt")))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "76561197960287930".to_string());
+
+    let language = fs::read_to_string(settings_dir.join("language.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "english".to_string());
+
+    let listen_port = fs::read_to_string(settings_dir.join("listen_port.txt"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(4788);
+
+    let offline = settings_dir.join("offline.txt").is_file();
+
+    Ok(GoldbergGameSettings {
+        nickname,
+        user_steam_id,
+        language,
+        listen_port,
+        offline,
+    })
+}
+
+pub fn set_goldberg_game_settings_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    settings: GoldbergGameSettings,
+) -> Result<GoldbergGameSettings, String> {
+    if app_id == 0 {
+        return Err("A valid App ID is required.".to_owned());
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+    let target = fs::canonicalize(&target).unwrap_or(target);
+    let settings_dir = target.join("steam_settings");
+    fs::create_dir_all(&settings_dir).map_err(|e| format!("Failed to create steam_settings: {e}"))?;
+
+    let clean_nick = if settings.nickname.trim().is_empty() {
+        "DeadStream Player"
+    } else {
+        settings.nickname.trim()
+    };
+    let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
+
+    let clean_id = if settings.user_steam_id.trim().is_empty() {
+        "76561197960287930"
+    } else {
+        settings.user_steam_id.trim()
+    };
+    let _ = fs::write(settings_dir.join("user_steam_id.txt"), clean_id);
+
+    let clean_lang = if settings.language.trim().is_empty() {
+        "english"
+    } else {
+        settings.language.trim()
+    };
+    let _ = fs::write(settings_dir.join("language.txt"), clean_lang);
+
+    let port = if settings.listen_port == 0 { 4788 } else { settings.listen_port };
+    let _ = fs::write(settings_dir.join("listen_port.txt"), port.to_string());
+
+    let offline_file = settings_dir.join("offline.txt");
+    if settings.offline {
+        let _ = fs::write(&offline_file, "");
+    } else if offline_file.exists() {
+        let _ = fs::remove_file(&offline_file);
+    }
+
+    Ok(settings)
+}
+
+pub fn open_goldberg_game_settings_folder_sync(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    if app_id == 0 {
+        return Err("A valid App ID is required.".to_owned());
+    }
+    let target = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(folder) => normalize_target_folder(&folder),
+        None => {
+            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
+            normalize_target_folder(&dir)
+        }
+    };
+    let target = fs::canonicalize(&target).unwrap_or(target);
+    let settings_dir = target.join("steam_settings");
+    let _ = fs::create_dir_all(&settings_dir);
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(&settings_dir).spawn();
+    }
+    Ok(settings_dir.to_string_lossy().to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DrmCheckResult {
     pub has_third_party_drm: bool,
     pub drm_name: Option<String>,

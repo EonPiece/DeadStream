@@ -2177,6 +2177,46 @@ async fn get_goldberg_saves_list() -> Result<Vec<game_bypasses::GoldbergSaveEntr
 }
 
 #[tauri::command]
+async fn get_goldberg_game_settings(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<game_bypasses::GoldbergGameSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::get_goldberg_game_settings_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Get Goldberg game settings failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_goldberg_game_settings(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+    settings: game_bypasses::GoldbergGameSettings,
+) -> Result<game_bypasses::GoldbergGameSettings, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::set_goldberg_game_settings_sync(app_id, steam_folder, custom_target_folder, settings)
+    })
+    .await
+    .map_err(|e| format!("Set Goldberg game settings failed: {e}"))?
+}
+
+#[tauri::command]
+async fn open_goldberg_game_settings_folder(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        game_bypasses::open_goldberg_game_settings_folder_sync(app_id, steam_folder, custom_target_folder)
+    })
+    .await
+    .map_err(|e| format!("Open Goldberg game settings folder failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_lua_game_cards(
     steam_folder: Option<String>,
 ) -> Result<Vec<installer::LuaGameCardItem>, String> {
@@ -2571,6 +2611,9 @@ pub fn run() {
             set_global_goldberg_config,
             open_goldberg_saves_folder,
             get_goldberg_saves_list,
+            get_goldberg_game_settings,
+            set_goldberg_game_settings,
+            open_goldberg_game_settings_folder,
             launch_game,
             stop_game,
             get_running_game_ids,
