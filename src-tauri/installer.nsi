@@ -166,11 +166,6 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
 
-; Clean Grey Theme Configuration
-!define MUI_BGCOLOR "1E1F20"
-!define MUI_TEXTCOLOR "EDEDED"
-!define MUI_HEADER_TRANSPARENT_TEXT
-
 Var FontTitle
 Var FontHeading
 Var FontRegular
@@ -199,91 +194,43 @@ Var OptLaunchApp
 
 !define MUI_CUSTOMFUNCTION_GUIINIT CustomGUIInit
 Function CustomGUIInit
-  ; Enable Windows 10/11 Dark Titlebar (DWMWA_USE_IMMERSIVE_DARK_MODE)
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
-  System::Call 'uxtheme::SetWindowTheme(p $HWNDPARENT, w "DarkMode_Explorer", w NULL)'
-
   ; Modern Segoe UI typography
   CreateFont $FontTitle "Segoe UI" 11 700
   CreateFont $FontHeading "Segoe UI" 9 700
   CreateFont $FontRegular "Segoe UI" 9 400
   CreateFont $FontSmall "Segoe UI" 8 400
 
-  ; Style bottom navigation buttons
+  ; Apply clean typography to bottom navigation buttons
   GetDlgItem $0 $HWNDPARENT 1
   ${If} $0 != 0
-    System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
     SendMessage $0 ${WM_SETFONT} $FontRegular 1
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 2
   ${If} $0 != 0
-    System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
     SendMessage $0 ${WM_SETFONT} $FontRegular 1
   ${EndIf}
   GetDlgItem $0 $HWNDPARENT 3
   ${If} $0 != 0
-    System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
     SendMessage $0 ${WM_SETFONT} $FontRegular 1
   ${EndIf}
 FunctionEnd
 
-Function StylePageDark
+Function FinishPageShow
   FindWindow $R0 "#32770" "" $HWNDPARENT
   ${If} $R0 != 0
-    SetCtlColors $R0 0xEDEDED 0x1E1F20
-  ${EndIf}
-FunctionEnd
-
-Function StyleDirectoryPageDark
-  Call StylePageDark
-  FindWindow $R0 "#32770" "" $HWNDPARENT
-  ${If} $R0 != 0
-    GetDlgItem $0 $R0 1019
+    GetDlgItem $0 $R0 1203
     ${If} $0 != 0
-      SetCtlColors $0 0xFFFFFF 0x2A2B2C
-      System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_CFD", w NULL)'
+      ${If} $OptLaunchApp = 1
+        SendMessage $0 ${BM_SETCHECK} ${BST_CHECKED} 0
+      ${Else}
+        SendMessage $0 ${BM_SETCHECK} ${BST_UNCHECKED} 0
+      ${EndIf}
     ${EndIf}
-    GetDlgItem $0 $R0 1001
-    ${If} $0 != 0
-      System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
-    ${EndIf}
-  ${EndIf}
-FunctionEnd
-
-Function StyleInstFilesPageDark
-  Call StylePageDark
-  FindWindow $R0 "#32770" "" $HWNDPARENT
-  ${If} $R0 != 0
-    GetDlgItem $0 $R0 1004
-    ${If} $0 != 0
-      System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
-    ${EndIf}
-    GetDlgItem $0 $R0 1016
-    ${If} $0 != 0
-      SetCtlColors $0 0xE0E0E0 0x242526
-      System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
-    ${EndIf}
-  ${EndIf}
-FunctionEnd
-
-Function StyleFinishPageDark
-  Call StylePageDark
-  GetDlgItem $0 $HWNDPARENT 1203
-  ${If} $0 != 0
-    ${If} $OptLaunchApp = 1
-      SendMessage $0 ${BM_SETCHECK} ${BST_CHECKED} 0
-    ${Else}
-      SendMessage $0 ${BM_SETCHECK} ${BST_UNCHECKED} 0
-    ${EndIf}
-    System::Call 'uxtheme::SetWindowTheme(p $0, w "DarkMode_Explorer", w NULL)'
-    SetCtlColors $0 0xEDEDED 0x1E1F20
   ${EndIf}
 FunctionEnd
 
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StylePageDark
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_WELCOME
 
@@ -528,7 +475,6 @@ Function PageLeaveReinstall
 FunctionEnd
 
 ; 5. Choose install directory page
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleDirectoryPageDark
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_DIRECTORY
 
@@ -628,53 +574,44 @@ Function PageSteamDirectory
     Abort
   ${EndIf}
 
-  SetCtlColors $DialogSteam 0xEDEDED 0x1E1F20
-
   ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
 
   ; Section 1: Steam Directory
   ${NSD_CreateLabel} 0 0 100% 10u "Steam Installation Directory:"
   Pop $0
-  SetCtlColors $0 0xFFFFFF 0x1E1F20
   SendMessage $0 ${WM_SETFONT} $FontHeading 1
 
   ; Steam detection status badge
   ${If} ${FileExists} "$SteamDir\steamapps\*.*"
     ${NSD_CreateLabel} 0 11u 100% 9u "✓ Steam installation verified at selected path"
     Pop $LblSteamStatus
-    SetCtlColors $LblSteamStatus 0x60D880 0x1E1F20
+    SetCtlColors $LblSteamStatus 0x1B5E20 transparent
   ${Else}
     ${NSD_CreateLabel} 0 11u 100% 9u "Select your Steam folder (must contain the 'steamapps' folder)"
     Pop $LblSteamStatus
-    SetCtlColors $LblSteamStatus 0x9095A0 0x1E1F20
+    SetCtlColors $LblSteamStatus 0x555555 transparent
   ${EndIf}
   SendMessage $LblSteamStatus ${WM_SETFONT} $FontSmall 1
 
   ; Path text field
   ${NSD_CreateText} 0 22u 235u 14u "$SteamDir"
   Pop $TxtSteamDir
-  SetCtlColors $TxtSteamDir 0xFFFFFF 0x2A2B2C
-  System::Call 'uxtheme::SetWindowTheme(p $TxtSteamDir, w "DarkMode_CFD", w NULL)'
   SendMessage $TxtSteamDir ${WM_SETFONT} $FontRegular 1
 
   ; Browse button
   ${NSD_CreateButton} 242u 21u 58u 16u "Browse..."
   Pop $BtnSteamBrowse
-  System::Call 'uxtheme::SetWindowTheme(p $BtnSteamBrowse, w "DarkMode_Explorer", w NULL)'
   SendMessage $BtnSteamBrowse ${WM_SETFONT} $FontRegular 1
   ${NSD_OnClick} $BtnSteamBrowse OnBrowseSteamDir
 
   ; Section 2: Setup Preferences & Toggles
   ${NSD_CreateLabel} 0 43u 100% 10u "Setup Preferences:"
   Pop $0
-  SetCtlColors $0 0xFFFFFF 0x1E1F20
   SendMessage $0 ${WM_SETFONT} $FontHeading 1
 
   ; Checkbox 1: Show installed games
   ${NSD_CreateCheckbox} 0 55u 100% 12u "Show games already installed through Steam in library"
   Pop $ShowInstalledGamesCheckbox
-  SetCtlColors $ShowInstalledGamesCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $ShowInstalledGamesCheckbox, w "DarkMode_Explorer", w NULL)'
   SendMessage $ShowInstalledGamesCheckbox ${WM_SETFONT} $FontRegular 1
   ${If} $ShowInstalledGames = 1
     ${NSD_SetState} $ShowInstalledGamesCheckbox ${BST_CHECKED}
@@ -685,8 +622,6 @@ Function PageSteamDirectory
   ; Checkbox 2: BetterSteamTools integration
   ${NSD_CreateCheckbox} 0 69u 100% 12u "Automatically configure BetterSteamTools integration in Steam"
   Pop $BetterSteamToolsCheckbox
-  SetCtlColors $BetterSteamToolsCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $BetterSteamToolsCheckbox, w "DarkMode_Explorer", w NULL)'
   SendMessage $BetterSteamToolsCheckbox ${WM_SETFONT} $FontRegular 1
   ${If} $OptBetterSteamTools = 1
     ${NSD_SetState} $BetterSteamToolsCheckbox ${BST_CHECKED}
@@ -697,8 +632,6 @@ Function PageSteamDirectory
   ; Checkbox 3: Desktop shortcut
   ${NSD_CreateCheckbox} 0 83u 100% 12u "Create Desktop shortcut"
   Pop $DesktopShortcutCheckbox
-  SetCtlColors $DesktopShortcutCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $DesktopShortcutCheckbox, w "DarkMode_Explorer", w NULL)'
   SendMessage $DesktopShortcutCheckbox ${WM_SETFONT} $FontRegular 1
   ${If} $OptDesktopShortcut = 1
     ${NSD_SetState} $DesktopShortcutCheckbox ${BST_CHECKED}
@@ -709,8 +642,6 @@ Function PageSteamDirectory
   ; Checkbox 4: Start menu shortcut
   ${NSD_CreateCheckbox} 0 97u 100% 12u "Create Start Menu shortcut"
   Pop $StartMenuShortcutCheckbox
-  SetCtlColors $StartMenuShortcutCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $StartMenuShortcutCheckbox, w "DarkMode_Explorer", w NULL)'
   SendMessage $StartMenuShortcutCheckbox ${WM_SETFONT} $FontRegular 1
   ${If} $OptStartMenuShortcut = 1
     ${NSD_SetState} $StartMenuShortcutCheckbox ${BST_CHECKED}
@@ -721,8 +652,6 @@ Function PageSteamDirectory
   ; Checkbox 5: Launch DeadStream
   ${NSD_CreateCheckbox} 0 111u 100% 12u "Launch DeadStream after installation completes"
   Pop $LaunchAppCheckbox
-  SetCtlColors $LaunchAppCheckbox 0xEDEDED 0x1E1F20
-  System::Call 'uxtheme::SetWindowTheme(p $LaunchAppCheckbox, w "DarkMode_Explorer", w NULL)'
   SendMessage $LaunchAppCheckbox ${WM_SETFONT} $FontRegular 1
   ${If} $OptLaunchApp = 1
     ${NSD_SetState} $LaunchAppCheckbox ${BST_CHECKED}
@@ -754,10 +683,10 @@ Function OnBrowseSteamDir
     ${NSD_SetText} $TxtSteamDir $SteamDir
     ${If} ${FileExists} "$SteamDir\steamapps\*.*"
       ${NSD_SetText} $LblSteamStatus "✓ Steam installation verified at selected path"
-      SetCtlColors $LblSteamStatus 0x60D880 0x1E1F20
+      SetCtlColors $LblSteamStatus 0x1B5E20 transparent
     ${Else}
       ${NSD_SetText} $LblSteamStatus "⚠️ Selected folder is missing 'steamapps' directory"
-      SetCtlColors $LblSteamStatus 0xFFB060 0x1E1F20
+      SetCtlColors $LblSteamStatus 0xC65102 transparent
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -793,14 +722,13 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleInstFilesPageDark
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW StyleFinishPageDark
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishPageShow
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_FINISH
 
@@ -1189,10 +1117,6 @@ Function un.onInit
   !endif
 
   !insertmacro MUI_UNGETLANGUAGE
-
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
-  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 19, *i 1, i 4)'
-  System::Call 'uxtheme::SetWindowTheme(p $HWNDPARENT, w "DarkMode_Explorer", w NULL)'
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
