@@ -11,7 +11,6 @@ import {
   Wrench,
   Globe,
   ExternalLink,
-  Cpu,
   Save,
 } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -26,6 +25,7 @@ import {
 } from '../lib/directGames';
 import { RESIZE_HANDLES } from '../hooks/useAppSettings';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
+import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 
 const cleanPath = (p) => {
   if (!p || typeof p !== 'string') return '';
@@ -42,15 +42,17 @@ const ManageOptionRow = ({ title, description, children, last = false, stacked =
       <h4 className="text-xs font-semibold leading-tight text-white">{title}</h4>
       {description && <p className="mt-0.5 max-w-2xl text-[11px] leading-relaxed text-gray-400">{description}</p>}
     </div>
-    <div
-      className={`min-w-0 ${
-        stacked
-          ? 'w-full pt-0.5'
-          : 'flex w-full items-center justify-start sm:w-auto sm:shrink-0 sm:justify-end'
-      }`}
-    >
-      {children}
-    </div>
+    {Boolean(children) && (
+      <div
+        className={`min-w-0 ${
+          stacked
+            ? 'w-full pt-0.5'
+            : 'flex w-full items-center justify-start sm:w-auto sm:shrink-0 sm:justify-end'
+        }`}
+      >
+        {children}
+      </div>
+    )}
   </div>
 );
 
@@ -1402,240 +1404,256 @@ export const ManageGameWindow = ({ game }) => {
             {/* GOLDBERG STEAM EMULATOR TAB */}
             {section === 'goldberg' && (
               <div className="max-w-[700px]">
-                {/* 1. Third-Party DRM Incompatibility Alert */}
-                {drmStatus.hasThirdPartyDrm && (
-                  <div className="mb-5 rounded-lg border border-amber-500/25 bg-amber-500/10 p-4">
-                    <div className="flex items-start gap-3">
-                      <ShieldAlert size={18} className="text-amber-400 shrink-0 mt-0.5" />
-                      <div className="text-xs text-amber-200/95 leading-relaxed flex-1">
-                        <div className="font-semibold text-amber-300 text-sm mb-1">
-                          Third-Party DRM Detected: {drmStatus.drmName || 'External Anti-Tamper'}
-                        </div>
-                        <p className="mb-3 text-gray-300">
-                          This game incorporates external DRM ({drmStatus.drmName || 'Denuvo / Anti-Tamper'}). The Goldberg Steam emulator only replaces Steamworks and <strong className="text-white">cannot bypass third-party DRM</strong>. Please apply a dedicated community crack from the Bypasses section.
-                        </p>
+                {checkingGoldberg && !drmStatus.checked ? (
+                  <>
+                    <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator status</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title={
+                          <div className="flex items-center gap-2">
+                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                            <span>Checking compatibility…</span>
+                          </div>
+                        }
+                        description="Inspecting store metadata and local game binaries for third-party DRM."
+                        last
+                      />
+                    </div>
+                  </>
+                ) : drmStatus.hasThirdPartyDrm && !isGoldbergApplied ? (
+                  <>
+                    <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator compatibility</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title={
+                          <div className="flex items-center gap-2">
+                            <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
+                            <span className="text-amber-400">
+                              Incompatible · {drmStatus.drmName || 'Third-Party DRM'}
+                            </span>
+                          </div>
+                        }
+                        description={`This game uses ${drmStatus.drmName || 'external third-party DRM'}. Goldberg only emulates Steamworks and cannot bypass third-party DRM — apply a dedicated bypass from the Bypasses section instead.`}
+                        last
+                      >
                         <button
                           type="button"
                           onClick={() => setSection('bypass')}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/30 bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/30 hover:text-white transition-colors"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15]"
                         >
                           <ExternalLink size={12} />
-                          <span>Apply from Bypasses Section</span>
+                          <span>Go to Bypasses</span>
+                        </button>
+                      </ManageOptionRow>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* 1. Emulator Deployment */}
+                    <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator deployment</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title={
+                          <div className="flex items-center gap-2">
+                            {checkingGoldberg ? (
+                              <>
+                                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                                <span>Checking Goldberg emulator…</span>
+                              </>
+                            ) : drmStatus.hasThirdPartyDrm ? (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
+                                <span className="text-amber-400">
+                                  Incompatible · {drmStatus.drmName || 'Third-Party DRM'}
+                                </span>
+                              </>
+                            ) : isGoldbergApplied ? (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                                <span className="text-emerald-400">Goldberg emulator deployed</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                                <span className="text-sky-400">Goldberg emulator ready</span>
+                              </>
+                            )}
+                          </div>
+                        }
+                        description={
+                          drmStatus.hasThirdPartyDrm
+                            ? `This game uses ${drmStatus.drmName || 'third-party DRM'}. Remove Goldberg and apply a dedicated crack from Bypasses.`
+                            : isGoldbergApplied
+                              ? 'Universal Steam emulator hooks (steam_api DLLs) and local settings are active in the game folder.'
+                              : 'Deploy clean Steam emulator hooks for offline play, LAN co-op, and automatic DLC unlocking.'
+                        }
+                      >
+                        {drmStatus.hasThirdPartyDrm && (
+                          <button
+                            type="button"
+                            onClick={() => setSection('bypass')}
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                          >
+                            <ExternalLink size={12} />
+                            <span>Go to Bypasses</span>
+                          </button>
+                        )}
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="Deploy Goldberg bypass"
+                        description="Installs bundled steam_api.dll and steam_api64.dll with steam_appid.txt and steam_settings."
+                        last
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!drmStatus.hasThirdPartyDrm && (
+                            <button
+                              type="button"
+                              onClick={handleApplyGoldberg}
+                              disabled={isBusy || checkingGoldberg}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {goldbergLoading ? (
+                                <>
+                                  <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                                  <span>{isGoldbergApplied ? 'Re-applying…' : 'Applying…'}</span>
+                                </>
+                              ) : (
+                                <span>{isGoldbergApplied ? 'Re-apply Goldberg bypass' : 'Apply Goldberg bypass'}</span>
+                              )}
+                            </button>
+                          )}
+
+                          {isGoldbergApplied && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveGoldberg}
+                              disabled={isBusy || checkingGoldberg}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Trash2 size={13} />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+                      </ManageOptionRow>
+                    </div>
+
+                    {/* 2. Configuration (steam_settings) */}
+                    <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Configuration</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title="In-game nickname"
+                        description="Player name used for LAN co-op and local saves (steam_user_name.txt)."
+                      >
+                        <input
+                          type="text"
+                          value={goldbergSettings.nickname}
+                          onChange={(e) => setGoldbergSettings({ ...goldbergSettings, nickname: e.target.value })}
+                          placeholder="DeadStream Player"
+                          aria-label="Goldberg in-game nickname"
+                          className="h-8 w-full sm:w-52 rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
+                        />
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="Custom SteamID64"
+                        description="64-bit Steam ID for save slot isolation (user_steam_id.txt)."
+                      >
+                        <input
+                          type="text"
+                          value={goldbergSettings.userSteamId}
+                          onChange={(e) => setGoldbergSettings({ ...goldbergSettings, userSteamId: e.target.value })}
+                          placeholder="76561197960287930"
+                          aria-label="Goldberg user Steam ID"
+                          className="h-8 w-full sm:w-52 rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
+                        />
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="Game language"
+                        description="Language reported to the game by Steamworks (language.txt)."
+                      >
+                        <input
+                          type="text"
+                          value={goldbergSettings.language}
+                          onChange={(e) => setGoldbergSettings({ ...goldbergSettings, language: e.target.value })}
+                          placeholder="english"
+                          aria-label="Goldberg language"
+                          className="h-8 w-full sm:w-52 rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
+                        />
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="LAN broadcast port"
+                        description="UDP port used for local co-op peer discovery (default: 4788)."
+                      >
+                        <input
+                          type="number"
+                          value={goldbergSettings.listenPort}
+                          onChange={(e) => setGoldbergSettings({ ...goldbergSettings, listenPort: Number(e.target.value) || 4788 })}
+                          placeholder="4788"
+                          aria-label="Goldberg broadcast port"
+                          className="h-8 w-full sm:w-52 rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
+                        />
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="Offline mode"
+                        description="Disable network socket listeners for standalone offline play (offline.txt)."
+                        last
+                      >
+                        <ToggleSwitch
+                          label="Offline mode"
+                          checked={goldbergSettings.offline}
+                          onChange={(val) => setGoldbergSettings({ ...goldbergSettings, offline: val })}
+                          disabled={isBusy}
+                        />
+                      </ManageOptionRow>
+                    </div>
+
+                    {/* Save & Folders Bar */}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleOpenSettingsFolder}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <FolderOpen size={13} />
+                          <span>Open steam_settings</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenGlobalSaves}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          <FolderOpen size={13} />
+                          <span>Open AppData saves</span>
                         </button>
                       </div>
-                    </div>
-                  </div>
-                )}
 
-                {/* 2. Emulator Deployment & Status */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator deployment</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  <ManageOptionRow
-                    title={
-                      <div className="flex items-center gap-2">
-                        {checkingGoldberg ? (
-                          <>
-                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
-                            <span>Checking Goldberg emulator…</span>
-                          </>
-                        ) : drmStatus.hasThirdPartyDrm ? (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-amber-400" />
-                            <span className="text-amber-400">Incompatible ({drmStatus.drmName || '3rd-Party DRM'})</span>
-                          </>
-                        ) : isGoldbergApplied ? (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                            <span className="text-emerald-400">Goldberg emulator deployed</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                            <span className="text-sky-400">Goldberg emulator ready</span>
-                          </>
-                        )}
-                      </div>
-                    }
-                    description={
-                      drmStatus.hasThirdPartyDrm
-                        ? 'External third-party DRM detected. Goldberg is not compatible; use curated community cracks instead.'
-                        : isGoldbergApplied
-                        ? 'Universal Goldberg emulator hooks (steam_api.dll / steam_api64.dll) and steam_settings are active in the game directory.'
-                        : 'Deploy clean offline Steam emulator hooks for offline play, LAN co-op, and automatic DLC unlocking.'
-                    }
-                  />
-
-                  {/* Deploy / Re-apply & Remove Row */}
-                  <ManageOptionRow
-                    title="Deploy Goldberg bypass"
-                    description="Installs bundled clean steam_api.dll and steam_api64.dll with steam_appid.txt and steam_settings."
-                    last
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={handleApplyGoldberg}
-                        disabled={isBusy || checkingGoldberg || (drmStatus.hasThirdPartyDrm && !isGoldbergApplied)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                        onClick={handleSaveGoldbergSettings}
+                        disabled={savingGoldbergSettings || isBusy}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-medium text-black transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        {goldbergLoading ? (
+                        {savingGoldbergSettings ? (
                           <>
-                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
-                            <span>{isGoldbergApplied ? 'Re-applying…' : 'Applying…'}</span>
-                          </>
-                        ) : drmStatus.hasThirdPartyDrm && !isGoldbergApplied ? (
-                          <>
-                            <ShieldAlert size={13} className="text-amber-400" />
-                            <span>Incompatible (3rd-Party DRM)</span>
+                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-r-transparent" />
+                            <span>Saving…</span>
                           </>
                         ) : (
                           <>
-                            <Cpu size={13} />
-                            <span>{isGoldbergApplied ? 'Re-apply Goldberg bypass' : 'Apply Goldberg bypass'}</span>
+                            <Save size={13} />
+                            <span>Save settings</span>
                           </>
                         )}
                       </button>
-
-                      {isGoldbergApplied && (
-                        <button
-                          type="button"
-                          onClick={handleRemoveGoldberg}
-                          disabled={isBusy || checkingGoldberg}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <Trash2 size={13} />
-                          <span>Remove</span>
-                        </button>
-                      )}
                     </div>
-                  </ManageOptionRow>
-                </div>
-
-                {/* 3. In-Game & Local Configuration (steam_settings/) */}
-                <h3 className="mb-2 mt-6 px-0.5 text-xs font-semibold text-gray-400">Game configuration (steam_settings)</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  {/* Player Nickname */}
-                  <ManageOptionRow
-                    title="In-game nickname"
-                    description="Custom player name for LAN co-op sessions and local profile saves (steam_user_name.txt)."
-                    stacked
-                  >
-                    <input
-                      type="text"
-                      value={goldbergSettings.nickname}
-                      onChange={(e) => setGoldbergSettings({ ...goldbergSettings, nickname: e.target.value })}
-                      placeholder="DeadStream Player"
-                      aria-label="Goldberg in-game nickname"
-                      className="h-8 w-full rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
-                    />
-                  </ManageOptionRow>
-
-                  {/* Custom SteamID64 */}
-                  <ManageOptionRow
-                    title="Custom SteamID64"
-                    description="64-bit numerical Steam ID for save slot isolation and multiplayer recognition (user_steam_id.txt)."
-                    stacked
-                  >
-                    <input
-                      type="text"
-                      value={goldbergSettings.userSteamId}
-                      onChange={(e) => setGoldbergSettings({ ...goldbergSettings, userSteamId: e.target.value })}
-                      placeholder="76561197960287930"
-                      aria-label="Goldberg user Steam ID"
-                      className="h-8 w-full rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
-                    />
-                  </ManageOptionRow>
-
-                  {/* Language */}
-                  <ManageOptionRow
-                    title="Game language"
-                    description="Language reported by Steamworks API to the game executable (language.txt)."
-                    stacked
-                  >
-                    <input
-                      type="text"
-                      value={goldbergSettings.language}
-                      onChange={(e) => setGoldbergSettings({ ...goldbergSettings, language: e.target.value })}
-                      placeholder="english"
-                      aria-label="Goldberg language"
-                      className="h-8 w-full rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
-                    />
-                  </ManageOptionRow>
-
-                  {/* Broadcast Port */}
-                  <ManageOptionRow
-                    title="LAN broadcast port"
-                    description="Port for local co-op peer broadcast discovery (default: 4788)."
-                    stacked
-                  >
-                    <input
-                      type="number"
-                      value={goldbergSettings.listenPort}
-                      onChange={(e) => setGoldbergSettings({ ...goldbergSettings, listenPort: Number(e.target.value) || 4788 })}
-                      placeholder="4788"
-                      aria-label="Goldberg broadcast port"
-                      className="h-8 w-full rounded-lg border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500"
-                    />
-                  </ManageOptionRow>
-
-                  {/* Offline Mode */}
-                  <ManageOptionRow
-                    title="Offline mode"
-                    description="Disable all network socket listeners for completely silent offline play (offline.txt)."
-                    last
-                  >
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={goldbergSettings.offline}
-                        onChange={(e) => setGoldbergSettings({ ...goldbergSettings, offline: e.target.checked })}
-                        className="sr-only peer"
-                      />
-                      <div className="w-9 h-5 bg-white/10 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-white" />
-                    </label>
-                  </ManageOptionRow>
-                </div>
-
-                {/* Save Settings Action & Shortcuts */}
-                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleOpenSettingsFolder}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                    >
-                      <FolderOpen size={13} />
-                      <span>Open steam_settings</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleOpenGlobalSaves}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
-                    >
-                      <FolderOpen size={13} />
-                      <span>Open AppData Saves</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleSaveGoldbergSettings}
-                    disabled={savingGoldbergSettings || isBusy}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-medium text-black transition-colors hover:bg-gray-100 disabled:opacity-40"
-                  >
-                    {savingGoldbergSettings ? (
-                      <>
-                        <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-black border-r-transparent" />
-                        <span>Saving…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save size={13} />
-                        <span>Save Goldberg Settings</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                  </>
+                )}
 
                 {/* Feedback Message */}
                 {goldbergMessage.text && (
