@@ -1790,6 +1790,185 @@ pub fn remove_online_fix_sync(
 pub const GOLDBERG_MARKER_FILE: &str = ".deadstream_goldberg";
 pub const GOLDBERG_MARKER_JSON: &str = ".deadstream_goldberg.json";
 
+/// Validates whether a byte slice is a Windows PE image and returns `Some(true)` for x64,
+/// `Some(false)` for x86, or `None` if invalid/corrupt/unsupported.
+fn inspect_pe_is_64bit(data: &[u8]) -> Option<bool> {
+    if data.len() < 0x40 || &data[0..2] != b"MZ" {
+        return None;
+    }
+    let e_lfanew = u32::from_le_bytes([data[0x3c], data[0x3d], data[0x3e], data[0x3f]]) as usize;
+    if e_lfanew.saturating_add(6) > data.len() || &data[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
+        return None;
+    }
+    let machine = u16::from_le_bytes([data[e_lfanew + 4], data[e_lfanew + 5]]);
+    match machine {
+        0x8664 => Some(true),
+        0x014c => Some(false),
+        _ => None,
+    }
+}
+
+fn is_valid_pe_file(path: &Path) -> Option<bool> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut buf = [0u8; 4096];
+    let n = std::io::Read::read(&mut file, &mut buf).ok()?;
+    inspect_pe_is_64bit(&buf[..n])
+}
+
+fn is_goldberg_dll_bytes(data: &[u8]) -> bool {
+    data.windows(b"custom_broadcasts.txt".len()).any(|w| w == b"custom_broadcasts.txt")
+        || data.windows(b"Goldberg SteamEmu Saves".len()).any(|w| w == b"Goldberg SteamEmu Saves")
+}
+
+/// Extracts Steamworks interface version strings from an original `steam_api(64).dll`
+/// so pre-2016 games work cleanly with Goldberg without needing external tools.
+fn extract_steam_interfaces_from_dll(data: &[u8]) -> String {
+    const PREFIXES: &[&str] = &[
+        "SteamClient",
+        "SteamGameServer",
+        "SteamGameServerStats",
+        "SteamUser",
+        "SteamFriends",
+        "SteamUtils",
+        "SteamMatchMaking",
+        "SteamMatchMakingServers",
+        "STEAMUSERSTATS_INTERFACE_VERSION",
+        "STEAMAPPS_INTERFACE_VERSION",
+        "SteamNetworking",
+        "STEAMREMOTESTORAGE_INTERFACE_VERSION",
+        "STEAMSCREENSHOTS_INTERFACE_VERSION",
+        "STEAMHTTP_INTERFACE_VERSION",
+        "STEAMUNIFIEDMESSAGES_INTERFACE_VERSION",
+        "STEAMCONTROLLER_INTERFACE_VERSION",
+        "STEAMUGC_INTERFACE_VERSION",
+        "STEAMAPPLIST_INTERFACE_VERSION",
+        "STEAMMUSIC_INTERFACE_VERSION",
+        "STEAMMUSICREMOTE_INTERFACE_VERSION",
+        "STEAMHTMLSURFACE_INTERFACE_VERSION_",
+        "STEAMINVENTORY_INTERFACE_V",
+        "SteamController",
+    ];
+
+    let mut found: Vec<String> = Vec::new();
+    for prefix in PREFIXES {
+        let pb = prefix.as_bytes();
+        if pb.len() + 3 > data.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i + pb.len() + 3 <= data.len() {
+            if &data[i..i + pb.len()] == pb {
+                let tail = &data[i + pb.len()..i + pb.len() + 3];
+                if tail.iter().all(|b| b.is_ascii_digit()) {
+                    let prev_ok = i == 0 || !data[i - 1].is_ascii_alphanumeric();
+                    let next_idx = i + pb.len() + 3;
+                    let next_ok = next_idx >= data.len() || !data[next_idx].is_ascii_digit();
+                    if prev_ok && next_ok {
+                        if let Ok(s) = std::str::from_utf8(&data[i..next_idx]) {
+                            if !found.iter().any(|existing| existing == s) {
+                                found.push(s.to_owned());
+                            }
+                        }
+                    }
+                }
+                i += pb.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    found.join("\n")
+}
+
+fn should_skip_scan_dir(name_lower: &str) -> bool {
+    matches!(
+        name_lower,
+        ".deadstream_backup"
+            | "steam_settings"
+            | "redist"
+            | "_commonredist"
+            | "directx"
+            | "vcredist"
+            | "support"
+    )
+}
+
+fn collect_steam_api_dlls(root: &Path) -> Vec<(PathBuf, bool)> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, bool)>) {
+        if depth > 6 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name_lower = entry.file_name().to_string_lossy().to_lowercase();
+            if path.is_dir() {
+                if !should_skip_scan_dir(&name_lower) {
+                    walk(&path, depth + 1, out);
+                }
+            } else if path.is_file() {
+                if name_lower == "steam_api64.dll" {
+                    out.push((path, true));
+                } else if name_lower == "steam_api.dll" {
+                    out.push((path, false));
+                }
+            }
+        }
+    }
+    let mut results = Vec::new();
+    walk(root, 0, &mut results);
+    results
+}
+
+fn detect_pe_is_64bit_in_dir(dir: &Path) -> Option<bool> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let lower = entry.file_name().to_string_lossy().to_lowercase();
+        if !lower.ends_with(".exe")
+            || lower.contains("unins")
+            || lower.contains("setup")
+            || lower.contains("vcredist")
+            || lower.contains("dxsetup")
+            || lower.contains("uplay")
+        {
+            continue;
+        }
+        if let Some(is_64) = is_valid_pe_file(&path) {
+            return Some(is_64);
+        }
+    }
+    None
+}
+
+fn resolve_goldberg_root(
+    app_id: u32,
+    steam_folder: Option<String>,
+    custom_target_folder: Option<String>,
+) -> Result<PathBuf, String> {
+    let raw = match custom_target_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        Some(path) => {
+            if path.is_file() {
+                path.parent().map(|p| p.to_path_buf()).unwrap_or(path)
+            } else {
+                path
+            }
+        }
+        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
+    };
+    Ok(fs::canonicalize(&raw).unwrap_or(raw))
+}
+
 fn resolve_bundled_goldberg(app: &AppHandle, is_64bit: bool) -> Result<PathBuf, String> {
     let file_name = if is_64bit { "steam_api64.dll" } else { "steam_api.dll" };
     let resource_subpath = format!("resources/goldberg/{file_name}");
@@ -1807,7 +1986,91 @@ fn resolve_bundled_goldberg(app: &AppHandle, is_64bit: bool) -> Result<PathBuf, 
     if !dll_path.is_file() {
         return Err(format!("Bundled Goldberg file '{file_name}' not found"));
     }
-    Ok(dll_path)
+    match is_valid_pe_file(&dll_path) {
+        Some(pe_64) if pe_64 == is_64bit => Ok(dll_path),
+        Some(pe_64) => Err(format!(
+            "Bundled Goldberg file '{file_name}' has mismatched architecture (expected 64-bit={is_64bit}, found 64-bit={pe_64})"
+        )),
+        None => Err(format!("Bundled Goldberg file '{file_name}' is corrupted or not a valid DLL.")),
+    }
+}
+
+fn write_goldberg_settings_to_dir(
+    settings_dir: &Path,
+    app_id: u32,
+    settings: &GoldbergGameSettings,
+    interfaces_txt: Option<&str>,
+) {
+    let _ = fs::create_dir_all(settings_dir);
+    let clean_nick = if settings.nickname.trim().is_empty() {
+        "DeadStream Player"
+    } else {
+        settings.nickname.trim()
+    };
+    let clean_id = if settings.user_steam_id.trim().is_empty() {
+        "76561197960287930"
+    } else {
+        settings.user_steam_id.trim()
+    };
+    let clean_lang = if settings.language.trim().is_empty() {
+        "english"
+    } else {
+        settings.language.trim()
+    };
+    let port = if settings.listen_port == 0 { 4788 } else { settings.listen_port };
+
+    let _ = fs::write(settings_dir.join("steam_appid.txt"), app_id.to_string());
+    let _ = fs::write(settings_dir.join("account_name.txt"), clean_nick);
+    let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
+    let _ = fs::write(settings_dir.join("user_steam_id.txt"), clean_id);
+    let _ = fs::write(settings_dir.join("language.txt"), clean_lang);
+    let _ = fs::write(settings_dir.join("listen_port.txt"), port.to_string());
+
+    let offline_file = settings_dir.join("offline.txt");
+    if settings.offline {
+        let _ = fs::write(&offline_file, "");
+    } else if offline_file.exists() {
+        let _ = fs::remove_file(&offline_file);
+    }
+
+    if let Some(interfaces) = interfaces_txt {
+        if !interfaces.trim().is_empty() {
+            let _ = fs::write(settings_dir.join("steam_interfaces.txt"), interfaces);
+        }
+    }
+}
+
+fn sync_appdata_goldberg_settings(app_id: u32, settings: &GoldbergGameSettings) {
+    if cfg!(test) {
+        return;
+    }
+    let saves_base = get_goldberg_saves_dir();
+    let global_settings = saves_base.join("settings");
+    let _ = fs::create_dir_all(&global_settings);
+    let clean_nick = if settings.nickname.trim().is_empty() {
+        "DeadStream Player"
+    } else {
+        settings.nickname.trim()
+    };
+    let clean_id = if settings.user_steam_id.trim().is_empty() {
+        "76561197960287930"
+    } else {
+        settings.user_steam_id.trim()
+    };
+    let clean_lang = if settings.language.trim().is_empty() {
+        "english"
+    } else {
+        settings.language.trim()
+    };
+    let port = if settings.listen_port == 0 { 4788 } else { settings.listen_port };
+
+    let _ = fs::write(global_settings.join("account_name.txt"), clean_nick);
+    let _ = fs::write(global_settings.join("language.txt"), clean_lang);
+    let _ = fs::write(global_settings.join("listen_port.txt"), port.to_string());
+
+    let per_app_settings = saves_base.join(app_id.to_string()).join("settings");
+    let _ = fs::create_dir_all(&per_app_settings);
+    let _ = fs::write(per_app_settings.join("user_steam_id.txt"), clean_id);
 }
 
 pub fn is_goldberg_applied_sync(
@@ -1818,34 +2081,29 @@ pub fn is_goldberg_applied_sync(
     if app_id == 0 {
         return Ok(false);
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
-            Ok(dir) => normalize_target_folder(&dir),
-            Err(_) => return Ok(false),
-        },
+    let root = match resolve_goldberg_root(app_id, steam_folder, custom_target_folder) {
+        Ok(dir) => dir,
+        Err(_) => return Ok(false),
     };
 
-    if !target.is_dir() {
+    if !root.is_dir() {
         return Ok(false);
     }
 
-    let target = fs::canonicalize(&target).unwrap_or(target);
-
-    let marker = target.join(GOLDBERG_MARKER_FILE);
-    let marker_json = target.join(GOLDBERG_MARKER_JSON);
-
-    if marker.is_file() || marker_json.is_file() {
+    if root.join(GOLDBERG_MARKER_FILE).is_file() || root.join(GOLDBERG_MARKER_JSON).is_file() {
         return Ok(true);
     }
 
-    // Check one level of subdirectories
-    if let Ok(entries) = fs::read_dir(&target) {
+    let normalized = normalize_target_folder(&root);
+    if normalized != root
+        && (normalized.join(GOLDBERG_MARKER_FILE).is_file()
+            || normalized.join(GOLDBERG_MARKER_JSON).is_file())
+    {
+        return Ok(true);
+    }
+
+    // Check one level of subdirectories for legacy markers
+    if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
             let sub = entry.path();
             if sub.is_dir() {
@@ -1872,76 +2130,129 @@ pub async fn install_goldberg_bypass_impl(
 
     let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
 
-    let target_folder_path = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-
-    let destination = fs::canonicalize(&target_folder_path).map_err(|e| {
-        format!("Could not resolve destination folder '{}': {e}", target_folder_path.display())
-    })?;
-
+    let destination = resolve_goldberg_root(app_id, steam_folder.clone(), custom_target_folder.clone())?;
     if !destination.is_dir() {
         return Err(format!("Destination folder does not exist: {}", destination.display()));
     }
 
-    // Determine 64-bit or 32-bit:
-    // If destination has steam_api.dll and NOT steam_api64.dll, it's 32-bit.
-    // Otherwise default to 64-bit.
-    let is_32bit = destination.join("steam_api.dll").is_file() && !destination.join("steam_api64.dll").is_file();
-    let is_64bit = !is_32bit;
-    let target_dll_name = if is_64bit { "steam_api64.dll" } else { "steam_api.dll" };
-
-    let bundled_dll = resolve_bundled_goldberg(&app, is_64bit)?;
-
-    // Backup existing vanilla dll if it exists and hasn't been backed up yet
-    let target_dll = destination.join(target_dll_name);
-    let backup_dir = destination.join(".deadstream_backup");
-    if target_dll.is_file() {
-        let backup_file = backup_dir.join(target_dll_name);
-        if !backup_file.is_file() {
-            let _ = fs::create_dir_all(&backup_dir);
-            let _ = fs::copy(&target_dll, &backup_file);
-        }
+    let mut current_settings = get_goldberg_game_settings_sync(
+        app_id,
+        steam_folder,
+        Some(destination.to_string_lossy().into_owned()),
+    )
+    .unwrap_or(GoldbergGameSettings {
+        nickname: "DeadStream Player".to_owned(),
+        user_steam_id: "76561197960287930".to_owned(),
+        language: "english".to_owned(),
+        listen_port: 4788,
+        offline: false,
+    });
+    if let Some(nick) = nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        current_settings.nickname = nick.to_owned();
     }
 
-    // Copy Goldberg DLL
-    fs::copy(&bundled_dll, &target_dll).map_err(|e| {
-        format!("Failed to copy Goldberg DLL '{target_dll_name}': {e}")
-    })?;
+    let backup_dir = destination.join(".deadstream_backup");
+    let found_dlls = collect_steam_api_dlls(&destination);
 
-    // Write steam_appid.txt
-    let appid_file = destination.join("steam_appid.txt");
-    fs::write(&appid_file, app_id.to_string()).map_err(|e| {
-        format!("Failed to write steam_appid.txt: {e}")
-    })?;
+    let mut deployed_rel_paths: Vec<String> = Vec::new();
+    let mut created_rel_paths: Vec<String> = Vec::new();
+    let mut target_settings_dirs: Vec<PathBuf> = vec![destination.join("steam_settings")];
 
-    // Create steam_settings directory and write configs
-    let settings_dir = destination.join("steam_settings");
-    let _ = fs::create_dir_all(&settings_dir);
+    if !found_dlls.is_empty() {
+        for (dll_path, is_64bit) in found_dlls {
+            let bundled_dll = resolve_bundled_goldberg(&app, is_64bit)?;
+            let rel_path = dll_path
+                .strip_prefix(&destination)
+                .unwrap_or(&dll_path)
+                .to_path_buf();
+            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+            let backup_file = backup_dir.join(&rel_path);
 
-    let clean_nick = nickname
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("DeadStream Player");
-    let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
-    let _ = fs::write(settings_dir.join("language.txt"), "english");
+            let mut extracted_interfaces = String::new();
+            if let Ok(existing_bytes) = fs::read(&dll_path) {
+                if inspect_pe_is_64bit(&existing_bytes).is_some() && !is_goldberg_dll_bytes(&existing_bytes) {
+                    if !backup_file.is_file() {
+                        if let Some(parent) = backup_file.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let _ = fs::copy(&dll_path, &backup_file);
+                    }
+                    extracted_interfaces = extract_steam_interfaces_from_dll(&existing_bytes);
+                } else if backup_file.is_file() {
+                    if let Ok(backup_bytes) = fs::read(&backup_file) {
+                        if inspect_pe_is_64bit(&backup_bytes).is_some() {
+                            extracted_interfaces = extract_steam_interfaces_from_dll(&backup_bytes);
+                        }
+                    }
+                }
+            }
 
-    // Write Goldberg marker files
+            fs::copy(&bundled_dll, &dll_path).map_err(|e| {
+                format!("Failed to copy Goldberg DLL to '{}': {e}", dll_path.display())
+            })?;
+
+            deployed_rel_paths.push(rel_str);
+
+            if let Some(dll_parent) = dll_path.parent() {
+                let _ = fs::write(dll_parent.join("steam_appid.txt"), app_id.to_string());
+                let sdir = dll_parent.join("steam_settings");
+                write_goldberg_settings_to_dir(
+                    &sdir,
+                    app_id,
+                    &current_settings,
+                    if extracted_interfaces.is_empty() {
+                        None
+                    } else {
+                        Some(extracted_interfaces.as_str())
+                    },
+                );
+                if !target_settings_dirs.contains(&sdir) {
+                    target_settings_dirs.push(sdir);
+                }
+            }
+        }
+    } else {
+        // Fallback when no existing steam_api*.dll was found in the tree
+        let normalized_dir = normalize_target_folder(&destination);
+        let is_64bit = detect_pe_is_64bit_in_dir(&normalized_dir)
+            .or_else(|| detect_pe_is_64bit_in_dir(&destination))
+            .unwrap_or(true);
+        let target_dll_name = if is_64bit { "steam_api64.dll" } else { "steam_api.dll" };
+        let bundled_dll = resolve_bundled_goldberg(&app, is_64bit)?;
+        let target_dll = normalized_dir.join(target_dll_name);
+
+        fs::copy(&bundled_dll, &target_dll).map_err(|e| {
+            format!("Failed to copy Goldberg DLL '{target_dll_name}': {e}")
+        })?;
+
+        let rel_str = target_dll
+            .strip_prefix(&destination)
+            .unwrap_or(&target_dll)
+            .to_string_lossy()
+            .replace('\\', "/");
+        deployed_rel_paths.push(rel_str.clone());
+        created_rel_paths.push(rel_str);
+
+        let _ = fs::write(normalized_dir.join("steam_appid.txt"), app_id.to_string());
+        let sdir = normalized_dir.join("steam_settings");
+        write_goldberg_settings_to_dir(&sdir, app_id, &current_settings, None);
+    }
+
+    // Write root steam_appid.txt and steam_settings/
+    let _ = fs::write(destination.join("steam_appid.txt"), app_id.to_string());
+    write_goldberg_settings_to_dir(&destination.join("steam_settings"), app_id, &current_settings, None);
+
+    // Sync global + per-AppID settings into %APPDATA%\Goldberg SteamEmu Saves so Mr_Goldberg v0.2.5 picks them up immediately
+    sync_appdata_goldberg_settings(app_id, &current_settings);
+
+    // Write Goldberg marker files at game root
+    let deployed_count = deployed_rel_paths.len();
     let marker_data = serde_json::json!({
         "type": "goldberg",
         "appId": app_id,
-        "is64bit": is_64bit,
-        "nickname": clean_nick,
+        "nickname": current_settings.nickname,
+        "deployedPaths": deployed_rel_paths,
+        "createdDlls": created_rel_paths,
         "installedAt": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -1950,7 +2261,6 @@ pub async fn install_goldberg_bypass_impl(
     let serialized = marker_data.to_string();
     let _ = fs::write(destination.join(GOLDBERG_MARKER_FILE), &serialized);
     let _ = fs::write(destination.join(GOLDBERG_MARKER_JSON), &serialized);
-    // Also mark .deadstream_bypass.json so generic bypass detection sees it
     let _ = fs::write(destination.join(".deadstream_bypass.json"), &serialized);
     let _ = fs::write(destination.join(GAME_BYPASS_MARKER_FILE), &serialized);
 
@@ -1959,9 +2269,12 @@ pub async fn install_goldberg_bypass_impl(
         target_folder: destination.to_string_lossy().into_owned(),
         downloaded_file_count: 0,
         extracted_archives: vec![],
-        kept_loose_file_count: 1,
+        kept_loose_file_count: deployed_count,
         deleted_archive_file_count: 0,
-        message: format!("Goldberg Steam emulator deployed successfully for App ID {app_id}."),
+        message: format!(
+            "Goldberg Steam emulator deployed ({deployed_count} Steam API DLL{}) for App ID {app_id}.",
+            if deployed_count == 1 { "" } else { "s" }
+        ),
     })
 }
 
@@ -1974,48 +2287,113 @@ pub fn remove_goldberg_bypass_sync(
         return Err("A valid Steam App ID is required to remove a Goldberg bypass.".to_owned());
     }
 
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-
-    if !target.is_dir() {
-        return Err(format!("Destination folder does not exist: {}", target.display()));
+    let root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder)?;
+    if !root.is_dir() {
+        return Err(format!("Destination folder does not exist: {}", root.display()));
     }
 
-    let target = fs::canonicalize(&target).unwrap_or(target);
+    let normalized = normalize_target_folder(&root);
+    let mut folders_to_clean = vec![root.clone()];
+    if normalized != root {
+        folders_to_clean.push(normalized);
+    }
 
-    // Restore from backup
-    let backup_dir = target.join(".deadstream_backup");
-    let mut restored = 0;
-    if backup_dir.is_dir() {
-        for dll_name in &["steam_api64.dll", "steam_api.dll"] {
-            let backup_file = backup_dir.join(dll_name);
-            let dest_file = target.join(dll_name);
-            if backup_file.is_file() {
-                if fs::copy(&backup_file, &dest_file).is_ok() {
-                    restored += 1;
+    let mut restored = 0usize;
+    let mut created_dlls: Vec<String> = Vec::new();
+    let mut deployed_paths: Vec<String> = Vec::new();
+
+    for dir in &folders_to_clean {
+        if let Ok(raw_json) = fs::read_to_string(dir.join(GOLDBERG_MARKER_JSON)) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_json) {
+                if let Some(arr) = val.get("createdDlls").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            created_dlls.push(s.to_owned());
+                        }
+                    }
+                }
+                if let Some(arr) = val.get("deployedPaths").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            deployed_paths.push(s.to_owned());
+                        }
+                    }
                 }
             }
         }
-        let _ = fs::remove_dir_all(&backup_dir);
     }
 
-    // Clean Goldberg files
-    let _ = fs::remove_file(target.join("steam_appid.txt"));
-    let _ = fs::remove_dir_all(target.join("steam_settings"));
-    let _ = fs::remove_file(target.join(GOLDBERG_MARKER_FILE));
-    let _ = fs::remove_file(target.join(GOLDBERG_MARKER_JSON));
-    let _ = fs::remove_file(target.join(".deadstream_bypass.json"));
-    let _ = fs::remove_file(target.join(GAME_BYPASS_MARKER_FILE));
+    // Restore valid PE backups recursively from .deadstream_backup
+    fn restore_backup_tree(backup_root: &Path, current: &Path, dest_root: &Path, restored: &mut usize) {
+        let Ok(entries) = fs::read_dir(current) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                restore_backup_tree(backup_root, &p, dest_root, restored);
+            } else if p.is_file() {
+                let Ok(rel) = p.strip_prefix(backup_root) else {
+                    continue;
+                };
+                let dest_file = dest_root.join(rel);
+                if is_valid_pe_file(&p).is_some() {
+                    if let Some(parent) = dest_file.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if fs::copy(&p, &dest_file).is_ok() {
+                        *restored += 1;
+                    }
+                } else {
+                    // Never restore corrupted/non-PE placeholder files; remove injected DLL instead
+                    if dest_file.is_file() {
+                        let _ = fs::remove_file(&dest_file);
+                    }
+                }
+            }
+        }
+    }
+
+    for dir in &folders_to_clean {
+        let backup_dir = dir.join(".deadstream_backup");
+        if backup_dir.is_dir() {
+            restore_backup_tree(&backup_dir, &backup_dir, dir, &mut restored);
+            let _ = fs::remove_dir_all(&backup_dir);
+        }
+
+        // Remove any DLLs that were newly created (not backed up)
+        for rel in &created_dlls {
+            let p = dir.join(rel);
+            if p.is_file() {
+                let _ = fs::remove_file(&p);
+            }
+        }
+
+        // Also clean subfolder steam_appid.txt / steam_settings where DLLs were deployed
+        for rel in &deployed_paths {
+            let p = dir.join(rel);
+            if let Some(parent) = p.parent() {
+                let _ = fs::remove_file(parent.join("steam_appid.txt"));
+                let _ = fs::remove_dir_all(parent.join("steam_settings"));
+            }
+        }
+
+        // Also delete any remaining Goldberg DLL that didn't have a valid backup
+        for (dll_path, _) in collect_steam_api_dlls(dir) {
+            if let Ok(bytes) = fs::read(&dll_path) {
+                if is_goldberg_dll_bytes(&bytes) || inspect_pe_is_64bit(&bytes).is_none() {
+                    let _ = fs::remove_file(&dll_path);
+                }
+            }
+        }
+
+        let _ = fs::remove_file(dir.join("steam_appid.txt"));
+        let _ = fs::remove_dir_all(dir.join("steam_settings"));
+        let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_FILE));
+        let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_JSON));
+        let _ = fs::remove_file(dir.join(".deadstream_bypass.json"));
+        let _ = fs::remove_file(dir.join(GAME_BYPASS_MARKER_FILE));
+    }
 
     Ok(format!(
         "Goldberg bypass removed for App ID {app_id} (restored {restored} original file(s))."
@@ -2030,29 +2408,8 @@ pub fn get_goldberg_nickname_sync(
     if app_id == 0 {
         return Ok("DeadStream Player".to_owned());
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => match crate::game_runtime::installed_game_directory(app_id, steam_folder) {
-            Ok(dir) => normalize_target_folder(&dir),
-            Err(_) => return Ok("DeadStream Player".to_owned()),
-        },
-    };
-    let target = fs::canonicalize(&target).unwrap_or(target);
-    let name_file = target.join("steam_settings").join("steam_user_name.txt");
-    if name_file.is_file() {
-        if let Ok(name) = fs::read_to_string(&name_file) {
-            let trimmed = name.trim().to_string();
-            if !trimmed.is_empty() {
-                return Ok(trimmed);
-            }
-        }
-    }
-    Ok("DeadStream Player".to_owned())
+    let settings = get_goldberg_game_settings_sync(app_id, steam_folder, custom_target_folder)?;
+    Ok(settings.nickname)
 }
 
 pub fn set_goldberg_nickname_sync(
@@ -2064,28 +2421,21 @@ pub fn set_goldberg_nickname_sync(
     if app_id == 0 {
         return Err("A valid App ID is required.".to_owned());
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-    let target = fs::canonicalize(&target).unwrap_or(target);
     let clean_nick = nickname.trim();
     if clean_nick.is_empty() {
         return Err("Nickname cannot be empty.".to_owned());
     }
-    let settings_dir = target.join("steam_settings");
-    let _ = fs::create_dir_all(&settings_dir);
-    let name_file = settings_dir.join("steam_user_name.txt");
-    fs::write(&name_file, clean_nick).map_err(|e| format!("Failed to write nickname: {e}"))?;
-    Ok(clean_nick.to_string())
+    let mut settings = get_goldberg_game_settings_sync(app_id, steam_folder.clone(), custom_target_folder.clone())
+        .unwrap_or(GoldbergGameSettings {
+            nickname: clean_nick.to_owned(),
+            user_steam_id: "76561197960287930".to_owned(),
+            language: "english".to_owned(),
+            listen_port: 4788,
+            offline: false,
+        });
+    settings.nickname = clean_nick.to_owned();
+    set_goldberg_game_settings_sync(app_id, steam_folder, custom_target_folder, settings)?;
+    Ok(clean_nick.to_owned())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2098,6 +2448,34 @@ pub struct GoldbergGameSettings {
     pub offline: bool,
 }
 
+fn find_goldberg_settings_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![root.join("steam_settings")];
+    if let Ok(raw_json) = fs::read_to_string(root.join(GOLDBERG_MARKER_JSON)) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_json) {
+            if let Some(arr) = val.get("deployedPaths").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(rel) = item.as_str() {
+                        if let Some(parent) = root.join(rel).parent() {
+                            let sdir = parent.join("steam_settings");
+                            if !dirs.contains(&sdir) {
+                                dirs.push(sdir);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let normalized = normalize_target_folder(root);
+    if normalized != root {
+        let sdir = normalized.join("steam_settings");
+        if !dirs.contains(&sdir) {
+            dirs.push(sdir);
+        }
+    }
+    dirs
+}
+
 pub fn get_goldberg_game_settings_sync(
     app_id: u32,
     steam_folder: Option<String>,
@@ -2106,50 +2484,72 @@ pub fn get_goldberg_game_settings_sync(
     if app_id == 0 {
         return Err("A valid App ID is required.".to_owned());
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-    let target = fs::canonicalize(&target).unwrap_or(target);
-    let settings_dir = target.join("steam_settings");
+    let root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder)?;
+    let dirs = find_goldberg_settings_dirs(&root);
 
-    let nickname = fs::read_to_string(settings_dir.join("steam_user_name.txt"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let read_first = |filenames: &[&str]| -> Option<String> {
+        for dir in &dirs {
+            for name in filenames {
+                if let Ok(s) = fs::read_to_string(dir.join(name)) {
+                    let trimmed = s.trim().to_string();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed);
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let global_cfg = if cfg!(test) {
+        None
+    } else {
+        get_global_goldberg_config_sync().ok()
+    };
+
+    let nickname = read_first(&["account_name.txt", "steam_user_name.txt"])
         .unwrap_or_else(|| {
-            get_global_goldberg_config_sync()
-                .map(|g| g.account_name)
-                .unwrap_or_else(|_| "DeadStream Player".to_string())
+            global_cfg
+                .as_ref()
+                .map(|g| g.account_name.clone())
+                .unwrap_or_else(|| "DeadStream Player".to_owned())
         });
 
-    let user_steam_id = fs::read_to_string(settings_dir.join("user_steam_id.txt"))
-        .or_else(|_| fs::read_to_string(settings_dir.join("steam_user_steam_id.txt")))
+    let per_app_id = if cfg!(test) {
+        None
+    } else {
+        fs::read_to_string(
+            get_goldberg_saves_dir()
+                .join(app_id.to_string())
+                .join("settings")
+                .join("user_steam_id.txt"),
+        )
         .ok()
-        .map(|s| s.trim().to_string())
+        .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "76561197960287930".to_string());
+    };
 
-    let language = fs::read_to_string(settings_dir.join("language.txt"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "english".to_string());
+    let user_steam_id = read_first(&["user_steam_id.txt", "steam_user_steam_id.txt"])
+        .or(per_app_id)
+        .unwrap_or_else(|| {
+            global_cfg
+                .as_ref()
+                .map(|g| g.user_steam_id.clone())
+                .unwrap_or_else(|| "76561197960287930".to_owned())
+        });
 
-    let listen_port = fs::read_to_string(settings_dir.join("listen_port.txt"))
-        .ok()
-        .and_then(|s| s.trim().parse::<u16>().ok())
-        .unwrap_or(4788);
+    let language = read_first(&["language.txt"]).unwrap_or_else(|| {
+        global_cfg
+            .as_ref()
+            .map(|g| g.language.clone())
+            .unwrap_or_else(|| "english".to_owned())
+    });
 
-    let offline = settings_dir.join("offline.txt").is_file();
+    let listen_port = read_first(&["listen_port.txt"])
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or_else(|| global_cfg.as_ref().map(|g| g.listen_port).unwrap_or(4788));
+
+    let offline = dirs.iter().any(|dir| dir.join("offline.txt").is_file());
 
     Ok(GoldbergGameSettings {
         nickname,
@@ -2169,52 +2569,14 @@ pub fn set_goldberg_game_settings_sync(
     if app_id == 0 {
         return Err("A valid App ID is required.".to_owned());
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-    let target = fs::canonicalize(&target).unwrap_or(target);
-    let settings_dir = target.join("steam_settings");
-    fs::create_dir_all(&settings_dir).map_err(|e| format!("Failed to create steam_settings: {e}"))?;
+    let root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder)?;
+    let dirs = find_goldberg_settings_dirs(&root);
 
-    let clean_nick = if settings.nickname.trim().is_empty() {
-        "DeadStream Player"
-    } else {
-        settings.nickname.trim()
-    };
-    let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
-
-    let clean_id = if settings.user_steam_id.trim().is_empty() {
-        "76561197960287930"
-    } else {
-        settings.user_steam_id.trim()
-    };
-    let _ = fs::write(settings_dir.join("user_steam_id.txt"), clean_id);
-
-    let clean_lang = if settings.language.trim().is_empty() {
-        "english"
-    } else {
-        settings.language.trim()
-    };
-    let _ = fs::write(settings_dir.join("language.txt"), clean_lang);
-
-    let port = if settings.listen_port == 0 { 4788 } else { settings.listen_port };
-    let _ = fs::write(settings_dir.join("listen_port.txt"), port.to_string());
-
-    let offline_file = settings_dir.join("offline.txt");
-    if settings.offline {
-        let _ = fs::write(&offline_file, "");
-    } else if offline_file.exists() {
-        let _ = fs::remove_file(&offline_file);
+    for sdir in &dirs {
+        write_goldberg_settings_to_dir(sdir, app_id, &settings, None);
     }
+
+    sync_appdata_goldberg_settings(app_id, &settings);
 
     Ok(settings)
 }
@@ -2227,20 +2589,12 @@ pub fn open_goldberg_game_settings_folder_sync(
     if app_id == 0 {
         return Err("A valid App ID is required.".to_owned());
     }
-    let target = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => {
-            let dir = crate::game_runtime::installed_game_directory(app_id, steam_folder)?;
-            normalize_target_folder(&dir)
-        }
-    };
-    let target = fs::canonicalize(&target).unwrap_or(target);
-    let settings_dir = target.join("steam_settings");
+    let root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder)?;
+    let dirs = find_goldberg_settings_dirs(&root);
+    let settings_dir = dirs
+        .into_iter()
+        .find(|d| d.is_dir())
+        .unwrap_or_else(|| root.join("steam_settings"));
     let _ = fs::create_dir_all(&settings_dir);
     #[cfg(target_os = "windows")]
     {
@@ -2258,6 +2612,114 @@ pub struct DrmCheckResult {
     pub is_goldberg_compatible: bool,
 }
 
+fn classify_drm_string(raw: &str, check_legal_strict: bool) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_lowercase();
+    if lower.contains("denuvo") {
+        return Some("Denuvo Anti-Tamper".to_owned());
+    }
+    if lower.contains("ubisoft") || lower.contains("uplay") {
+        if !check_legal_strict
+            || lower.contains("ubisoft account")
+            || lower.contains("ubisoft connect")
+            || lower.contains("uplay")
+        {
+            return Some("Ubisoft Connect".to_owned());
+        }
+    }
+    if lower.contains("rockstar") {
+        if !check_legal_strict || lower.contains("rockstar games") || lower.contains("social club") {
+            return Some("Rockstar Games Launcher".to_owned());
+        }
+    }
+    if lower.contains("ea app") || lower.contains("origin") || lower.contains("ea account") {
+        return Some("EA App / Origin".to_owned());
+    }
+    if !check_legal_strict {
+        if lower.contains("vmprotect") {
+            return Some("VMProtect".to_owned());
+        }
+        if lower.contains("arxan") {
+            return Some("Arxan Anti-Tamper".to_owned());
+        }
+        if lower.contains("securom") {
+            return Some("SecuROM".to_owned());
+        }
+        if lower.contains("battle.net") || lower.contains("battlenet") {
+            return Some("Battle.net".to_owned());
+        }
+        if lower.contains("easy anti-cheat") || lower.contains("battleye") {
+            return Some("Anti-Cheat System".to_owned());
+        }
+        if lower.contains("electronic arts") || lower.contains(" ea ") {
+            return Some("EA App / Origin".to_owned());
+        }
+        return Some(trimmed.to_owned());
+    }
+    None
+}
+
+fn check_local_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
+    if depth > 4 {
+        return None;
+    }
+    let Ok(rd) = fs::read_dir(p) else {
+        return None;
+    };
+    for e in rd.flatten() {
+        let ep = e.path();
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if ep.is_dir() {
+            if matches!(name.as_str(), ".deadstream_backup" | "steam_settings") {
+                continue;
+            }
+            if name.contains("easyanticheat") || name.contains("battleye") {
+                return Some("Anti-Cheat System".to_owned());
+            }
+            if let Some(found) = check_local_dir_for_drm(&ep, depth + 1) {
+                return Some(found);
+            }
+        } else {
+            if name.contains("dbdata") || name.contains("denuvo") {
+                return Some("Denuvo Anti-Tamper".to_owned());
+            }
+            if name == "uplaybrowser.exe"
+                || name == "uplayinstaller.exe"
+                || name == "upc.exe"
+                || name == "ubisoftgamelauncher.exe"
+                || name.starts_with("uplay_r1")
+                || name.starts_with("uplay_r2")
+                || name.starts_with("uplay_aux_")
+                || name.starts_with("uplay_install")
+                || name.starts_with("ubiorbitapi")
+            {
+                return Some("Ubisoft Connect".to_owned());
+            }
+            if name == "eawebkit.dll"
+                || name == "activation64.dll"
+                || name == "activation.dll"
+                || name == "eadesktop.exe"
+                || name.starts_with("eaanticheat")
+            {
+                return Some("EA App / Origin".to_owned());
+            }
+            if name == "socialclub.dll"
+                || name == "launcherpatcher.exe"
+                || name.starts_with("rockstar")
+            {
+                return Some("Rockstar Games Launcher".to_owned());
+            }
+            if name == "beservice.exe" || name.starts_with("easyanticheat") {
+                return Some("Anti-Cheat System".to_owned());
+            }
+        }
+    }
+    None
+}
+
 pub async fn check_game_drm_impl(
     app_id: u32,
     steam_folder: Option<String>,
@@ -2265,8 +2727,16 @@ pub async fn check_game_drm_impl(
 ) -> Result<DrmCheckResult, String> {
     let mut detected_drm: Option<String> = None;
 
-    // 1. Query Steam store API for official DRM notice
-    if app_id != 0 {
+    // 1. Check local files in the game directory first (fast & offline-capable)
+    let local_root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder).ok();
+    if let Some(dir) = local_root {
+        if dir.is_dir() {
+            detected_drm = check_local_dir_for_drm(&dir, 0);
+        }
+    }
+
+    // 2. Query Steam Store API for drm_notice, ext_user_account_notice, and legal_notice
+    if detected_drm.is_none() && app_id != 0 {
         let store_url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l=english");
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -2276,77 +2746,32 @@ pub async fn check_game_drm_impl(
             if let Ok(json) = res.json::<serde_json::Value>().await {
                 if let Some(app_data) = json.get(&app_id.to_string()).and_then(|v| v.get("data")) {
                     if let Some(notice) = app_data.get("drm_notice").and_then(|v| v.as_str()) {
-                        let lower = notice.to_lowercase();
-                        if lower.contains("denuvo") {
-                            detected_drm = Some("Denuvo Anti-Tamper".to_string());
-                        } else if lower.contains("ea") || lower.contains("origin") {
-                            detected_drm = Some("EA App / Origin".to_string());
-                        } else if lower.contains("ubisoft") || lower.contains("uplay") {
-                            detected_drm = Some("Ubisoft Connect".to_string());
-                        } else if lower.contains("rockstar") {
-                            detected_drm = Some("Rockstar Games Launcher".to_string());
-                        } else if lower.contains("vmprotect") {
-                            detected_drm = Some("VMProtect".to_string());
-                        } else if lower.contains("easy anti-cheat") || lower.contains("battleye") {
-                            detected_drm = Some("Anti-Cheat System".to_string());
-                        } else if !notice.trim().is_empty() {
-                            detected_drm = Some(notice.trim().to_string());
-                        }
+                        detected_drm = classify_drm_string(notice, false);
                     }
-                }
-            }
-        }
-    }
-
-    // 2. If not detected via store, check local files in the game folder
-    if detected_drm.is_none() {
-        let target = match custom_target_folder
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-        {
-            Some(folder) => Some(normalize_target_folder(&folder)),
-            None => {
-                if app_id != 0 {
-                    crate::game_runtime::installed_game_directory(app_id, steam_folder)
-                        .ok()
-                        .map(|d| normalize_target_folder(&d))
-                } else {
-                    None
-                }
-            }
-        };
-
-        if let Some(dir) = target {
-            if dir.is_dir() {
-                fn check_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
-                    if depth > 2 {
-                        return None;
-                    }
-                    if let Ok(rd) = fs::read_dir(p) {
-                        for e in rd.flatten() {
-                            let ep = e.path();
-                            let name = e.file_name().to_string_lossy().to_lowercase();
-                            if name.contains("dbdata") {
-                                return Some("Denuvo Anti-Tamper".to_string());
-                            } else if name == "uplay_r164.dll" || name == "uplay_r1.dll" || name == "upc.exe" {
-                                return Some("Ubisoft Connect DRM".to_string());
-                            } else if name == "eawebkit.dll" || name == "activation64.dll" {
-                                return Some("EA DRM".to_string());
-                            } else if name.contains("easyanticheat") || name.contains("beservice.exe") {
-                                return Some("Anti-Cheat System".to_string());
-                            }
-                            if ep.is_dir() {
-                                if let Some(found) = check_dir_for_drm(&ep, depth + 1) {
-                                    return Some(found);
-                                }
+                    if detected_drm.is_none() {
+                        if let Some(ext) = app_data.get("ext_user_account_notice").and_then(|v| v.as_str()) {
+                            // External accounts like Ubisoft / Rockstar / EA / Battle.net require their own DRM launcher
+                            let lower = ext.to_lowercase();
+                            if lower.contains("ubisoft")
+                                || lower.contains("uplay")
+                                || lower.contains("rockstar")
+                                || lower.contains("ea ")
+                                || lower.contains("ea app")
+                                || lower.contains("origin")
+                                || lower.contains("electronic arts")
+                                || lower.contains("battle.net")
+                                || lower.contains("battlenet")
+                            {
+                                detected_drm = classify_drm_string(ext, false);
                             }
                         }
                     }
-                    None
+                    if detected_drm.is_none() {
+                        if let Some(legal) = app_data.get("legal_notice").and_then(|v| v.as_str()) {
+                            detected_drm = classify_drm_string(legal, true);
+                        }
+                    }
                 }
-                detected_drm = check_dir_for_drm(&dir, 0);
             }
         }
     }
@@ -2356,7 +2781,7 @@ pub async fn check_game_drm_impl(
             has_third_party_drm: true,
             drm_name: Some(drm.clone()),
             drm_details: Some(format!(
-                "This game incorporates third-party DRM ({drm}). Goldberg Steam emulator only emulates Steamworks and cannot bypass third-party DRM. Please use the Offline DRM Bypass section to apply a dedicated community crack."
+                "This game incorporates third-party DRM ({drm}). Goldberg Steam emulator only emulates Steamworks and cannot bypass third-party DRM. Please use the Bypasses section to apply a dedicated community bypass."
             )),
             is_goldberg_compatible: false,
         })
@@ -2829,8 +3254,42 @@ Symbolic Link = evil_target\n\
             assert_eq!(res_denuvo.has_third_party_drm, true);
             assert_eq!(res_denuvo.is_goldberg_compatible, false);
             assert!(res_denuvo.drm_name.unwrap().contains("Denuvo"));
+            let _ = fs::remove_file(temp_dir.join("dbdata64.dll"));
+
+            // 3. Add Ubisoft Connect files (like Assassin's Creed 2: UPlayBrowser.exe)
+            fs::write(temp_dir.join("UPlayBrowser.exe"), b"uplay").unwrap();
+            let res_uplay = check_game_drm_impl(0, None, Some(folder_str.clone())).await.unwrap();
+            assert_eq!(res_uplay.has_third_party_drm, true);
+            assert_eq!(res_uplay.is_goldberg_compatible, false);
+            assert!(res_uplay.drm_name.unwrap().contains("Ubisoft"));
 
             let _ = fs::remove_dir_all(&temp_dir);
         });
+    }
+
+    #[test]
+    fn test_bundled_goldberg_dlls_are_valid_pe_and_helpers_work() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let dll32 = manifest_dir.join("resources").join("goldberg").join("steam_api.dll");
+        let dll64 = manifest_dir.join("resources").join("goldberg").join("steam_api64.dll");
+
+        assert_eq!(is_valid_pe_file(&dll32), Some(false), "steam_api.dll must be valid 32-bit x86 PE");
+        assert_eq!(is_valid_pe_file(&dll64), Some(true), "steam_api64.dll must be valid 64-bit x64 PE");
+
+        let bytes64 = fs::read(&dll64).unwrap();
+        assert!(is_goldberg_dll_bytes(&bytes64));
+
+        // Verify interface extraction from sample original binary blob
+        let sample = b"padding\0SteamClient017\0SteamUser019\0STEAMAPPS_INTERFACE_VERSION008\0end";
+        let extracted = extract_steam_interfaces_from_dll(sample);
+        assert!(extracted.contains("SteamClient017"));
+        assert!(extracted.contains("SteamUser019"));
+        assert!(extracted.contains("STEAMAPPS_INTERFACE_VERSION008"));
+
+        // Verify Steam ext_user_account_notice classification for Ubisoft
+        assert_eq!(
+            classify_drm_string("Ubisoft Account (Supports Linking to Steam Account)", false),
+            Some("Ubisoft Connect".to_owned())
+        );
     }
 }
