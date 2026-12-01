@@ -2021,10 +2021,14 @@ fn write_goldberg_settings_to_dir(
 
     let _ = fs::write(settings_dir.join("steam_appid.txt"), app_id.to_string());
     let _ = fs::write(settings_dir.join("account_name.txt"), clean_nick);
+    let _ = fs::write(settings_dir.join("force_account_name.txt"), clean_nick);
     let _ = fs::write(settings_dir.join("steam_user_name.txt"), clean_nick);
     let _ = fs::write(settings_dir.join("user_steam_id.txt"), clean_id);
+    let _ = fs::write(settings_dir.join("force_steamid.txt"), clean_id);
     let _ = fs::write(settings_dir.join("language.txt"), clean_lang);
+    let _ = fs::write(settings_dir.join("force_language.txt"), clean_lang);
     let _ = fs::write(settings_dir.join("listen_port.txt"), port.to_string());
+    let _ = fs::write(settings_dir.join("force_listen_port.txt"), port.to_string());
 
     let offline_file = settings_dir.join("offline.txt");
     if settings.offline {
@@ -3278,6 +3282,18 @@ Symbolic Link = evil_target\n\
 
         let bytes64 = fs::read(&dll64).unwrap();
         assert!(is_goldberg_dll_bytes(&bytes64));
+        assert!(
+            bytes64.windows(b"SteamClient020".len()).any(|w| w == b"SteamClient020"),
+            "steam_api64.dll should support modern Steamworks (SteamClient020)"
+        );
+        assert!(
+            bytes64.windows(b"SteamUser021".len()).any(|w| w == b"SteamUser021"),
+            "steam_api64.dll should support modern Steamworks (SteamUser021)"
+        );
+        assert!(
+            bytes64.windows(b"SteamUtils010".len()).any(|w| w == b"SteamUtils010"),
+            "steam_api64.dll should support modern Steamworks (SteamUtils010)"
+        );
 
         // Verify interface extraction from sample original binary blob
         let sample = b"padding\0SteamClient017\0SteamUser019\0STEAMAPPS_INTERFACE_VERSION008\0end";
