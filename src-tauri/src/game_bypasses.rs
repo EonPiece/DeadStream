@@ -224,6 +224,10 @@ pub fn normalize_target_folder(raw_path: &Path) -> PathBuf {
 /// Queries the backend API (`/api/bypass?id=<app_id>`) for game bypass availability and files.
 /// Automatically uses the configured backend API URL from preferences.
 pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, String> {
+    check_game_bypass_with_direct(app_id, false).await
+}
+
+async fn check_game_bypass_with_direct(app_id: u32, direct: bool) -> Result<GameBypassInfo, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required to check for a game bypass.".to_owned());
     }
@@ -231,10 +235,11 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
     let base_url = get_backend_api_url();
     let sanitized_base = base_url.replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
     let base = sanitized_base.trim().trim_end_matches('/');
+    let direct_qs = if direct { "&direct=1" } else { "" };
     let url = if base.ends_with("/api") {
-        format!("{base}/bypass?id={app_id}")
+        format!("{base}/bypass?id={app_id}{direct_qs}")
     } else {
-        format!("{base}/api/bypass?id={app_id}")
+        format!("{base}/api/bypass?id={app_id}{direct_qs}")
     };
 
     let client = crate::installer::shared_http_client();
@@ -245,7 +250,7 @@ pub async fn check_game_bypass_impl(app_id: u32) -> Result<GameBypassInfo, Strin
     if (response_res.is_err() || response_res.as_ref().map(|r| r.status() == reqwest::StatusCode::NOT_FOUND).unwrap_or(false))
         && !url.starts_with(crate::installer::DEFAULT_BACKEND_API_URL)
     {
-        let fallback_url = format!("{}/api/bypass?id={app_id}", crate::installer::DEFAULT_BACKEND_API_URL);
+        let fallback_url = format!("{}/api/bypass?id={app_id}{direct_qs}", crate::installer::DEFAULT_BACKEND_API_URL);
         if let Ok(fallback_resp) = client.get(&fallback_url).send().await {
             if fallback_resp.status().is_success() {
                 response_res = Ok(fallback_resp);
@@ -296,7 +301,12 @@ pub async fn install_game_bypass_impl(
     // Stop any lingering game process to ensure DLLs are not locked by Windows
     let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
 
-    let bypass_info = check_game_bypass_impl(app_id).await?;
+    // Prefer direct signed CDN URLs (&direct=1) to bypass Cloudflare Worker streaming limits on large split archives,
+    // falling back to the standard proxy endpoint if direct token generation is unavailable.
+    let bypass_info = match check_game_bypass_with_direct(app_id, true).await {
+        Ok(info) if info.success && !info.files.is_empty() => info,
+        _ => check_game_bypass_impl(app_id).await?,
+    };
     if !bypass_info.success || bypass_info.files.is_empty() {
         return Err(bypass_info.message.unwrap_or_else(|| {
             format!("No game bypass files are available for App ID {app_id}.")
@@ -360,6 +370,7 @@ pub async fn install_game_bypass_files_impl(
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .timeout(Duration::from_secs(30 * 60))
+        .user_agent("DeadStream/1.0")
         .build()
         .map_err(|error| format!("Could not create the download client: {error}"))?;
 
@@ -375,7 +386,7 @@ pub async fn install_game_bypass_files_impl(
         // If URLs were fetched more than 150 seconds ago, proactively refresh remaining URLs
         // to prevent GitHub raw content 5-minute token expiration on slower networks
         if last_url_fetch.elapsed() > Duration::from_secs(150) && app_id != 0 {
-            if let Ok(fresh_info) = check_game_bypass_impl(app_id).await {
+            if let Ok(fresh_info) = check_game_bypass_with_direct(app_id, true).await {
                 if fresh_info.success && !fresh_info.files.is_empty() {
                     for fresh_file in fresh_info.files {
                         if let Some(target) = working_files.iter_mut().find(|f| f.name == fresh_file.name) {
@@ -404,7 +415,7 @@ pub async fn install_game_bypass_files_impl(
         // If download failed (e.g. temporary URL expired) and app_id is valid, refresh URLs and retry once
         if download_result.is_err() && app_id != 0 {
             let _ = remove_existing_file(&path);
-            if let Ok(fresh_info) = check_game_bypass_impl(app_id).await {
+            if let Ok(fresh_info) = check_game_bypass_with_direct(app_id, true).await {
                 if let Some(fresh_file) = fresh_info.files.iter().find(|f| f.name == current_file.name) {
                     working_files[idx].url = fresh_file.url.clone();
                     for f in fresh_info.files {
