@@ -40,6 +40,8 @@ pub struct GameBypassInfo {
     pub files: Vec<GameBypassFile>,
     #[serde(default)]
     pub message: Option<String>,
+    #[serde(default)]
+    pub cached: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -270,6 +272,7 @@ async fn check_game_bypass_with_direct(app_id: u32, direct: bool) -> Result<Game
             appid: Some(app_id.to_string()),
             files: Vec::new(),
             message: Some(format!("No game bypass available for App ID {app_id}")),
+            cached: None,
         });
     }
 
@@ -301,11 +304,13 @@ pub async fn install_game_bypass_impl(
     // Stop any lingering game process to ensure DLLs are not locked by Windows
     let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
 
-    // Prefer direct signed CDN URLs (&direct=1) to bypass Cloudflare Worker streaming limits on large split archives,
-    // falling back to the standard proxy endpoint if direct token generation is unavailable.
-    let bypass_info = match check_game_bypass_with_direct(app_id, true).await {
+    // Prefer the standard per-file download endpoint (/api/bypass/download?file=...),
+    // which issues an uncached 302 redirect directly to GitHub CDN just-in-time as each part starts.
+    // Using &direct=1 up front pre-mints (and backend-caches) time-limited GitHub tokens for all files
+    // at once, causing 404 Not Found errors when cached tokens expire during multi-part downloads.
+    let bypass_info = match check_game_bypass_impl(app_id).await {
         Ok(info) if info.success && !info.files.is_empty() => info,
-        _ => check_game_bypass_impl(app_id).await?,
+        _ => check_game_bypass_with_direct(app_id, true).await?,
     };
     if !bypass_info.success || bypass_info.files.is_empty() {
         return Err(bypass_info.message.unwrap_or_else(|| {
@@ -379,20 +384,19 @@ pub async fn install_game_bypass_files_impl(
     let mut downloaded_file_count = 0;
     let mut last_url_fetch = std::time::Instant::now();
 
-    for (idx, file) in working_files.clone().into_iter().enumerate() {
+    for idx in 0..working_files.len() {
         let current_file_number = idx + 1;
         let total_files_count = working_files.len();
 
-        // If URLs were fetched more than 150 seconds ago, proactively refresh remaining URLs
-        // to prevent GitHub raw content 5-minute token expiration on slower networks
-        if last_url_fetch.elapsed() > Duration::from_secs(150) && app_id != 0 {
-            if let Ok(fresh_info) = check_game_bypass_with_direct(app_id, true).await {
+        // If direct signed URLs were fetched more than 150 seconds ago, proactively refresh remaining
+        // files via the standard per-file redirect endpoint to prevent GitHub raw token expiration.
+        if last_url_fetch.elapsed() > Duration::from_secs(150)
+            && app_id != 0
+            && !is_proxy_bypass_download_url(&working_files[idx].url)
+        {
+            if let Ok(fresh_info) = check_game_bypass_impl(app_id).await {
                 if fresh_info.success && !fresh_info.files.is_empty() {
-                    for fresh_file in fresh_info.files {
-                        if let Some(target) = working_files.iter_mut().find(|f| f.name == fresh_file.name) {
-                            target.url = fresh_file.url;
-                        }
-                    }
+                    update_remaining_file_urls(&mut working_files[idx..], &fresh_info.files);
                     last_url_fetch = std::time::Instant::now();
                 }
             }
@@ -410,18 +414,20 @@ pub async fn install_game_bypass_files_impl(
             &path,
             current_file_number,
             total_files_count,
-        ).await;
+        )
+        .await;
 
-        // If download failed (e.g. temporary URL expired) and app_id is valid, refresh URLs and retry once
+        // If download failed (e.g. cached/expired GitHub token returning 404), switch to the alternate
+        // endpoint (per-file 302 redirect <-> &direct=1) so we bypass stale cache entries and retry.
         if download_result.is_err() && app_id != 0 {
             let _ = remove_existing_file(&path);
-            if let Ok(fresh_info) = check_game_bypass_with_direct(app_id, true).await {
+            let try_direct = is_proxy_bypass_download_url(&current_file.url);
+            if let Ok(fresh_info) = check_game_bypass_with_direct(app_id, try_direct).await {
                 if let Some(fresh_file) = fresh_info.files.iter().find(|f| f.name == current_file.name) {
                     working_files[idx].url = fresh_file.url.clone();
-                    for f in fresh_info.files {
-                        if let Some(target) = working_files.iter_mut().find(|w| w.name == f.name) {
-                            target.url = f.url;
-                        }
+                    if !try_direct {
+                        // Switching from direct tokens back to per-file 302 URLs keeps later parts fresh.
+                        update_remaining_file_urls(&mut working_files[idx..], &fresh_info.files);
                     }
                     last_url_fetch = std::time::Instant::now();
                     download_result = download_file(
@@ -432,7 +438,8 @@ pub async fn install_game_bypass_files_impl(
                         &path,
                         current_file_number,
                         total_files_count,
-                    ).await;
+                    )
+                    .await;
                 }
             }
         }
@@ -444,14 +451,14 @@ pub async fn install_game_bypass_files_impl(
                 "error",
                 current_file_number,
                 total_files_count,
-                &file.name,
+                &current_file.name,
                 0,
                 None,
                 0,
                 &error,
             );
             return Err(with_cleanup_error(
-                format!("Could not download '{}': {error}", file.name),
+                format!("Could not download '{}': {error}", current_file.name),
                 downloads.cleanup_all(),
             ));
         }
@@ -738,6 +745,18 @@ fn is_part_n_rar(lower: &str) -> bool {
         }
     }
     false
+}
+
+fn is_proxy_bypass_download_url(url: &str) -> bool {
+    url.contains("/bypass/download")
+}
+
+fn update_remaining_file_urls(remaining: &mut [GameBypassFile], fresh_files: &[GameBypassFile]) {
+    for target in remaining {
+        if let Some(fresh) = fresh_files.iter().find(|f| f.name == target.name) {
+            target.url = fresh.url.clone();
+        }
+    }
 }
 
 fn validate_files(files: &[GameBypassFile]) -> Result<(), String> {
@@ -3318,5 +3337,61 @@ Symbolic Link = evil_target\n\
             classify_drm_string("Ubisoft Account (Supports Linking to Steam Account)", false),
             Some("Ubisoft Connect".to_owned())
         );
+    }
+
+    #[test]
+    fn test_bypass_url_mode_detection_and_refresh() {
+        assert!(is_proxy_bypass_download_url(
+            "https://deadstream-backend.unt1tletalks.workers.dev/api/bypass/download?file=2358720.z01"
+        ));
+        assert!(!is_proxy_bypass_download_url(
+            "https://raw.githubusercontent.com/EonPiece/bypasses/main/2358720.z01?token=ABC"
+        ));
+
+        let mut working = vec![
+            GameBypassFile {
+                name: "2358720.z01".to_owned(),
+                url: "https://raw.githubusercontent.com/old1".to_owned(),
+                size: None,
+            },
+            GameBypassFile {
+                name: "2358720.z02".to_owned(),
+                url: "https://raw.githubusercontent.com/old2".to_owned(),
+                size: None,
+            },
+            GameBypassFile {
+                name: "2358720.zip".to_owned(),
+                url: "https://raw.githubusercontent.com/old3".to_owned(),
+                size: None,
+            },
+        ];
+        let fresh = vec![
+            GameBypassFile {
+                name: "2358720.z01".to_owned(),
+                url: "https://deadstream-backend.unt1tletalks.workers.dev/api/bypass/download?file=2358720.z01".to_owned(),
+                size: None,
+            },
+            GameBypassFile {
+                name: "2358720.z02".to_owned(),
+                url: "https://deadstream-backend.unt1tletalks.workers.dev/api/bypass/download?file=2358720.z02".to_owned(),
+                size: None,
+            },
+            GameBypassFile {
+                name: "2358720.zip".to_owned(),
+                url: "https://deadstream-backend.unt1tletalks.workers.dev/api/bypass/download?file=2358720.zip".to_owned(),
+                size: None,
+            },
+        ];
+
+        update_remaining_file_urls(&mut working[1..], &fresh);
+        assert_eq!(working[0].url, "https://raw.githubusercontent.com/old1");
+        assert!(is_proxy_bypass_download_url(&working[1].url));
+        assert!(is_proxy_bypass_download_url(&working[2].url));
+
+        let parsed: GameBypassInfo = serde_json::from_str(
+            r#"{"success":true,"id":"990080","files":[{"name":"990080.z01","url":"https://example.com/1"}],"cached":true}"#
+        ).unwrap();
+        assert_eq!(parsed.cached, Some(true));
+        assert_eq!(parsed.files.len(), 1);
     }
 }
