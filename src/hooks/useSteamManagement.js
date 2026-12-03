@@ -608,7 +608,6 @@ export function useSteamManagement({
 
         if (receipt && receipt.success) {
           setLibraryGameIds((current) => new Set(current).add(appId));
-          setInstalledGameIds((current) => new Set(current).add(appId));
         }
         return receipt;
       } catch (err) {

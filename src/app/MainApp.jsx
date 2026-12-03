@@ -11,6 +11,7 @@ import { useNewsFeed } from '../hooks/useNewsFeed';
 import { useSteamManagement } from '../hooks/useSteamManagement';
 import { useGameRuntime } from '../hooks/useGameRuntime';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
+import { useDiscordRpc } from '../hooks/useDiscordRpc';
 import AppShell from './AppShell';
 
 export default function MainApp() {
@@ -204,6 +205,18 @@ export default function MainApp() {
     createDesktopShortcut,
   } = gameRuntime;
 
+  const {
+    discordRpcSettings,
+    discordRpcStatus,
+    updateDiscordRpcSettings,
+    resetDiscordRpcSettings,
+    reconnectDiscordRpc,
+  } = useDiscordRpc({
+    activeTab,
+    runningGameIds,
+    libraryCatalogGames,
+  });
+
   // Persist library and favorite lists
   useEffect(() => {
     setStorageItem('deadstream:library', JSON.stringify([...libraryGameIds]));
@@ -282,11 +295,11 @@ export default function MainApp() {
     if (appId) {
       const numId = Number(appId);
       setLibraryGameIds((current) => new Set(current).add(numId));
-      setInstalledGameIds((current) => new Set(current).add(numId));
       setHiddenGameIds((current) => {
         const next = new Set(current);
         next.delete(numId);
         next.delete(String(numId));
+        setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
         return next;
       });
       if (name) {
@@ -297,7 +310,7 @@ export default function MainApp() {
             [String(numId)]: { appId: numId, name, lookupSucceeded: true },
           };
           try {
-            window.localStorage.setItem('deadstream:steam-app-details', JSON.stringify(next));
+            setStorageItem('deadstream:steam-app-details', JSON.stringify(next));
           } catch {
             // Ignore storage write issues
           }
@@ -306,7 +319,7 @@ export default function MainApp() {
       }
       setSteamScanRequest((r) => r + 1);
     }
-  }, [setLibraryGameIds, setInstalledGameIds, setHiddenGameIds, setSteamAppDetails, setSteamScanRequest]);
+  }, [setLibraryGameIds, setHiddenGameIds, setSteamAppDetails, setSteamScanRequest]);
 
   return (
     <AppShell
@@ -412,6 +425,11 @@ export default function MainApp() {
         toggleLibrary,
         toggleMaximize,
         toggleRunning,
+        discordRpcSettings,
+        discordRpcStatus,
+        updateDiscordRpcSettings,
+        resetDiscordRpcSettings,
+        reconnectDiscordRpc,
       }}
     />
   );

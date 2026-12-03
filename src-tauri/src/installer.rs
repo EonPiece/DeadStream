@@ -272,7 +272,11 @@ pub fn resolve_steam_root(configured: Option<&str>) -> Result<PathBuf, String> {
 }
 
 pub fn build_zip_url(repo_or_url: &str, app_id: u32) -> String {
-    let trimmed = repo_or_url.trim();
+    let sanitized = repo_or_url.trim().replace(
+        "deadsteam-backend.unt1tletalks.workers.dev",
+        "deadstream-backend.unt1tletalks.workers.dev",
+    );
+    let trimmed = sanitized.as_str();
     if trimmed.contains("{app_id}") {
         return trimmed.replace("{app_id}", &app_id.to_string());
     }
@@ -660,20 +664,19 @@ pub fn is_package_placeholder(
     }
 
     let mut notice_warning = false;
-    if let Ok(entries) = fs::read_dir(extracted_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md") {
-                    if let Ok(text) = fs::read_to_string(&path) {
-                        let lower = text.to_ascii_lowercase();
-                        if lower.contains("not yet been verified")
-                            || lower.contains("generic placeholder")
-                            || lower.contains("default 000...000 key")
-                        {
-                            notice_warning = true;
-                            break;
-                        }
+    let mut all_extracted_files = Vec::new();
+    collect_extracted_files(extracted_dir, &mut all_extracted_files);
+    for path in all_extracted_files {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("md") {
+                if let Ok(text) = fs::read_to_string(&path) {
+                    let lower = text.to_ascii_lowercase();
+                    if lower.contains("not yet been verified")
+                        || lower.contains("generic placeholder")
+                        || lower.contains("default 000...000 key")
+                    {
+                        notice_warning = true;
+                        break;
                     }
                 }
             }
@@ -801,6 +804,19 @@ pub fn purge_staging_cache_for_app(steam_root: &Path, app_id: u32) -> usize {
     cleared_count
 }
 
+pub fn extract_vdf_quoted_value<'a>(trimmed_line: &'a str, key: &str) -> Option<&'a str> {
+    let tokens: Vec<&str> = trimmed_line
+        .split('"')
+        .enumerate()
+        .filter_map(|(i, s)| if i % 2 == 1 { Some(s) } else { None })
+        .collect();
+    if tokens.len() >= 2 && tokens[0].eq_ignore_ascii_case(key) {
+        Some(tokens[1])
+    } else {
+        None
+    }
+}
+
 pub fn clean_stale_appmanifest(steam_root: &Path, app_id: u32) -> usize {
     let mut removed = 0;
     for root in library_roots(steam_root) {
@@ -815,14 +831,12 @@ pub fn clean_stale_appmanifest(steam_root: &Path, app_id: u32) -> usize {
                     continue;
                 }
 
-                // Check if installdir exists and has actual content
+                // Check if installdir exists and has actual content (preserving spaces inside quoted folder names)
                 let mut has_common_files = false;
                 for line in acf_content.lines() {
                     let trimmed = line.trim();
-                    if trimmed.starts_with("\"installdir\"") {
-                        let parts: Vec<&str> = trimmed.split_whitespace().collect();
-                        if let Some(folder_name) = parts.last() {
-                            let clean_name = folder_name.trim_matches('"');
+                    if let Some(clean_name) = extract_vdf_quoted_value(trimmed, "installdir") {
+                        if !clean_name.is_empty() {
                             let game_common = steamapps.join("common").join(clean_name);
                             if game_common.is_dir() {
                                 if let Ok(entries) = fs::read_dir(&game_common) {
@@ -1244,20 +1258,23 @@ pub fn clear_steam_download_cache_impl(
 }
 
 pub fn extract_depot_keys_from_lua(content: &str, keys: &mut BTreeMap<String, String>) {
-    for line in content.lines() {
-        let trimmed = line.trim();
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
         if trimmed.starts_with("--") {
             continue;
         }
 
-        // Collect all quoted string literals on this line
+        // Collect quoted string literals and strip any inline `--` comment outside quotes
         let mut quoted_strings = Vec::new();
+        let mut code_chars = String::with_capacity(raw_line.len());
         let mut in_quote = false;
         let mut quote_char = '"';
         let mut current_str = String::new();
+        let mut chars = raw_line.chars().peekable();
 
-        for c in line.chars() {
+        while let Some(c) = chars.next() {
             if in_quote {
+                code_chars.push(c);
                 if c == quote_char {
                     quoted_strings.push(current_str.clone());
                     current_str.clear();
@@ -1265,11 +1282,17 @@ pub fn extract_depot_keys_from_lua(content: &str, keys: &mut BTreeMap<String, St
                 } else {
                     current_str.push(c);
                 }
+            } else if c == '-' && chars.peek() == Some(&'-') {
+                break;
             } else if c == '"' || c == '\'' {
                 in_quote = true;
                 quote_char = c;
+                code_chars.push(c);
+            } else {
+                code_chars.push(c);
             }
         }
+        let line = code_chars.as_str();
 
         // Find any 64-character hex key in quotes
         let hex_key = quoted_strings.into_iter().find(|s| {
@@ -1511,6 +1534,10 @@ pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBu
         let _ = fs::copy(&lua_key, &st_key);
     }
 
+    if st_key.is_file() {
+        let _ = merge_key_vdf_files(&config_key, &st_key);
+    }
+
     // 1. Gather all manifests in config/depotcache and mirror to root depotcache
     if let Ok(entries) = fs::read_dir(&config_depotcache) {
         for entry in entries.flatten() {
@@ -1559,6 +1586,62 @@ pub fn auto_sync_depotcache_manifests(steam_root: &Path, library_roots: &[PathBu
     }
 
     synced_count
+}
+
+fn all_depotcache_dirs(steam_root: &Path, all_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        steam_root.join("config").join("depotcache"),
+        steam_root.join("depotcache"),
+    ];
+    for root in all_roots {
+        if root != steam_root {
+            dirs.push(root.join("depotcache"));
+            dirs.push(root.join("steamapps").join("depotcache"));
+        }
+    }
+    dirs
+}
+
+fn find_stale_depot_manifests(depot_dirs: &[PathBuf], incoming_manifest_names: &[String]) -> Vec<PathBuf> {
+    let mut incoming_lower = HashSet::new();
+    let mut depot_prefixes = Vec::new();
+    for name in incoming_manifest_names {
+        let lower = name.to_ascii_lowercase();
+        incoming_lower.insert(lower.clone());
+        if let Some(depot_id) = lower.split('_').next().filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())) {
+            let prefix = format!("{depot_id}_");
+            if !depot_prefixes.contains(&prefix) {
+                depot_prefixes.push(prefix);
+            }
+        }
+    }
+    if depot_prefixes.is_empty() {
+        return Vec::new();
+    }
+
+    let mut stale = Vec::new();
+    for dir in depot_dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".manifest")
+                && !incoming_lower.contains(&lower)
+                && depot_prefixes.iter().any(|prefix| lower.starts_with(prefix))
+            {
+                stale.push(path);
+            }
+        }
+    }
+    stale
 }
 
 fn execute_transactional_install(
@@ -1622,6 +1705,19 @@ fn execute_transactional_install(
             key_vdf_sources.push(candidate.abs_path.clone());
         }
     }
+
+    let mut incoming_manifest_names = Vec::new();
+    for candidate in candidates {
+        if candidate.extension == "manifest" && include_manifests {
+            incoming_manifest_names.push(candidate.filename.clone());
+        }
+    }
+    let depot_dirs = all_depotcache_dirs(steam_root, &all_roots);
+    let stale_manifests = if include_manifests && !incoming_manifest_names.is_empty() {
+        find_stale_depot_manifests(&depot_dirs, &incoming_manifest_names)
+    } else {
+        Vec::new()
+    };
 
     if targets.is_empty() && key_vdf_sources.is_empty() {
         return Ok(TransactionResult {
@@ -1688,6 +1784,38 @@ fn execute_transactional_install(
         }
     }
 
+    // Back up and remove older manifest versions for the depots being updated
+    for (stale_idx, stale_path) in stale_manifests.iter().enumerate() {
+        if stale_path.is_file() {
+            let rollback_file = rollback_dir.join(format!("stale_manifest_{stale_idx}.tmp"));
+            fs::copy(stale_path, &rollback_file).map_err(|e| {
+                format!(
+                    "Failed to back up older manifest {}: {e}",
+                    stale_path.display()
+                )
+            })?;
+            rollback_log.push(RollbackAction::RestoreBackup {
+                dest: stale_path.clone(),
+                backup: rollback_file,
+            });
+            if !persistent_backup_needed {
+                fs::create_dir_all(&persistent_backup_dir).map_err(|e| {
+                    format!(
+                        "Failed to create persistent backup directory {}: {e}",
+                        persistent_backup_dir.display()
+                    )
+                })?;
+                persistent_backup_needed = true;
+            }
+            if let Some(filename) = stale_path.file_name() {
+                let persistent_dest = persistent_backup_dir
+                    .join(format!("stale_{stale_idx}_{}", filename.to_string_lossy()));
+                let _ = fs::copy(stale_path, persistent_dest);
+            }
+            let _ = safe_remove_file(stale_path);
+        }
+    }
+
     // Execute all copies
     let mut copy_error: Option<String> = None;
     for target in &targets {
@@ -1733,8 +1861,10 @@ fn execute_transactional_install(
     for key_src in &key_vdf_sources {
         let st_dest = stplugin_dir.join("key.vdf");
         let lua_dest = lua_dir.join("key.vdf");
-        let _ = merge_key_vdf_files(&st_dest, key_src);
-        let _ = merge_key_vdf_files(&lua_dest, key_src);
+        let config_dest = steam_root.join("config").join("key.vdf");
+        merge_key_vdf_files(&st_dest, key_src)?;
+        merge_key_vdf_files(&lua_dest, key_src)?;
+        merge_key_vdf_files(&config_dest, key_src)?;
     }
 
     let mut lua_depot_keys = BTreeMap::new();
@@ -1749,12 +1879,14 @@ fn execute_transactional_install(
         let st_dest = stplugin_dir.join("key.vdf");
         let lua_dest = lua_dir.join("key.vdf");
         let config_dest = steam_root.join("config").join("key.vdf");
-        let _ = merge_depot_keys_into_vdf(&st_dest, &lua_depot_keys);
-        let _ = merge_depot_keys_into_vdf(&lua_dest, &lua_depot_keys);
-        let _ = merge_depot_keys_into_vdf(&config_dest, &lua_depot_keys);
+        merge_depot_keys_into_vdf(&st_dest, &lua_depot_keys)?;
+        merge_depot_keys_into_vdf(&lua_dest, &lua_depot_keys)?;
+        merge_depot_keys_into_vdf(&config_dest, &lua_depot_keys)?;
     }
 
-    mark_app_as_deadstream_installed(steam_root, app_id, "zip_install");
+    if app_id != 0 {
+        mark_app_as_deadstream_installed(steam_root, app_id, "zip_install");
+    }
 
     Ok(TransactionResult {
         lua_count,
@@ -1913,29 +2045,33 @@ pub async fn install_steam_game_impl(
         })?;
     }
 
-    // Assemble list of sources to try:
+    // Assemble deduplicated list of sources by resolved URL:
     // If backend_url is passed, try {backend_url}/api/generate?id={app_id} first!
     let mut sources_to_try = Vec::new();
+    let mut seen_urls = HashSet::new();
 
     let configured_backend = backend_url
         .filter(|u| !u.trim().is_empty())
         .unwrap_or_else(get_backend_api_url);
 
-    sources_to_try.push(configured_backend);
+    let push_unique_source = |candidate: String, list: &mut Vec<String>, seen: &mut HashSet<String>| {
+        let resolved = build_zip_url(&candidate, app_id);
+        if seen.insert(resolved) {
+            list.push(candidate);
+        }
+    };
+
+    push_unique_source(configured_backend, &mut sources_to_try, &mut seen_urls);
 
     match repositories {
         Some(repos) if !repos.is_empty() => {
             for repo in repos {
-                if !sources_to_try.contains(&repo) {
-                    sources_to_try.push(repo);
-                }
+                push_unique_source(repo, &mut sources_to_try, &mut seen_urls);
             }
         }
         _ => {
             for default_source in get_configured_repositories_list() {
-                if !sources_to_try.contains(&default_source) {
-                    sources_to_try.push(default_source);
-                }
+                push_unique_source(default_source, &mut sources_to_try, &mut seen_urls);
             }
         }
     }
@@ -2055,6 +2191,8 @@ pub async fn install_steam_game_impl(
                     None => String::new(),
                 };
 
+                // Flush cached appinfo so Steam reads the newly installed manifests/Lua metadata
+                let _ = fs::remove_file(steam_root.join("appcache").join("appinfo.vdf"));
                 mark_app_as_deadstream_installed(&steam_root, app_id, "store_install");
 
                 return Ok(SteamInstallReceipt {
@@ -2898,17 +3036,26 @@ pub fn detect_app_id_from_lua(path: &Path) -> Option<u32> {
         }
     }
 
-    // 2. Try content: scan for addappid(\s*(\d+)\s*)
+    // 2. Try content: scan for addappid(<id>, ...) or addappid(<id>)
     if let Ok(content) = fs::read_to_string(path) {
         for line in content.lines() {
-            let lower = line.trim().to_ascii_lowercase();
+            let trimmed = line.trim();
+            if trimmed.starts_with("--") {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
             if let Some(pos) = lower.find("addappid") {
                 let rest = &lower[pos + "addappid".len()..];
                 if let Some(open) = rest.find('(') {
                     let inside = &rest[open + 1..];
                     if let Some(close) = inside.find(')') {
-                        let arg = inside[..close].trim();
-                        if let Ok(id) = arg.parse::<u32>() {
+                        let first_arg = inside[..close]
+                            .split(',')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(|c| c == '"' || c == '\'');
+                        if let Ok(id) = first_arg.parse::<u32>() {
                             if id > 0 {
                                 return Some(id);
                             }
@@ -2947,6 +3094,87 @@ fn collect_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), S
         }
     }
     Ok(())
+}
+
+struct StagedImportEntry {
+    staged_path: PathBuf,
+    original_name: String,
+    extension: String,
+}
+
+fn push_deduped_candidate(
+    by_name: &mut BTreeMap<String, Vec<StagedImportEntry>>,
+    entry: StagedImportEntry,
+) {
+    let key = entry.original_name.to_ascii_lowercase();
+    by_name.entry(key).or_default().push(entry);
+}
+
+fn resolve_import_candidates(
+    entries: Vec<StagedImportEntry>,
+    detected_app_id: Option<u32>,
+) -> Result<(Vec<FileCandidate>, Option<String>), String> {
+    let mut by_name: BTreeMap<String, Vec<StagedImportEntry>> = BTreeMap::new();
+    let total_lua_inputs = entries.iter().filter(|e| e.extension == "lua").count();
+    let mut detected_game_title: Option<String> = None;
+
+    for mut entry in entries {
+        if entry.extension == "lua" {
+            if detected_game_title.is_none() {
+                if let Ok(content) = fs::read_to_string(&entry.staged_path) {
+                    detected_game_title = extract_game_title_from_lua(&content);
+                }
+            }
+            if let Some(app_id) = detected_app_id {
+                let lower = entry.original_name.to_ascii_lowercase();
+                let starts_with_digits = lower
+                    .split('.')
+                    .next()
+                    .and_then(|s| s.split('_').next())
+                    .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+                if lower == format!("{app_id}_public.lua")
+                    || (total_lua_inputs == 1 && !starts_with_digits)
+                {
+                    entry.original_name = format!("{app_id}.lua");
+                }
+            }
+        }
+        push_deduped_candidate(&mut by_name, entry);
+    }
+
+    let mut resolved = Vec::new();
+    for (name_lower, group) in by_name {
+        let first_bytes = fs::read(&group[0].staged_path)
+            .map_err(|e| format!("Failed to read staged file '{}': {e}", group[0].original_name))?;
+        for other in &group[1..] {
+            let other_bytes = fs::read(&other.staged_path)
+                .map_err(|e| format!("Failed to read staged file '{}': {e}", other.original_name))?;
+            if first_bytes != other_bytes && name_lower != "key.vdf" {
+                return Err(format!(
+                    "Check your file and try again: Conflicting copies of '{}' were provided.",
+                    group[0].original_name
+                ));
+            }
+        }
+        if name_lower == "key.vdf" {
+            for item in group {
+                resolved.push(FileCandidate {
+                    abs_path: item.staged_path,
+                    filename: item.original_name,
+                    extension: item.extension,
+                });
+            }
+        } else {
+            let chosen = group.into_iter().next().unwrap();
+            resolved.push(FileCandidate {
+                abs_path: chosen.staged_path,
+                filename: chosen.original_name,
+                extension: chosen.extension,
+            });
+        }
+    }
+
+    Ok((resolved, detected_game_title))
 }
 
 pub fn import_game_files_impl(
@@ -3001,11 +3229,9 @@ pub fn import_game_files_impl(
         .map_err(|e| format!("Failed to create staging directory: {e}"))?;
 
     let mut detected_app_id: Option<u32> = None;
-    let mut lua_files: Vec<PathBuf> = Vec::new();
-    let mut manifest_files: Vec<PathBuf> = Vec::new();
-    let mut key_vdf_files: Vec<PathBuf> = Vec::new();
+    let mut staged_entries: Vec<StagedImportEntry> = Vec::new();
 
-    // 1. Validate and stage inputs
+    // 1. Validate and stage inputs (prefix staged filenames with idx so duplicate names don't clobber each other)
     for (idx, input) in inputs.iter().enumerate() {
         let file_name = Path::new(&input.name)
             .file_name()
@@ -3037,6 +3263,12 @@ pub fn import_game_files_impl(
             if !path_obj.exists() {
                 return Err(format!("Check your file and try again: File '{}' not found at '{}'.", file_name, p));
             }
+            let meta = fs::metadata(path_obj).map_err(|e| {
+                format!("Check your file and try again: Could not inspect '{}': {e}", file_name)
+            })?;
+            if meta.len() > 200 * 1024 * 1024 {
+                return Err(format!("Check your file and try again: File '{}' exceeds 200 MB limit.", file_name));
+            }
             fs::read(path_obj).map_err(|e| format!("Check your file and try again: Could not read '{}': {e}", file_name))?
         } else {
             return Err(format!("Check your file and try again: No data or path provided for '{}'.", file_name));
@@ -3051,7 +3283,6 @@ pub fn import_game_files_impl(
         }
 
         if ext == "zip" {
-            // Verify magic bytes
             if bytes.len() < 4 || (&bytes[0..4] != b"PK\x03\x04" && &bytes[0..4] != b"PK\x05\x06" && &bytes[0..4] != b"PK\x07\x08") {
                 return Err(format!("Check your file and try again: '{}' is not a valid ZIP file.", file_name));
             }
@@ -3067,7 +3298,6 @@ pub fn import_game_files_impl(
             extract_zip_to_dir(&zip_temp, &zip_extract_dir)
                 .map_err(|e| format!("Check your file and try again: Corrupted or invalid ZIP file: {e}"))?;
 
-            // Scan extracted files recursively
             let mut extracted_all = Vec::new();
             collect_files_recursive(&zip_extract_dir, &mut extracted_all)?;
 
@@ -3082,22 +3312,33 @@ pub fn import_game_files_impl(
                             detected_app_id = Some(id);
                         }
                     }
-                    lua_files.push(path);
+                    staged_entries.push(StagedImportEntry {
+                        staged_path: path.clone(),
+                        original_name: name.to_string(),
+                        extension: e,
+                    });
                 } else if e == "manifest" {
-                    manifest_files.push(path);
+                    staged_entries.push(StagedImportEntry {
+                        staged_path: path.clone(),
+                        original_name: name.to_string(),
+                        extension: e,
+                    });
                 } else if lower == "key.vdf" {
-                    key_vdf_files.push(path);
+                    staged_entries.push(StagedImportEntry {
+                        staged_path: path.clone(),
+                        original_name: name.to_string(),
+                        extension: "vdf".to_string(),
+                    });
                 }
             }
         } else if ext == "lua" {
-            // Validate UTF-8 and no null bytes
             let content_str = std::str::from_utf8(&bytes)
                 .map_err(|_| format!("Check your file and try again: '{}' is not a valid text-based Lua script.", file_name))?;
             if content_str.contains('\0') {
                 return Err(format!("Check your file and try again: '{}' contains binary characters.", file_name));
             }
 
-            let target_path = stage_dir.join(&file_name);
+            let target_path = stage_dir.join(format!("{idx}_{file_name}"));
             fs::write(&target_path, &bytes)
                 .map_err(|e| format!("Failed to save staged Lua file: {e}"))?;
 
@@ -3106,9 +3347,12 @@ pub fn import_game_files_impl(
                     detected_app_id = Some(id);
                 }
             }
-            lua_files.push(target_path);
+            staged_entries.push(StagedImportEntry {
+                staged_path: target_path,
+                original_name: file_name,
+                extension: ext,
+            });
         } else if ext == "manifest" {
-            // Validate manifest filename
             let stem = Path::new(&file_name)
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -3121,32 +3365,65 @@ pub fn import_game_files_impl(
                 ));
             }
 
-            let target_path = stage_dir.join(&file_name);
+            let target_path = stage_dir.join(format!("{idx}_{file_name}"));
             fs::write(&target_path, &bytes)
                 .map_err(|e| format!("Failed to save staged manifest file: {e}"))?;
 
-            manifest_files.push(target_path);
+            staged_entries.push(StagedImportEntry {
+                staged_path: target_path,
+                original_name: file_name,
+                extension: ext,
+            });
         } else if file_name.to_ascii_lowercase() == "key.vdf" {
-            let target_path = stage_dir.join(&file_name);
+            let target_path = stage_dir.join(format!("{idx}_{file_name}"));
             fs::write(&target_path, &bytes)
                 .map_err(|e| format!("Failed to save staged key.vdf: {e}"))?;
-            key_vdf_files.push(target_path);
+            staged_entries.push(StagedImportEntry {
+                staged_path: target_path,
+                original_name: file_name,
+                extension: "vdf".to_string(),
+            });
         }
     }
 
-    if lua_files.is_empty() && manifest_files.is_empty() && key_vdf_files.is_empty() {
+    if staged_entries.is_empty() {
         return Err("Check your file and try again: No valid .lua or .manifest files were found in the uploaded files.".to_string());
     }
 
     // Fallback: if no App ID detected from Lua, try manifest depot IDs
     if detected_app_id.is_none() {
-        for m in &manifest_files {
-            if let Some(id) = detect_depot_id_from_manifest(m) {
-                detected_app_id = Some(id);
-                break;
+        for entry in &staged_entries {
+            if entry.extension == "manifest" {
+                if let Some(id) = detect_depot_id_from_manifest(&entry.staged_path) {
+                    detected_app_id = Some(id);
+                    break;
+                }
             }
         }
     }
+
+    // Filter out numeric .lua files belonging to unrelated App IDs if we have an exact match
+    if let Some(app_id) = detected_app_id {
+        let has_matching_lua = staged_entries.iter().any(|e| {
+            e.extension == "lua"
+                && detect_app_id_from_lua(&e.staged_path) == Some(app_id)
+        });
+        if has_matching_lua {
+            staged_entries.retain(|e| {
+                if e.extension != "lua" {
+                    return true;
+                }
+                if let Some(stem) = Path::new(&e.original_name).file_stem().and_then(|s| s.to_str()) {
+                    if let Ok(other_id) = stem.parse::<u32>() {
+                        return other_id == app_id;
+                    }
+                }
+                true
+            });
+        }
+    }
+
+    let (candidates, detected_game_title) = resolve_import_candidates(staged_entries, detected_app_id)?;
 
     // 2. Prepare Steam directories
     let stplugin_dir = steam_root.join("config").join("stplug-in");
@@ -3160,75 +3437,38 @@ pub fn import_game_files_impl(
     fs::create_dir_all(&root_depot).map_err(|e| format!("Could not prepare {}: {e}", root_depot.display()))?;
 
     let mut details = Vec::new();
-    let mut lua_copied = 0;
-    let mut manifest_copied = 0;
     let mut staged_lua_keys = BTreeMap::new();
-    let mut detected_game_title: Option<String> = None;
-
-    for lua_path in &lua_files {
-        if let Ok(content) = fs::read_to_string(lua_path) {
-            extract_depot_keys_from_lua(&content, &mut staged_lua_keys);
-            if detected_game_title.is_none() {
-                detected_game_title = extract_game_title_from_lua(&content);
+    for candidate in &candidates {
+        if candidate.extension == "lua" {
+            details.push(format!("Installed Lua script: {}", candidate.filename));
+            if let Ok(content) = fs::read_to_string(&candidate.abs_path) {
+                extract_depot_keys_from_lua(&content, &mut staged_lua_keys);
             }
+        } else if candidate.extension == "manifest" {
+            details.push(format!("Installed manifest: {}", candidate.filename));
+        } else if candidate.filename.eq_ignore_ascii_case("key.vdf") {
+            details.push("Merged decryption keys (key.vdf)".to_string());
         }
     }
-
-    // 3. Copy Lua files
-    for lua_path in &lua_files {
-        let file_name = lua_path.file_name().and_then(|n| n.to_str()).unwrap();
-        let lower = file_name.to_ascii_lowercase();
-        let target_name = if let Some(app_id) = detected_app_id {
-            if lower == format!("{app_id}_public.lua") {
-                format!("{app_id}.lua")
-            } else {
-                file_name.to_string()
-            }
-        } else {
-            file_name.to_string()
-        };
-
-        fs::copy(lua_path, lua_dir.join(&target_name))
-            .map_err(|e| format!("Failed to copy to config/lua/{target_name}: {e}"))?;
-        fs::copy(lua_path, stplugin_dir.join(&target_name))
-            .map_err(|e| format!("Failed to copy to config/stplug-in/{target_name}: {e}"))?;
-        lua_copied += 1;
-        details.push(format!("Installed Lua script: {target_name}"));
-    }
-
-    // 4. Copy Manifest files
-    for manifest_path in &manifest_files {
-        let file_name = manifest_path.file_name().and_then(|n| n.to_str()).unwrap();
-        fs::copy(manifest_path, config_depot.join(file_name))
-            .map_err(|e| format!("Failed to copy to config/depotcache/{file_name}: {e}"))?;
-        fs::copy(manifest_path, root_depot.join(file_name))
-            .map_err(|e| format!("Failed to copy to depotcache/{file_name}: {e}"))?;
-        manifest_copied += 1;
-        details.push(format!("Installed manifest: {file_name}"));
-    }
-
-    // 5. Merge key.vdf files and extracted Lua depot keys
-    for key_path in &key_vdf_files {
-        let dest_st = stplugin_dir.join("key.vdf");
-        let dest_lua = lua_dir.join("key.vdf");
-        let dest_config = steam_root.join("config").join("key.vdf");
-        let _ = merge_key_vdf_files(&dest_st, key_path);
-        let _ = merge_key_vdf_files(&dest_lua, key_path);
-        let _ = merge_key_vdf_files(&dest_config, key_path);
-        details.push("Merged decryption keys (key.vdf)".to_string());
-    }
-
     if !staged_lua_keys.is_empty() {
-        let dest_st = stplugin_dir.join("key.vdf");
-        let dest_lua = lua_dir.join("key.vdf");
-        let dest_config = steam_root.join("config").join("key.vdf");
-        let _ = merge_depot_keys_into_vdf(&dest_st, &staged_lua_keys);
-        let _ = merge_depot_keys_into_vdf(&dest_lua, &staged_lua_keys);
-        let _ = merge_depot_keys_into_vdf(&dest_config, &staged_lua_keys);
         details.push(format!("Extracted and registered {} depot decryption key(s)", staged_lua_keys.len()));
     }
 
-    // 6. Post-install housekeeping
+    // 3. Execute transactional install (copies, backups, stale manifest cleanup, key.vdf merging, rollback)
+    let tx = execute_transactional_install(
+        &candidates,
+        detected_app_id.unwrap_or(0),
+        &steam_root,
+        &stplugin_dir,
+        &lua_dir,
+        &config_depot,
+        &root_depot,
+        true,
+        &temp_dir,
+    )?;
+
+    // 4. Post-install housekeeping
+    let _ = fs::remove_file(steam_root.join("appcache").join("appinfo.vdf"));
     if let Some(app_id) = detected_app_id {
         clean_stale_appmanifest(&steam_root, app_id);
         purge_staging_cache_for_app(&steam_root, app_id);
@@ -3248,8 +3488,8 @@ pub fn import_game_files_impl(
         success: true,
         app_id: detected_app_id,
         game_title: detected_game_title,
-        lua_files_copied: lua_copied,
-        manifest_files_copied: manifest_copied,
+        lua_files_copied: tx.lua_count,
+        manifest_files_copied: tx.manifest_count,
         message: success_message,
         details,
     })
@@ -3322,7 +3562,9 @@ pub fn check_game_import_conflicts_impl(
             b.clone()
         } else if let Some(ref p) = input.path {
             let path_obj = Path::new(p);
-            if path_obj.exists() {
+            if path_obj.exists()
+                && fs::metadata(path_obj).map(|m| m.len() <= 200 * 1024 * 1024).unwrap_or(false)
+            {
                 fs::read(path_obj).unwrap_or_default()
             } else {
                 Vec::new()
@@ -3331,7 +3573,7 @@ pub fn check_game_import_conflicts_impl(
             Vec::new()
         };
 
-        if bytes.is_empty() {
+        if bytes.is_empty() || bytes.len() > 200 * 1024 * 1024 {
             continue;
         }
 
@@ -4311,6 +4553,103 @@ mod tests {
         assert_eq!(detect_app_id_from_lua(Path::new("1091500.lua")), Some(1091500));
         assert_eq!(detect_depot_id_from_manifest(Path::new("1091501_123456789.manifest")), Some(1091501));
         assert_eq!(detect_depot_id_from_manifest(Path::new("invalid.manifest")), None);
+
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_detect_lua_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let custom_lua = temp_dir.join("custom_script.lua");
+        fs::write(
+            &custom_lua,
+            "-- comment\naddappid(1174180, 1, \"aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899\")\n",
+        )
+        .unwrap();
+        assert_eq!(detect_app_id_from_lua(&custom_lua), Some(1174180));
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_clean_stale_appmanifest_handles_spaces_and_stale_manifest_purge() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_spaces_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let steam_dir = temp_dir.join("Steam");
+        let steamapps = steam_dir.join("steamapps");
+        let game_dir = steamapps.join("common").join("Black Myth Wukong");
+        let stplugin_dir = steam_dir.join("config").join("stplug-in");
+        let lua_dir = steam_dir.join("config").join("lua");
+        let config_depot = steam_dir.join("config").join("depotcache");
+        let root_depot = steam_dir.join("depotcache");
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::create_dir_all(&stplugin_dir).unwrap();
+        fs::create_dir_all(&lua_dir).unwrap();
+        fs::create_dir_all(&config_depot).unwrap();
+        fs::create_dir_all(&root_depot).unwrap();
+        fs::write(steam_dir.join("steam.exe"), b"dummy").unwrap();
+        fs::write(game_dir.join("b1.exe"), b"game").unwrap();
+
+        // Active download ACF with spaces in installdir must NOT be deleted
+        let acf_path = steamapps.join("appmanifest_2358720.acf");
+        fs::write(
+            &acf_path,
+            "\"AppState\"\n{\n\t\"appid\"\t\"2358720\"\n\t\"StateFlags\"\t\"1026\"\n\t\"installdir\"\t\t\"Black Myth Wukong\"\n}\n",
+        )
+        .unwrap();
+        assert_eq!(clean_stale_appmanifest(&steam_dir, 2358720), 0);
+        assert!(acf_path.is_file());
+
+        // Old manifest for depot 2358721 should be removed when installing newer manifest
+        let old_manifest = config_depot.join("2358721_111111.manifest");
+        let old_root_manifest = root_depot.join("2358721_111111.manifest");
+        let unrelated_manifest = root_depot.join("9999999_111111.manifest");
+        fs::write(&old_manifest, b"old").unwrap();
+        fs::write(&old_root_manifest, b"old").unwrap();
+        fs::write(&unrelated_manifest, b"keep").unwrap();
+
+        let incoming_lua = temp_dir.join("2358720.lua");
+        let incoming_manifest = temp_dir.join("2358721_222222.manifest");
+        fs::write(&incoming_lua, b"addappid(2358720)\n").unwrap();
+        fs::write(&incoming_manifest, b"new").unwrap();
+
+        let candidates = vec![
+            FileCandidate {
+                abs_path: incoming_lua,
+                filename: "2358720.lua".to_string(),
+                extension: "lua".to_string(),
+            },
+            FileCandidate {
+                abs_path: incoming_manifest,
+                filename: "2358721_222222.manifest".to_string(),
+                extension: "manifest".to_string(),
+            },
+        ];
+
+        execute_transactional_install(
+            &candidates,
+            2358720,
+            &steam_dir,
+            &stplugin_dir,
+            &lua_dir,
+            &config_depot,
+            &root_depot,
+            true,
+            &temp_dir,
+        )
+        .unwrap();
+
+        assert!(!old_manifest.exists());
+        assert!(!old_root_manifest.exists());
+        assert!(config_depot.join("2358721_222222.manifest").is_file());
+        assert!(root_depot.join("2358721_222222.manifest").is_file());
+        assert!(unrelated_manifest.is_file());
+
+        // Inline comment hex string must not overwrite/inject key
+        let mut keys = BTreeMap::new();
+        extract_depot_keys_from_lua(
+            "addappid(12345) -- old \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n",
+            &mut keys,
+        );
+        assert!(keys.is_empty());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

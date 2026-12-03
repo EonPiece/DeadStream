@@ -5,13 +5,53 @@ import { DialogShell } from '../components/modals/DialogShell';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 import { imageFileToAvatarDataUrl } from '../lib/avatar';
 
-const SettingRow = ({ title, description, children, last = false }) => (
-  <div className={`group flex min-w-0 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between ${last ? '' : 'border-b border-white/[0.06]'}`}>
-    <div className="min-w-0 flex-1 pr-4">
+const DISCORD_RPC_INPUT_CLASS =
+  'h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 placeholder:text-gray-500';
+
+const DISCORD_RPC_TEXT_FIELDS = [
+  { key: 'homeText', id: 'rpc-home-text', label: 'Home page text', placeholder: 'Browsing Homepage', maxLength: 128 },
+  { key: 'searchText', id: 'rpc-search-text', label: 'Search page text', placeholder: 'Searching Games', maxLength: 128 },
+  { key: 'libraryText', id: 'rpc-library-text', label: 'Library page text', placeholder: 'Browsing Library', maxLength: 128 },
+  { key: 'downloadsText', id: 'rpc-downloads-text', label: 'Downloads page text', placeholder: 'Managing Downloads', maxLength: 128 },
+  { key: 'settingsText', id: 'rpc-settings-text', label: 'Settings page text', placeholder: 'Configuring Settings', maxLength: 128 },
+  { key: 'idleText', id: 'rpc-idle-text', label: 'Idle text (when page status is off)', placeholder: 'In DeadStream', maxLength: 128 },
+  { key: 'browsingStateText', id: 'rpc-browsing-state', label: 'Browsing subtext (optional)', placeholder: 'Optional second line', maxLength: 128 },
+  { key: 'playingPrefix', id: 'rpc-playing-prefix', label: 'Playing prefix', placeholder: 'Playing', maxLength: 32 },
+  { key: 'playingStateText', id: 'rpc-playing-state', label: 'Playing subtext', placeholder: 'In Game', maxLength: 128 },
+  { key: 'largeLogoUrl', id: 'rpc-logo-url', label: 'DeadStream logo image URL', placeholder: 'https://deadstream.gg/logo.png', type: 'url', mono: true },
+];
+
+const RpcTextField = ({ id, label, value, onChange, placeholder, maxLength, type = 'text', mono = false }) => (
+  <div className="flex flex-col gap-1">
+    <label htmlFor={id} className="text-[11px] font-medium text-gray-400">
+      {label}
+    </label>
+    <input
+      id={id}
+      type={type}
+      maxLength={maxLength}
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      spellCheck={mono ? 'false' : undefined}
+      className={`${DISCORD_RPC_INPUT_CLASS}${mono ? ' font-mono' : ''}`}
+    />
+  </div>
+);
+
+const SettingRow = ({ title, description, children, last = false, stacked = false }) => (
+  <div
+    className={`group flex min-w-0 flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] ${
+      stacked ? '' : 'sm:flex-row sm:items-center sm:justify-between'
+    } ${last ? '' : 'border-b border-white/[0.06]'}`}
+  >
+    <div className={`min-w-0 flex-1 ${stacked ? '' : 'pr-4'}`}>
       <h3 className="text-sm font-medium leading-tight text-white">{title}</h3>
       {description && <p className="mt-1 max-w-2xl text-xs leading-normal text-gray-400">{description}</p>}
     </div>
-    <div className="flex w-full min-w-0 items-center justify-end sm:w-auto sm:flex-shrink-0">{children}</div>
+    <div className={`flex w-full min-w-0 ${stacked ? 'flex-col' : 'items-center justify-end sm:w-auto sm:flex-shrink-0'}`}>
+      {children}
+    </div>
   </div>
 );
 
@@ -53,6 +93,11 @@ export const SettingsView = ({
   onClearWebviewCache,
   sidebarInset = false,
   autoUpdater = null,
+  discordRpcSettings = null,
+  discordRpcStatus = null,
+  onUpdateDiscordRpcSettings,
+  onResetDiscordRpcSettings,
+  onReconnectDiscordRpc,
 }) => {
   const pageScrollRef = useRef(null);
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
@@ -567,6 +612,195 @@ export const SettingsView = ({
               </SettingRow>
             </div>
           </section>
+
+          {/* Discord Rich Presence Section */}
+          {discordRpcSettings && (
+            <section aria-labelledby="discord-rpc-heading" className="mb-6">
+              <h2 id="discord-rpc-heading" className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Discord Rich Presence</h2>
+              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                <SettingRow
+                  title="Enable Discord Rich Presence"
+                  description={
+                    discordRpcSettings.enabled
+                      ? (discordRpcStatus?.message || 'Share your DeadStream activity and current game on Discord.')
+                      : 'Discord Rich Presence is currently disabled.'
+                  }
+                >
+                  <div className="flex items-center gap-3">
+                    {discordRpcSettings.enabled && (
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-block h-2 w-2 rounded-full ${
+                            discordRpcStatus?.connected
+                              ? 'bg-emerald-400'
+                              : discordRpcStatus?.clientIdConfigured
+                                ? 'bg-amber-400'
+                                : 'bg-gray-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={onReconnectDiscordRpc}
+                          className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                        >
+                          Reconnect
+                        </button>
+                      </div>
+                    )}
+                    <ToggleSwitch
+                      label="Enable Discord Rich Presence"
+                      checked={Boolean(discordRpcSettings.enabled)}
+                      onChange={(enabled) => onUpdateDiscordRpcSettings?.({ enabled })}
+                    />
+                  </div>
+                </SettingRow>
+
+                <SettingRow
+                  title="Discord Application ID"
+                  description="Application ID from the Discord Developer Portal (named DeadStream) used to connect Rich Presence."
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={discordRpcSettings.clientId || ''}
+                    onChange={(event) => onUpdateDiscordRpcSettings?.({ clientId: event.target.value.replace(/[^\d]/g, '') })}
+                    placeholder="1578037348434837524"
+                    aria-label="Discord Application ID"
+                    spellCheck="false"
+                    className="h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 font-mono text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 placeholder:text-gray-500 sm:w-56"
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show current page"
+                  description="Display what page you are browsing (Homepage, Search, Library, Downloads, or Settings) when not in a game."
+                >
+                  <ToggleSwitch
+                    label="Show current page"
+                    checked={Boolean(discordRpcSettings.showPageStatus)}
+                    onChange={(showPageStatus) => onUpdateDiscordRpcSettings?.({ showPageStatus })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show active game"
+                  description="Display the game title you are currently playing instead of browsing status."
+                >
+                  <ToggleSwitch
+                    label="Show active game"
+                    checked={Boolean(discordRpcSettings.showGameStatus)}
+                    onChange={(showGameStatus) => onUpdateDiscordRpcSettings?.({ showGameStatus })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show game artwork"
+                  description="Use the running game's artwork as the main image on Discord; otherwise show the DeadStream logo."
+                >
+                  <ToggleSwitch
+                    label="Show game artwork"
+                    checked={Boolean(discordRpcSettings.showGameArtwork)}
+                    onChange={(showGameArtwork) => onUpdateDiscordRpcSettings?.({ showGameArtwork })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show DeadStream small badge"
+                  description="Display the smaller DeadStream logo overlay in the corner while playing a game."
+                >
+                  <ToggleSwitch
+                    label="Show DeadStream small badge"
+                    checked={Boolean(discordRpcSettings.showSmallLogo)}
+                    onChange={(showSmallLogo) => onUpdateDiscordRpcSettings?.({ showSmallLogo })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show elapsed timer"
+                  description="Display how long you have been browsing or playing the current game."
+                >
+                  <ToggleSwitch
+                    label="Show elapsed timer"
+                    checked={Boolean(discordRpcSettings.showElapsedTime)}
+                    onChange={(showElapsedTime) => onUpdateDiscordRpcSettings?.({ showElapsedTime })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Show action button"
+                  description="Show a clickable button on your Discord profile (visible to other Discord users)."
+                >
+                  <ToggleSwitch
+                    label="Show action button"
+                    checked={Boolean(discordRpcSettings.showButton)}
+                    onChange={(showButton) => onUpdateDiscordRpcSettings?.({ showButton })}
+                  />
+                </SettingRow>
+
+                <SettingRow
+                  title="Button customization"
+                  description="Customize the button text and destination URL shown on your Discord Rich Presence card."
+                  stacked
+                >
+                  <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+                    <RpcTextField
+                      id="rpc-button-label"
+                      label="Button label"
+                      maxLength={32}
+                      value={discordRpcSettings.buttonLabel}
+                      onChange={(buttonLabel) => onUpdateDiscordRpcSettings?.({ buttonLabel })}
+                      placeholder="Get DeadStream"
+                    />
+                    <RpcTextField
+                      id="rpc-button-url"
+                      label="Button URL"
+                      type="url"
+                      mono
+                      value={discordRpcSettings.buttonUrl}
+                      onChange={(buttonUrl) => onUpdateDiscordRpcSettings?.({ buttonUrl })}
+                      placeholder="https://deadstream.gg"
+                    />
+                  </div>
+                </SettingRow>
+
+                <SettingRow
+                  title="Custom status text & logo"
+                  description="Personalize the messages shown for each page, active games, and the DeadStream image URL."
+                  stacked
+                >
+                  <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+                    {DISCORD_RPC_TEXT_FIELDS.map((field) => (
+                      <RpcTextField
+                        key={field.key}
+                        id={field.id}
+                        label={field.label}
+                        type={field.type}
+                        mono={field.mono}
+                        maxLength={field.maxLength}
+                        value={discordRpcSettings[field.key]}
+                        onChange={(val) => onUpdateDiscordRpcSettings?.({ [field.key]: val })}
+                        placeholder={field.placeholder}
+                      />
+                    ))}
+                  </div>
+                </SettingRow>
+
+                <SettingRow
+                  title="Reset Discord Rich Presence"
+                  description="Restore all Discord Rich Presence toggles, labels, and URLs to their default values."
+                  last
+                >
+                  <button
+                    type="button"
+                    onClick={onResetDiscordRpcSettings}
+                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                  >
+                    Reset defaults
+                  </button>
+                </SettingRow>
+              </div>
+            </section>
+          )}
         </div>
       </div>
       <OverlayScrollbar trackRef={overlayScrollbar.trackRef} thumbRef={overlayScrollbar.thumbRef} onThumbPointerDown={overlayScrollbar.onThumbPointerDown} />

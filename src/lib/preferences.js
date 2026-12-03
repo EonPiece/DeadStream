@@ -194,3 +194,40 @@ export const formatLastPlayed = (timestamp) => {
   if (playedOn.toDateString() === today.toDateString()) return 'Today';
   return playedOn.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
+
+export const DISCORD_RPC_SETTINGS_KEY = 'deadstream:discord-rpc-settings';
+
+export const DEFAULT_DISCORD_RPC_SETTINGS = {
+  enabled: true,
+  clientId: '1578037348434837524',
+  showPageStatus: true,
+  showGameStatus: true,
+  showGameArtwork: true,
+  showSmallLogo: true,
+  showElapsedTime: true,
+  showButton: true,
+  buttonLabel: 'Get DeadStream',
+  buttonUrl: 'https://deadstream.gg',
+  homeText: 'Browsing Homepage',
+  searchText: 'Searching Games',
+  libraryText: 'Browsing Library',
+  downloadsText: 'Managing Downloads',
+  settingsText: 'Configuring Settings',
+  idleText: 'In DeadStream',
+  browsingStateText: '',
+  playingPrefix: 'Playing',
+  playingStateText: 'In Game',
+  largeLogoUrl: 'https://deadstream.gg/logo.png',
+};
+
+export const loadDiscordRpcSettings = () => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(DISCORD_RPC_SETTINGS_KEY) || 'null');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      return { ...DEFAULT_DISCORD_RPC_SETTINGS, ...saved };
+    }
+  } catch {
+    // Fall back to default Discord RPC settings if storage is unavailable or malformed.
+  }
+  return { ...DEFAULT_DISCORD_RPC_SETTINGS };
+};

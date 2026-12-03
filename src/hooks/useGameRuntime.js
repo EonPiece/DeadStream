@@ -157,21 +157,24 @@ export function useGameRuntime({
 
           const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
 
-          // Check if game bypass is already applied
-          let isBypassApplied = false;
-          try {
-            isBypassApplied = await invoke('is_game_bypass_applied', {
+          // Check if game bypass, Online-Fix, or Goldberg emulator is already applied
+          const checkProtectionApplied = (command) =>
+            invoke(command, {
               appId,
               steamFolder,
               customTargetFolder: customPath || null,
-            });
-          } catch {
-            isBypassApplied = false;
-          }
+            })
+              .then(Boolean)
+              .catch(() => false);
+
+          const [isBypassApplied, isOnlineFixApplied] = await Promise.all([
+            checkProtectionApplied('is_game_bypass_applied'),
+            checkProtectionApplied('is_online_fix_applied'),
+          ]);
 
           // If not yet applied, check if a bypass is available via backend API
           let availableBypass = null;
-          if (!isBypassApplied) {
+          if (!isBypassApplied && !isOnlineFixApplied) {
             try {
               const bypassInfo = await invoke('check_game_bypass', { appId });
               if (bypassInfo?.success && Array.isArray(bypassInfo.files) && bypassInfo.files.length > 0) {
@@ -214,35 +217,39 @@ export function useGameRuntime({
             }
           }
 
-          // If no community bypass found and game is not yet bypassed, check if the game has 3rd-party DRM
-          if (!isBypassApplied) {
-            let isGoldbergCompatible = true;
-            try {
-              const drmCheck = await invoke('check_game_drm', {
-                appId,
-                steamFolder,
-                customTargetFolder: customPath || null,
-              });
-              if (drmCheck && drmCheck.hasThirdPartyDrm) {
-                isGoldbergCompatible = false;
-              }
-            } catch {
-              isGoldbergCompatible = true;
-            }
+          // If no community bypass found and neither bypass nor Online-Fix is applied, check if the game has 3rd-party DRM
+          if (!isBypassApplied && !isOnlineFixApplied) {
+            const isGoldbergApplied = await checkProtectionApplied('is_goldberg_applied');
 
-            // Only prompt Goldberg bypass for games compatible with Steam DRM emulation
-            if (isGoldbergCompatible) {
-              const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || {
-                appId,
-                title: `Game ${appId}`,
-              };
-              setPendingBypassGame({
-                appId,
-                game,
-                customPath: customPath || null,
-                bypassType: 'goldberg',
-              });
-              return false;
+            if (!isGoldbergApplied) {
+              let isGoldbergCompatible = true;
+              try {
+                const drmCheck = await invoke('check_game_drm', {
+                  appId,
+                  steamFolder,
+                  customTargetFolder: customPath || null,
+                });
+                if (drmCheck && drmCheck.hasThirdPartyDrm) {
+                  isGoldbergCompatible = false;
+                }
+              } catch {
+                isGoldbergCompatible = true;
+              }
+
+              // Only prompt Goldberg bypass for games compatible with Steam DRM emulation
+              if (isGoldbergCompatible) {
+                const game = libraryCatalogGames.find((item) => Number(item.appId) === appId) || {
+                  appId,
+                  title: `Game ${appId}`,
+                };
+                setPendingBypassGame({
+                  appId,
+                  game,
+                  customPath: customPath || null,
+                  bypassType: 'goldberg',
+                });
+                return false;
+              }
             }
           }
 

@@ -397,7 +397,7 @@ export const ManageGameWindow = ({ game }) => {
     }
   }, [game?.appId, customFolder]);
 
-  const checkOnlineFixState = useCallback(async (preserveMessage = false, verifyLocalOnly = false) => {
+  const checkOnlineFixState = useCallback(async (preserveMessage = false, verifyLocalOnly = false, forceRefresh = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
     setCheckingOnlineFix(true);
     if (!preserveMessage) {
@@ -425,7 +425,7 @@ export const ManageGameWindow = ({ game }) => {
     }
 
     try {
-      const info = await invoke('check_online_fix', { gameTitle }).catch(() => null);
+      const info = await invoke('check_online_fix', { gameTitle, forceRefresh }).catch(() => null);
       if (info) setOnlineFixInfo(info);
     } catch {
       // keep existing state
@@ -1294,7 +1294,7 @@ export const ManageGameWindow = ({ game }) => {
                   >
                     <button
                       type="button"
-                      onClick={() => checkOnlineFixState(false, false)}
+                      onClick={() => checkOnlineFixState(false, false, true)}
                       disabled={checkingOnlineFix || isBusy}
                       title="Refresh Online-Fix status"
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"

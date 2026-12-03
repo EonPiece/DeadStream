@@ -125,6 +125,11 @@ export default function AppShell({
   toggleLibrary,
   toggleMaximize,
   toggleRunning,
+  discordRpcSettings,
+  discordRpcStatus,
+  updateDiscordRpcSettings,
+  resetDiscordRpcSettings,
+  reconnectDiscordRpc,
 }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
@@ -441,6 +446,11 @@ export default function AppShell({
                   onClearArtworkCache={clearArtworkCache}
                   onClearWebviewCache={clearWebviewCache}
                   autoUpdater={autoUpdater}
+                  discordRpcSettings={discordRpcSettings}
+                  discordRpcStatus={discordRpcStatus}
+                  onUpdateDiscordRpcSettings={updateDiscordRpcSettings}
+                  onResetDiscordRpcSettings={resetDiscordRpcSettings}
+                  onReconnectDiscordRpc={reconnectDiscordRpc}
                 />
               </Suspense>
             </div>

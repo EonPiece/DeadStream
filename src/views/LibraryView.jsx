@@ -488,8 +488,11 @@ export const LibraryView = ({
         onClose={() => setIsImportModalOpen(false)}
         steamFolder={customSteamFolder}
         onGameImported={(result) => {
-          onGameImported?.(result);
-          onRefreshSteamLibrary?.();
+          if (onGameImported) {
+            onGameImported(result);
+          } else {
+            onRefreshSteamLibrary?.();
+          }
         }}
       />
     </div>

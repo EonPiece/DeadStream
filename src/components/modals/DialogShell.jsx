@@ -28,7 +28,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
 
   const dialogElement = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={(event) => {
         if (event.target === event.currentTarget && onDismiss) {
           onDismiss();
@@ -41,7 +41,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         onKeyDown={handleKeyDown}
-        className={className || "w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2F3030] p-6 shadow-2xl shadow-black/60 sm:p-8"}
+        className={`my-auto max-h-[calc(100vh-2rem)] overflow-y-auto ${className || "w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2F3030] p-6 shadow-2xl shadow-black/60 sm:p-8"}`}
       >
         {children}
       </section>

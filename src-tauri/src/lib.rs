@@ -8,6 +8,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
+mod discord_rpc;
 mod game_bypasses;
 mod game_runtime;
 mod installer;
@@ -2032,8 +2033,11 @@ async fn install_game_fix_files(
 }
 
 #[tauri::command]
-async fn check_online_fix(game_title: String) -> Result<game_bypasses::OnlineFixInfo, String> {
-    game_bypasses::check_online_fix_impl(game_title).await
+async fn check_online_fix(
+    game_title: String,
+    force_refresh: Option<bool>,
+) -> Result<game_bypasses::OnlineFixInfo, String> {
+    game_bypasses::check_online_fix_with_refresh(game_title, force_refresh.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -2491,11 +2495,12 @@ fn pick_game_executable(default_path: Option<String>) -> Option<String> {
 #[tauri::command]
 fn pick_game_import_files() -> Vec<String> {
     let dialog = rfd::FileDialog::new()
-        .set_title("Select Game Files (.lua, .manifest, .zip)")
-        .add_filter("Game Files (*.lua, *.manifest, *.zip)", &["lua", "manifest", "zip"])
+        .set_title("Select Game Files (.lua, .manifest, .zip, key.vdf)")
+        .add_filter("Game Files (*.lua, *.manifest, *.zip, *.vdf)", &["lua", "manifest", "zip", "vdf"])
         .add_filter("Lua Script (*.lua)", &["lua"])
         .add_filter("Depot Manifest (*.manifest)", &["manifest"])
-        .add_filter("ZIP Archive (*.zip)", &["zip"]);
+        .add_filter("ZIP Archive (*.zip)", &["zip"])
+        .add_filter("Decryption Keys (key.vdf)", &["vdf"]);
     dialog
         .pick_files()
         .unwrap_or_default()
@@ -2509,7 +2514,11 @@ async fn check_game_import_conflicts(
     inputs: Vec<installer::ImportFileInput>,
     steam_folder: Option<String>,
 ) -> Result<installer::ImportConflictInfo, String> {
-    let mut conflict = installer::check_game_import_conflicts_impl(inputs, steam_folder)?;
+    let mut conflict = tauri::async_runtime::spawn_blocking(move || {
+        installer::check_game_import_conflicts_impl(inputs, steam_folder)
+    })
+    .await
+    .map_err(|e| format!("Conflict check task failed: {e}"))??;
     if let Some(app_id) = conflict.app_id {
         if let Ok(titles) = resolve_steam_app_titles(vec![app_id]).await {
             if let Some(name) = titles.get(&app_id) {
@@ -2526,7 +2535,11 @@ async fn import_game_files(
     inputs: Vec<installer::ImportFileInput>,
     steam_folder: Option<String>,
 ) -> Result<installer::ImportGameReceipt, String> {
-    let mut receipt = installer::import_game_files_impl(inputs, steam_folder)?;
+    let mut receipt = tauri::async_runtime::spawn_blocking(move || {
+        installer::import_game_files_impl(inputs, steam_folder)
+    })
+    .await
+    .map_err(|e| format!("Import task failed: {e}"))??;
     if let Some(app_id) = receipt.app_id {
         if let Ok(titles) = resolve_steam_app_titles(vec![app_id]).await {
             if let Some(name) = titles.get(&app_id) {
@@ -2565,6 +2578,34 @@ pub fn run_headless_better_steam_tools_install() {
     });
 }
 
+#[tauri::command]
+async fn update_discord_rpc(
+    state: tauri::State<'_, discord_rpc::DiscordRpcService>,
+    payload: discord_rpc::DiscordRpcPayload,
+) -> Result<discord_rpc::DiscordRpcStatus, String> {
+    let service = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.update_presence(payload))
+        .await
+        .map_err(|e| format!("Discord RPC task failed: {e}"))
+}
+
+#[tauri::command]
+async fn clear_discord_rpc(
+    state: tauri::State<'_, discord_rpc::DiscordRpcService>,
+) -> Result<discord_rpc::DiscordRpcStatus, String> {
+    let service = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.clear())
+        .await
+        .map_err(|e| format!("Discord RPC clear task failed: {e}"))
+}
+
+#[tauri::command]
+fn get_discord_rpc_status(
+    state: tauri::State<'_, discord_rpc::DiscordRpcService>,
+) -> discord_rpc::DiscordRpcStatus {
+    state.status()
+}
+
 pub fn run() {
     #[cfg(target_os = "windows")]
     {
@@ -2578,6 +2619,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
+        .manage(discord_rpc::DiscordRpcService::default())
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             resolve_steam_app_titles,
@@ -2668,11 +2710,17 @@ pub fn run() {
             updater::check_for_updates,
             updater::download_and_apply_update,
             updater::get_app_version,
+            update_discord_rpc,
+            clear_discord_rpc,
+            get_discord_rpc_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadStream");
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
+            app_handle
+                .state::<discord_rpc::DiscordRpcService>()
+                .clear();
             app_handle
                 .state::<aria2_engine::Aria2Service>()
                 .graceful_shutdown();

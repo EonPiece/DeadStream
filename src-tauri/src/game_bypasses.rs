@@ -1024,8 +1024,16 @@ fn resolve_bundled_7zip(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Result<(), String> {
-    validate_archive_listing(executable, archive, destination)?;
-    backup_existing_archive_files(executable, archive, destination);
+    extract_archive_with_tracking(executable, archive, destination).map(|_| ())
+}
+
+fn extract_archive_with_tracking(
+    executable: &Path,
+    archive: &Path,
+    destination: &Path,
+) -> Result<Vec<String>, String> {
+    let archive_files = validate_archive_listing(executable, archive, destination)?;
+    let added_files = backup_existing_archive_files(&archive_files, destination);
 
     let output = run_process(
         Command::new(executable)
@@ -1047,51 +1055,68 @@ fn extract_archive(executable: &Path, archive: &Path, destination: &Path) -> Res
             &output,
         ));
     }
-    Ok(())
+    Ok(added_files)
+}
+
+fn parse_safe_archive_rel_path(entry_path: &str) -> Option<PathBuf> {
+    let normalized = entry_path.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+        || trimmed.chars().any(char::is_control)
+    {
+        return None;
+    }
+
+    let mut rel = PathBuf::new();
+    for segment in trimmed.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." || validate_filename_component(segment).is_err() {
+            return None;
+        }
+        rel.push(segment);
+    }
+
+    if rel.as_os_str().is_empty() {
+        None
+    } else {
+        Some(rel)
+    }
 }
 
 /// Backs up any existing files that would be overwritten by archive extraction to `.deadstream_backup/`
-fn backup_existing_archive_files(executable: &Path, archive: &Path, destination: &Path) {
+/// preserving relative directory structure, and returns newly added archive file paths.
+fn backup_existing_archive_files(
+    archive_files: &[PathBuf],
+    destination: &Path,
+) -> Vec<String> {
     let backup_dir = destination.join(".deadstream_backup");
-    if let Ok(output) = Command::new(executable)
-        .arg("l")
-        .arg("-slt")
-        .arg("-sccUTF-8")
-        .arg("-bd")
-        .arg("-ponline-fix.me")
-        .arg(archive)
-        .stdin(Stdio::null())
-        .output()
-    {
-        if !output.status.success() {
-            return;
-        }
-        let reader = BufReader::new(&output.stdout[..]);
-        for line in reader.lines().flatten() {
-            if let Some(entry_path) = line.strip_prefix("Path = ") {
-                let norm = entry_path.replace('\\', "/");
-                let file_name = Path::new(&norm).file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if file_name.is_empty() {
-                    continue;
+    let mut added_files = Vec::new();
+    for rel_path in archive_files {
+        let existing_file = destination.join(rel_path);
+        if existing_file.is_file() {
+            let backup_dest = backup_dir.join(rel_path);
+            if !backup_dest.exists() {
+                if let Some(parent) = backup_dest.parent() {
+                    let _ = fs::create_dir_all(parent);
                 }
-                let existing_file = destination.join(&norm);
-                if existing_file.is_file() {
-                    let backup_dest = backup_dir.join(file_name);
-                    if !backup_dest.exists() {
-                        let _ = fs::create_dir_all(&backup_dir);
-                        let _ = fs::copy(&existing_file, &backup_dest);
-                    }
-                }
+                let _ = fs::copy(&existing_file, &backup_dest);
             }
+        } else if !existing_file.exists() {
+            added_files.push(rel_path.to_string_lossy().replace('\\', "/"));
         }
     }
+    added_files
 }
 
 fn validate_archive_listing(
     executable: &Path,
     archive: &Path,
     destination: &Path,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     let mut child = Command::new(executable)
         .arg("l")
         .arg("-slt")
@@ -1114,7 +1139,7 @@ fn validate_archive_listing(
         .take()
         .ok_or_else(|| "Could not read 7-Zip inspection errors".to_owned())?;
     let destination = destination.to_path_buf();
-    let listing_reader = thread::spawn(move || validate_listing_stream(stdout, &destination));
+    let listing_reader = thread::spawn(move || validate_listing_stream_collect(stdout, &destination));
     let stderr_reader = thread::spawn(move || read_capped(stderr));
     let status = child
         .wait()
@@ -1134,18 +1159,28 @@ fn validate_archive_listing(
             process_detail(&stderr).unwrap_or_else(|| format!("process exited with {status}"))
         ));
     }
-    listing_result.map(|_| ())
+    listing_result.map(|(_, files)| files)
 }
 
+#[cfg(test)]
 fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usize, String> {
+    validate_listing_stream_collect(reader, destination).map(|(entries, _)| entries)
+}
+
+fn validate_listing_stream_collect<R: Read>(
+    reader: R,
+    destination: &Path,
+) -> Result<(usize, Vec<PathBuf>), String> {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
     let mut saw_first_block = false;
     let mut current_path: Option<String> = None;
     let mut current_is_link = false;
+    let mut current_is_dir = false;
     let mut current_has_type = false;
     let mut current_has_physical_size = false;
     let mut entries = 0usize;
+    let mut file_paths = Vec::new();
     let mut first_error = None;
 
     loop {
@@ -1174,10 +1209,16 @@ fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usi
                             validate_archive_entry(&previous_path, current_is_link, destination)
                                 .err();
                     }
+                    if !current_is_dir {
+                        if let Some(rel) = parse_safe_archive_rel_path(&previous_path) {
+                            file_paths.push(rel);
+                        }
+                    }
                 }
             }
             current_path = Some(path.to_owned());
             current_is_link = false;
+            current_is_dir = false;
             current_has_type = false;
             current_has_physical_size = false;
         } else if current_path.is_some() {
@@ -1186,6 +1227,13 @@ fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usi
             }
             if line.starts_with("Physical Size = ") {
                 current_has_physical_size = true;
+            }
+            if let Some(folder_flag) = line.strip_prefix("Folder = ") {
+                current_is_dir = folder_flag.trim() == "+";
+            } else if let Some(attrs) = line.strip_prefix("Attributes = ") {
+                if attrs.trim().starts_with('D') {
+                    current_is_dir = true;
+                }
             }
             if let Some(target) = line.strip_prefix("Symbolic Link = ") {
                 if !target.trim().is_empty() {
@@ -1212,6 +1260,11 @@ fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usi
             if first_error.is_none() {
                 first_error = validate_archive_entry(&path, current_is_link, destination).err();
             }
+            if !current_is_dir {
+                if let Some(rel) = parse_safe_archive_rel_path(&path) {
+                    file_paths.push(rel);
+                }
+            }
         }
     }
 
@@ -1221,7 +1274,7 @@ fn validate_listing_stream<R: Read>(reader: R, destination: &Path) -> Result<usi
     if let Some(error) = first_error {
         return Err(error);
     }
-    Ok(entries)
+    Ok((entries, file_paths))
 }
 
 fn read_listing_line<R: BufRead>(reader: &mut R, line: &mut Vec<u8>) -> io::Result<(usize, bool)> {
@@ -1436,11 +1489,12 @@ fn process_detail(output: &[u8]) -> Option<String> {
 
 pub const ONLINE_FIX_MARKER_FILE: &str = ".deadstream_onlinefix";
 
-pub fn write_online_fix_marker(
+pub fn write_online_fix_marker_with_files(
     destination: &Path,
     app_id: u32,
     game_title: &str,
     file_name: &str,
+    added_files: &[String],
 ) {
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1450,6 +1504,7 @@ pub fn write_online_fix_marker(
         "appId": app_id,
         "gameTitle": game_title,
         "file": file_name,
+        "addedFiles": added_files,
         "appliedAtSecs": now_secs,
     });
     let serialized = marker_json.to_string();
@@ -1457,22 +1512,16 @@ pub fn write_online_fix_marker(
     let _ = fs::write(destination.join(ONLINE_FIX_MARKER_FILE), &serialized);
 }
 
-pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, String> {
-    let title = game_title.trim();
-    if title.is_empty() {
-        return Err("A valid game title is required to check for an Online-Fix.".to_owned());
-    }
-
-    let base_url = get_backend_api_url();
-    let sanitized_base = base_url.replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
-    let base = sanitized_base.trim().trim_end_matches('/');
+async fn query_online_fix_endpoint(
+    client: &reqwest::Client,
+    base: &str,
+    title: &str,
+) -> Result<OnlineFixInfo, String> {
     let url = if base.ends_with("/api") {
         format!("{base}/fix")
     } else {
         format!("{base}/api/fix")
     };
-
-    let client = crate::installer::shared_http_client();
 
     let mut response_res = client
         .get(&url)
@@ -1515,12 +1564,74 @@ pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, 
         return Err(format!("Online-Fix API returned HTTP {status}"));
     }
 
-    let info = response
+    response
         .json::<OnlineFixInfo>()
         .await
-        .map_err(|e| format!("Failed to parse Online-Fix API response: {e}"))?;
+        .map_err(|e| format!("Failed to parse Online-Fix API response: {e}"))
+}
 
-    Ok(info)
+const ONLINE_FIX_CACHE_TTL: Duration = Duration::from_secs(180);
+
+fn online_fix_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, OnlineFixInfo)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, OnlineFixInfo)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub async fn check_online_fix_impl(game_title: String) -> Result<OnlineFixInfo, String> {
+    check_online_fix_with_refresh(game_title, false).await
+}
+
+pub async fn check_online_fix_with_refresh(
+    game_title: String,
+    force_refresh: bool,
+) -> Result<OnlineFixInfo, String> {
+    let title = game_title.trim();
+    if title.is_empty() {
+        return Err("A valid game title is required to check for an Online-Fix.".to_owned());
+    }
+
+    let base_url = get_backend_api_url();
+    let sanitized_base = base_url.replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
+    let base = sanitized_base.trim().trim_end_matches('/');
+    let cache_key = format!("{}::{}", base, title.to_ascii_lowercase());
+
+    if !force_refresh {
+        if let Ok(mut guard) = online_fix_cache().lock() {
+            if let Some((cached_at, info)) = guard.get(&cache_key) {
+                if cached_at.elapsed() < ONLINE_FIX_CACHE_TTL {
+                    return Ok(info.clone());
+                }
+                guard.remove(&cache_key);
+            }
+        }
+    }
+
+    let client = crate::installer::shared_http_client();
+
+    let primary = query_online_fix_endpoint(&client, base, title).await?;
+    if primary.has_fix {
+        if let Ok(mut guard) = online_fix_cache().lock() {
+            guard.insert(cache_key, (std::time::Instant::now(), primary.clone()));
+        }
+        return Ok(primary);
+    }
+
+    // Fallback for titles ending with punctuation (e.g. "R.E.P.O." -> "R.E.P.O")
+    let trimmed_punct = title.trim_end_matches(|c: char| matches!(c, '.' | '-' | '\'' | ' '));
+    if !trimmed_punct.is_empty() && trimmed_punct != title {
+        if let Ok(fallback) = query_online_fix_endpoint(&client, base, trimmed_punct).await {
+            if fallback.has_fix {
+                if let Ok(mut guard) = online_fix_cache().lock() {
+                    guard.insert(cache_key, (std::time::Instant::now(), fallback.clone()));
+                }
+                return Ok(fallback);
+            }
+        }
+    }
+
+    Ok(primary)
 }
 
 pub fn is_online_fix_applied_sync(
@@ -1589,6 +1700,30 @@ pub fn is_online_fix_applied_sync(
     Ok(false)
 }
 
+fn sanitize_online_fix_archive_name(raw: Option<&str>, game_title: &str) -> Result<String, String> {
+    let candidate = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{}_Repair_Steam.rar", game_title.replace(' ', "_")));
+
+    let cleaned: String = candidate
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim_end_matches(|c| c == '.' || c == ' ')
+        .to_owned();
+
+    validate_filename(&cleaned)?;
+    Ok(cleaned)
+}
+
 pub async fn install_online_fix_impl(
     app: AppHandle,
     app_id: u32,
@@ -1610,9 +1745,7 @@ pub async fn install_online_fix_impl(
     }
 
     let download_url = fix_info.direct_url.unwrap();
-    let file_name = fix_info.raw_file_name.unwrap_or_else(|| {
-        format!("{}_Repair_Steam.rar", game_title.replace(' ', "_"))
-    });
+    let file_name = sanitize_online_fix_archive_name(fix_info.raw_file_name.as_deref(), &game_title)?;
 
     let target_folder_path = match custom_target_folder
         .as_deref()
@@ -1694,18 +1827,21 @@ pub async fn install_online_fix_impl(
     let seven_zip_path = seven_zip.clone();
 
     let extraction = tauri::async_runtime::spawn_blocking(move || {
-        extract_archive(&seven_zip_path, &archive_path_for_extract, &destination_for_extract)
+        extract_archive_with_tracking(&seven_zip_path, &archive_path_for_extract, &destination_for_extract)
     })
     .await
     .map_err(|e| format!("Extraction task failed: {e}"))?;
 
-    if let Err(err) = extraction {
-        let _ = cleanup_guard.cleanup_all();
-        emit_progress(&app, app_id, "error", 1, 1, &file_name, 0, None, 0, &err);
-        return Err(format!("Failed to extract Online-Fix '{file_name}': {err}"));
-    }
+    let added_files = match extraction {
+        Ok(files) => files,
+        Err(err) => {
+            let _ = cleanup_guard.cleanup_all();
+            emit_progress(&app, app_id, "error", 1, 1, &file_name, 0, None, 0, &err);
+            return Err(format!("Failed to extract Online-Fix '{file_name}': {err}"));
+        }
+    };
 
-    write_online_fix_marker(&destination, app_id, &game_title, &file_name);
+    write_online_fix_marker_with_files(&destination, app_id, &game_title, &file_name, &added_files);
 
     let _ = cleanup_guard.cleanup_all();
 
@@ -1733,6 +1869,64 @@ pub async fn install_online_fix_impl(
     })
 }
 
+fn read_online_fix_added_files(target: &Path) -> Vec<String> {
+    for marker_name in [".deadstream_onlinefix.json", ONLINE_FIX_MARKER_FILE] {
+        let marker_path = target.join(marker_name);
+        let Ok(raw) = fs::read_to_string(&marker_path) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if let Some(arr) = parsed.get("addedFiles").and_then(|v| v.as_array()) {
+            return arr
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn restore_backup_directory(backup_root: &Path, current_dir: &Path, target_root: &Path) -> usize {
+    let mut restored = 0usize;
+    let Ok(entries) = fs::read_dir(current_dir) else {
+        return restored;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            restored += restore_backup_directory(backup_root, &path, target_root);
+            continue;
+        }
+        if path.is_file() {
+            if let Ok(rel_path) = path.strip_prefix(backup_root) {
+                let dest_file = target_root.join(rel_path);
+                if let Some(parent) = dest_file.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if fs::copy(&path, &dest_file).is_ok() {
+                    restored += 1;
+                }
+            }
+        }
+    }
+    restored
+}
+
+fn prune_empty_parent_dirs(start_dir: Option<&Path>, stop_at: &Path) {
+    let mut cursor = start_dir;
+    while let Some(dir) = cursor {
+        if dir == stop_at || !dir.starts_with(stop_at) {
+            break;
+        }
+        if fs::remove_dir(dir).is_err() {
+            break;
+        }
+        cursor = dir.parent();
+    }
+}
+
 pub fn remove_online_fix_sync(
     app_id: u32,
     steam_folder: Option<String>,
@@ -1758,22 +1952,13 @@ pub fn remove_online_fix_sync(
 
     let target = fs::canonicalize(&target).unwrap_or(target);
 
-    let backup_dir = target.join(".deadstream_backup");
-    let mut restored = 0;
-    if backup_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&backup_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let file_name = path.file_name().unwrap_or_default();
-                let dest_file = target.join(file_name);
-                if path.is_file() {
-                    if fs::copy(&path, &dest_file).is_ok() {
-                        restored += 1;
-                    }
-                }
+    for rel_str in read_online_fix_added_files(&target) {
+        if let Some(rel_path) = parse_safe_archive_rel_path(&rel_str) {
+            let full_path = target.join(&rel_path);
+            if full_path.is_file() && fs::remove_file(&full_path).is_ok() {
+                prune_empty_parent_dirs(full_path.parent(), &target);
             }
         }
-        let _ = fs::remove_dir_all(&backup_dir);
     }
 
     let files_to_clean = [
@@ -1810,6 +1995,13 @@ pub fn remove_online_fix_sync(
                 }
             }
         }
+    }
+
+    let backup_dir = target.join(".deadstream_backup");
+    let mut restored = 0;
+    if backup_dir.is_dir() {
+        restored = restore_backup_directory(&backup_dir, &backup_dir, &target);
+        let _ = fs::remove_dir_all(&backup_dir);
     }
 
     Ok(format!(
@@ -3160,7 +3352,13 @@ mod tests {
         assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), false);
 
         // 2. Write marker
-        write_online_fix_marker(&temp_dir, 1966720, "Lethal Company", "Lethal_Company_Fix_Repair_Steam.rar");
+        write_online_fix_marker_with_files(
+            &temp_dir,
+            1966720,
+            "Lethal Company",
+            "Lethal_Company_Fix_Repair_Steam.rar",
+            &[],
+        );
 
         // 3. Now marker exists -> returns true
         assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), true);
@@ -3183,9 +3381,60 @@ mod tests {
         fs::write(&dummy_dll, b"dummy dll").unwrap();
         assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str.clone())).unwrap(), true);
 
-        let remove_res2 = remove_online_fix_sync(1966720, None, Some(folder_str.clone()));
-        assert!(remove_res2.is_ok());
-        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(folder_str)).unwrap(), false);
+        let remove_res2 = remove_online_fix_sync(1966720, None, Some(folder_str)).unwrap();
+        assert!(remove_res2.contains("restored 0 original file(s)"));
+        assert_eq!(is_online_fix_applied_sync(1966720, None, Some(temp_dir.to_str().unwrap().to_string())).unwrap(), false);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_online_fix_nested_backup_restore_and_added_file_cleanup() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_of_nested_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let original_plugin_dir = temp_dir.join("REPO_Data").join("Plugins").join("x86_64");
+        fs::create_dir_all(&original_plugin_dir).unwrap();
+        let original_steam_api = original_plugin_dir.join("steam_api64.dll");
+        fs::write(&original_steam_api, b"original-valve-dll").unwrap();
+
+        // Simulate backup + overwrite + newly added nested files
+        let backup_plugin_dir = temp_dir
+            .join(".deadstream_backup")
+            .join("REPO_Data")
+            .join("Plugins")
+            .join("x86_64");
+        fs::create_dir_all(&backup_plugin_dir).unwrap();
+        fs::copy(&original_steam_api, backup_plugin_dir.join("steam_api64.dll")).unwrap();
+        fs::write(&original_steam_api, b"patched-onlinefix-dll").unwrap();
+
+        let custom_dll = temp_dir.join("Custom.dll");
+        let bepinex_dll = temp_dir.join("BepInEx").join("core").join("BepInEx.Preloader.dll");
+        fs::create_dir_all(bepinex_dll.parent().unwrap()).unwrap();
+        fs::write(&custom_dll, b"custom").unwrap();
+        fs::write(&bepinex_dll, b"preloader").unwrap();
+        fs::write(temp_dir.join("OnlineFix64.dll"), b"onlinefix").unwrap();
+
+        write_online_fix_marker_with_files(
+            &temp_dir,
+            3241660,
+            "R.E.P.O.",
+            "REPO_Fix_Repair_Steam_V5_Generic (1).rar",
+            &[
+                "Custom.dll".to_owned(),
+                "BepInEx/core/BepInEx.Preloader.dll".to_owned(),
+            ],
+        );
+
+        let folder_str = temp_dir.to_str().unwrap().to_string();
+        assert!(is_online_fix_applied_sync(3241660, None, Some(folder_str.clone())).unwrap());
+
+        let removed = remove_online_fix_sync(3241660, None, Some(folder_str.clone())).unwrap();
+        assert!(removed.contains("restored 1 original file(s)"));
+        assert!(!is_online_fix_applied_sync(3241660, None, Some(folder_str)).unwrap());
+        assert_eq!(fs::read(&original_steam_api).unwrap(), b"original-valve-dll");
+        assert!(!custom_dll.exists());
+        assert!(!bepinex_dll.exists());
+        assert!(!temp_dir.join("BepInEx").exists());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

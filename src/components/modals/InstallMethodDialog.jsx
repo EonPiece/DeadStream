@@ -670,7 +670,7 @@ export const InstallMethodDialog = ({
       {view === 'confirm' && selectedRelease && (
         <>
           {/* Header Section (Edge-to-edge border) */}
-          <div className="px-8 py-6 border-b border-white/10">
+          <div className="px-6 py-4 border-b border-white/10">
             <h2 id="install-method-title" className="text-xl font-semibold text-white tracking-tight">
               Confirm Download
             </h2>
@@ -678,12 +678,12 @@ export const InstallMethodDialog = ({
           </div>
 
           {/* Content Section */}
-          <div className="p-8 flex flex-col gap-7">
+          <div className="p-6 flex flex-col gap-5">
             {/* Release Info Box */}
-            <div className="border border-white/10 rounded-xl p-5 bg-white/[0.02] flex flex-col gap-3.5">
-              <div className="flex justify-between items-center text-[14px]">
-                <span className="text-gray-400 font-medium">Release:</span>
-                <span className="text-white font-semibold text-right truncate ml-4" title={selectedRelease.title}>
+            <div className="border border-white/10 rounded-xl p-4 bg-white/[0.02] flex flex-col gap-3">
+              <div className="flex justify-between items-start gap-4 text-[14px]">
+                <span className="text-gray-400 font-medium shrink-0">Release:</span>
+                <span className="text-white font-semibold text-right break-words min-w-0" title={selectedRelease.title}>
                   {selectedRelease.title}
                 </span>
               </div>

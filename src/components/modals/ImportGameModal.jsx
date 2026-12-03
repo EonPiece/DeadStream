@@ -57,12 +57,6 @@ export const ImportGameModal = ({
   const lastDropTimeRef = useRef(0);
   const mountedTimeRef = useRef(0);
 
-  useEffect(() => {
-    if (open) {
-      mountedTimeRef.current = Date.now();
-    }
-  }, [open]);
-
   const resetState = useCallback(() => {
     setSelectedFiles([]);
     setIsDragging(false);
@@ -71,6 +65,14 @@ export const ImportGameModal = ({
     setSuccessReceipt(null);
     setPendingConflict(null);
   }, []);
+
+  useEffect(() => {
+    if (open) {
+      mountedTimeRef.current = Date.now();
+    } else {
+      resetState();
+    }
+  }, [open, resetState]);
 
   const handleClose = () => {
     if (isImporting) return;
@@ -362,7 +364,7 @@ export const ImportGameModal = ({
             </div>
 
             {Array.isArray(successReceipt.details) && successReceipt.details.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5 pt-2">
+              <div className="mt-2.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-1 pt-2">
                 {successReceipt.details.map((detail, idx) => (
                   <span
                     key={idx}
@@ -391,7 +393,7 @@ export const ImportGameModal = ({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".lua,.manifest,.zip"
+                accept=".lua,.manifest,.zip,.vdf"
                 onChange={handleHtmlFileInput}
                 className="hidden"
               />
