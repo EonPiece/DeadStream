@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 
@@ -437,6 +438,84 @@ fn connect_and_handshake(client_id: &str) -> Result<IpcStream, String> {
     Ok(stream)
 }
 
+fn game_logo_cache() -> &'static Mutex<HashMap<u32, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<u32, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn build_steam_icon_url(app_id: u32, icon_hash: &str, full_size: bool) -> Option<String> {
+    let trimmed = icon_hash.trim();
+    if app_id == 0 || trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let suffix = if full_size { "_full" } else { "" };
+    Some(format!(
+        "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{app_id}/{trimmed}{suffix}.jpg"
+    ))
+}
+
+pub async fn resolve_discord_game_logo_impl(app_id: u32) -> Result<Option<String>, String> {
+    if app_id == 0 {
+        return Ok(None);
+    }
+
+    if let Ok(guard) = game_logo_cache().lock() {
+        if let Some(cached) = guard.get(&app_id) {
+            return Ok(Some(cached.clone()));
+        }
+    }
+
+    let client = crate::installer::shared_http_client();
+    let info_url = format!("https://api.steamcmd.net/v1/info/{app_id}");
+    let mut small_icon_fallback: Option<String> = None;
+
+    if let Ok(resp) = client.get(&info_url).send().await {
+        if resp.status().is_success() {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                let app_key = app_id.to_string();
+                let icon_hash = json
+                    .get("data")
+                    .and_then(|d| d.get(&app_key))
+                    .and_then(|a| a.get("common"))
+                    .and_then(|c| c.get("icon"))
+                    .and_then(|v| v.as_str());
+
+                if let Some(full_url) = icon_hash.and_then(|h| build_steam_icon_url(app_id, h, true)) {
+                    if let Ok(head_res) = client.head(&full_url).send().await {
+                        if head_res.status().is_success() {
+                            if let Ok(mut guard) = game_logo_cache().lock() {
+                                guard.insert(app_id, full_url.clone());
+                            }
+                            return Ok(Some(full_url));
+                        }
+                    }
+                }
+                small_icon_fallback = icon_hash.and_then(|h| build_steam_icon_url(app_id, h, false));
+            }
+        }
+    }
+
+    // Fallback to Steam transparent game title logo if _full icon is unavailable
+    let logo_url = format!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/logo.png");
+    if let Ok(head_res) = client.head(&logo_url).send().await {
+        if head_res.status().is_success() {
+            if let Ok(mut guard) = game_logo_cache().lock() {
+                guard.insert(app_id, logo_url.clone());
+            }
+            return Ok(Some(logo_url));
+        }
+    }
+
+    if let Some(small_url) = small_icon_fallback {
+        if let Ok(mut guard) = game_logo_cache().lock() {
+            guard.insert(app_id, small_url.clone());
+        }
+        return Ok(Some(small_url));
+    }
+
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +570,20 @@ mod tests {
         assert_eq!(buttons.len(), 1);
         assert_eq!(buttons[0]["label"], "Get DeadStream");
         assert_eq!(buttons[0]["url"], "https://deadstream.gg");
+    }
+
+    #[test]
+    fn test_build_steam_icon_url_validation() {
+        assert_eq!(
+            build_steam_icon_url(3164500, "3d9f9ed56cb6e1ba995883207290c39674e9c411", true),
+            Some("https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/3164500/3d9f9ed56cb6e1ba995883207290c39674e9c411_full.jpg".to_owned())
+        );
+        assert_eq!(
+            build_steam_icon_url(3164500, "3d9f9ed56cb6e1ba995883207290c39674e9c411", false),
+            Some("https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/3164500/3d9f9ed56cb6e1ba995883207290c39674e9c411.jpg".to_owned())
+        );
+        assert_eq!(build_steam_icon_url(0, "abc123", true), None);
+        assert_eq!(build_steam_icon_url(3164500, "../evil", true), None);
+        assert_eq!(build_steam_icon_url(3164500, "", true), None);
     }
 }

@@ -502,15 +502,21 @@ export function useSteamManagement({
     }
   }, []);
 
-  const handleReinstallBetterSteamTools = useCallback(async (customZipUrl = null) => {
+  const handleReinstallBetterSteamTools = useCallback(async (optionsOrZipUrl = null) => {
     if (!window.__TAURI_INTERNALS__) {
       throw new Error('BetterSteamTools installation is only available in the desktop app.');
     }
+    const opts =
+      typeof optionsOrZipUrl === 'string'
+        ? { zipUrl: optionsOrZipUrl }
+        : (optionsOrZipUrl && typeof optionsOrZipUrl === 'object' ? optionsOrZipUrl : {});
     const effectiveFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
     return await invoke('install_better_steam_tools', {
       steamFolder: effectiveFolder,
-      zipUrl: customZipUrl || null,
-      expectedSha256: null,
+      zipUrl: opts.zipUrl || null,
+      expectedSha256: opts.expectedSha256 || null,
+      version: opts.version || null,
+      remoteZipSha: opts.remoteZipSha || null,
     });
   }, [customSteamFolder, steamSnapshot]);
 

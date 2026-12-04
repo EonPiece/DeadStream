@@ -93,6 +93,7 @@ export const SettingsView = ({
   onClearWebviewCache,
   sidebarInset = false,
   autoUpdater = null,
+  betterSteamToolsUpdater = null,
   discordRpcSettings = null,
   discordRpcStatus = null,
   onUpdateDiscordRpcSettings,
@@ -130,16 +131,30 @@ export const SettingsView = ({
     }
   };
 
+  const bstStatus = betterSteamToolsUpdater?.bstStatus || null;
+  const bstNeedsInstall = Boolean(bstStatus?.needsInstall);
+  const bstUpdateAvailable = Boolean(bstStatus?.updateAvailable);
+
   const handleReinstallTools = async () => {
-    if (toolsActionState) return;
+    if (toolsActionState || betterSteamToolsUpdater?.applying) return;
     setToolsActionState('reinstalling');
     setToolsMessage(null);
     try {
-      const receipt = await onReinstallBetterSteamTools?.();
+      const receipt = await onReinstallBetterSteamTools?.(
+        bstStatus?.downloadUrl
+          ? {
+              zipUrl: bstStatus.downloadUrl,
+              expectedSha256: bstStatus.archiveSha256 || null,
+              version: bstStatus.latestVersion || null,
+              remoteZipSha: bstStatus.remoteZipSha || null,
+            }
+          : null
+      );
       setToolsMessage({
         isError: false,
         text: receipt?.message || 'BetterSteamTools installed successfully.',
       });
+      await betterSteamToolsUpdater?.refreshBstStatus?.();
       onRefreshSteamLibrary?.();
     } catch (error) {
       setToolsMessage({
@@ -501,20 +516,51 @@ export const SettingsView = ({
                 description="Installs or reinstalls BetterSteamTools integration into your Steam directory. Closes Steam, clears download cache, cleans conflicting DLLs, and deploys the latest tools."
               >
                 <div className="flex flex-col items-end gap-1.5 sm:w-auto">
-                  <button
-                    type="button"
-                    disabled={Boolean(toolsActionState)}
-                    onClick={handleReinstallTools}
-                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
-                  >
-                    {toolsActionState === 'reinstalling' ? 'Reinstalling…' : 'Reinstall'}
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-3">
+                    {bstStatus?.steamFound && (
+                      <span className="text-xs text-gray-400">
+                        {bstUpdateAvailable
+                          ? `Update available: ${bstStatus.latestVersion || 'latest'}${bstStatus.currentVersion ? ` (installed: ${bstStatus.currentVersion})` : ''}`
+                          : bstNeedsInstall
+                            ? 'Not installed'
+                            : bstStatus.isInstalled
+                              ? `Installed${bstStatus.currentVersion ? `: ${bstStatus.currentVersion}` : ''}${bstStatus.isManualInstall ? ' · manual' : ''}`
+                              : null}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={Boolean(toolsActionState) || Boolean(betterSteamToolsUpdater?.applying)}
+                      onClick={handleReinstallTools}
+                      className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {toolsActionState === 'reinstalling' || betterSteamToolsUpdater?.applying
+                        ? (bstNeedsInstall ? 'Installing…' : bstUpdateAvailable ? 'Updating…' : 'Reinstalling…')
+                        : (bstNeedsInstall ? 'Install' : bstUpdateAvailable ? 'Update' : 'Reinstall')}
+                    </button>
+                  </div>
                   {toolsMessage && (
                     <p role="status" className={`text-xs ${toolsMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
                       {toolsMessage.text}
                     </p>
                   )}
+                  {!toolsMessage && betterSteamToolsUpdater?.autoUpdatedNotice && (
+                    <p role="status" className="text-xs text-emerald-400">
+                      {betterSteamToolsUpdater.autoUpdatedNotice}
+                    </p>
+                  )}
                 </div>
+              </SettingRow>
+
+              <SettingRow
+                title="Auto-update BetterSteamTools"
+                description="Automatically update BetterSteamTools at startup when an existing installation is outdated and no games are running."
+              >
+                <ToggleSwitch
+                  label="Auto-update BetterSteamTools"
+                  checked={Boolean(betterSteamToolsUpdater?.autoUpdateEnabled)}
+                  onChange={(enabled) => betterSteamToolsUpdater?.setAutoUpdateEnabled?.(enabled)}
+                />
               </SettingRow>
 
               <SettingRow
@@ -694,11 +740,11 @@ export const SettingsView = ({
                 </SettingRow>
 
                 <SettingRow
-                  title="Show game artwork"
-                  description="Use the running game's artwork as the main image on Discord; otherwise show the DeadStream logo."
+                  title="Show game logo"
+                  description="Use the running game's logo icon as the main image on Discord; otherwise show the DeadStream logo."
                 >
                   <ToggleSwitch
-                    label="Show game artwork"
+                    label="Show game logo"
                     checked={Boolean(discordRpcSettings.showGameArtwork)}
                     onChange={(showGameArtwork) => onUpdateDiscordRpcSettings?.({ showGameArtwork })}
                   />

@@ -329,7 +329,7 @@ pub fn running_game_ids_sync(
         if !candidate_list.is_empty() {
             let running_paths = windows_process::get_all_running_processes_paths();
             for candidate in candidate_list {
-                if candidate.app_id == 0 || running.contains(&candidate.app_id) {
+                if crate::is_ignored_steam_app_id(candidate.app_id) || running.contains(&candidate.app_id) {
                     continue;
                 }
                 let game_dir = match candidate.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -399,7 +399,7 @@ pub fn running_game_ids_sync(
 pub fn installed_game_ids_sync(app_ids: Vec<u32>, steam_folder: Option<String>) -> Vec<u32> {
     let mut installed = app_ids
         .into_iter()
-        .filter(|app_id| *app_id > 0)
+        .filter(|app_id| !crate::is_ignored_steam_app_id(*app_id))
         .filter(|app_id| installed_game_directory(*app_id, steam_folder.clone()).is_ok())
         .collect::<Vec<_>>();
     installed.sort_unstable();

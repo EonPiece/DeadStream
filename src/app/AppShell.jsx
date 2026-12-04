@@ -13,6 +13,7 @@ import { ApiOfflineDialog } from '../components/modals/ApiOfflineDialog';
 import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialog';
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
 import { UpdateDialog } from '../components/modals/UpdateDialog';
+import { BetterSteamToolsDialog } from '../components/modals/BetterSteamToolsDialog';
 
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
@@ -29,6 +30,7 @@ export default function AppShell({
   appRootRef,
   autoRotate,
   autoUpdater = null,
+  betterSteamToolsUpdater = null,
   backendApiUrl,
   canGoBack = false,
   canGoForward = false,
@@ -446,6 +448,7 @@ export default function AppShell({
                   onClearArtworkCache={clearArtworkCache}
                   onClearWebviewCache={clearWebviewCache}
                   autoUpdater={autoUpdater}
+                  betterSteamToolsUpdater={betterSteamToolsUpdater}
                   discordRpcSettings={discordRpcSettings}
                   discordRpcStatus={discordRpcStatus}
                   onUpdateDiscordRpcSettings={updateDiscordRpcSettings}
@@ -503,6 +506,17 @@ export default function AppShell({
           errorMessage={autoUpdater?.errorMessage}
           onApplyUpdate={autoUpdater?.applyUpdate}
           onDismiss={() => autoUpdater?.setShowUpdateDialog(false)}
+        />
+
+        <BetterSteamToolsDialog
+          open={Boolean(betterSteamToolsUpdater?.dialogOpen)}
+          mode={betterSteamToolsUpdater?.dialogMode || 'update'}
+          bstStatus={betterSteamToolsUpdater?.bstStatus}
+          applying={Boolean(betterSteamToolsUpdater?.applying)}
+          errorMessage={betterSteamToolsUpdater?.applyError}
+          autoUpdateEnabled={Boolean(betterSteamToolsUpdater?.autoUpdateEnabled)}
+          onConfirm={betterSteamToolsUpdater?.applyBstUpdate}
+          onDismiss={betterSteamToolsUpdater?.dismissDialog}
         />
 
         {/* In-app Window Controls */}

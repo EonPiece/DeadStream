@@ -7,23 +7,62 @@ import {
 } from '../lib/preferences';
 import { setStorageItem } from '../lib/storage';
 
-const getCachedSteamArtworkUrl = (appId) => {
-  if (!appId) return null;
+const RPC_GAME_ICON_CACHE_KEY = 'deadstream:discord-rpc-game-icons:v3';
+const RPC_GAME_ICON_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const RPC_GAME_ICON_MISS_TTL_MS = 10 * 60 * 1000;
+const RPC_GAME_ICON_CACHE_LIMIT = 200;
+
+const readCachedGameIcons = () => {
   try {
-    const cache = JSON.parse(window.localStorage.getItem('deadstream:steam-artwork-links:v2') || '{}');
-    const entry = cache?.[appId] || cache?.[String(appId)];
-    if (entry && typeof entry === 'object') {
-      if (typeof entry.headerUrl === 'string' && /^https?:\/\//i.test(entry.headerUrl)) {
-        return entry.headerUrl;
-      }
-      if (typeof entry.coverUrl === 'string' && /^https?:\/\//i.test(entry.coverUrl)) {
-        return entry.coverUrl;
-      }
-    }
+    window.localStorage.removeItem('deadstream:discord-rpc-game-icons:v1');
+    window.localStorage.removeItem('deadstream:discord-rpc-game-icons:v2');
+    const raw = JSON.parse(window.localStorage.getItem(RPC_GAME_ICON_CACHE_KEY) || '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const now = Date.now();
+    return Object.fromEntries(
+      Object.entries(raw)
+        .filter(([, entry]) => entry && typeof entry === 'object' && Number(entry.expiresAt) > now)
+        .slice(0, RPC_GAME_ICON_CACHE_LIMIT),
+    );
   } catch {
-    // Ignore storage read errors and fall back to Steam CDN URL.
+    return {};
   }
-  return `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
+};
+
+const getCachedGameIconEntry = (appId) => {
+  if (!appId) return null;
+  const cache = readCachedGameIcons();
+  return cache[appId] || cache[String(appId)] || null;
+};
+
+const writeCachedGameIconEntry = (appId, iconUrl) => {
+  if (!appId) return;
+  try {
+    const next = readCachedGameIcons();
+    const now = Date.now();
+    next[String(appId)] = {
+      iconUrl: typeof iconUrl === 'string' && /^https?:\/\//i.test(iconUrl) ? iconUrl : null,
+      cachedAt: now,
+      expiresAt: now + (iconUrl ? RPC_GAME_ICON_TTL_MS : RPC_GAME_ICON_MISS_TTL_MS),
+    };
+    const trimmed = Object.fromEntries(
+      Object.entries(next)
+        .sort(([, a], [, b]) => Number(b?.cachedAt) - Number(a?.cachedAt))
+        .slice(0, RPC_GAME_ICON_CACHE_LIMIT),
+    );
+    window.localStorage.setItem(RPC_GAME_ICON_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota/availability errors.
+  }
+};
+
+const resolveGameLogoFromSteam = async (appId) => {
+  try {
+    const url = await invoke('resolve_discord_game_logo', { appId: Number(appId) });
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+  } catch {
+    return null;
+  }
 };
 
 const resolveBrowsingDetails = (activeTab, settings) => {
@@ -54,6 +93,7 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
     message: 'Discord Rich Presence idle.',
   });
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [resolvedGameLogo, setResolvedGameLogo] = useState({ appId: null, url: null });
 
   const sessionStartRef = useRef(Math.floor(Date.now() / 1000));
   const activeGameStartRef = useRef({ appId: null, startedAt: null });
@@ -98,6 +138,33 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
     }
   }, [activeRunningGame?.appId]);
 
+  useEffect(() => {
+    const appId = activeRunningGame?.appId ?? null;
+    if (!appId || !settings.enabled || !settings.showGameStatus || !settings.showGameArtwork) {
+      setResolvedGameLogo((current) => (current.appId === null && current.url === null ? current : { appId: null, url: null }));
+      return undefined;
+    }
+
+    const cached = getCachedGameIconEntry(appId);
+    if (cached) {
+      setResolvedGameLogo({ appId, url: cached.iconUrl || null });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setResolvedGameLogo({ appId, url: null });
+
+    resolveGameLogoFromSteam(appId).then((iconUrl) => {
+      if (cancelled) return;
+      writeCachedGameIconEntry(appId, iconUrl);
+      setResolvedGameLogo({ appId, url: iconUrl });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRunningGame?.appId, settings.enabled, settings.showGameStatus, settings.showGameArtwork]);
+
   const buildPayload = useCallback(() => {
     const deadstreamLogo = settings.largeLogoUrl?.trim() || 'https://deadstream.gg/logo.png';
     const buttons = [];
@@ -111,8 +178,10 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
 
     if (activeRunningGame && settings.showGameStatus) {
       const prefix = settings.playingPrefix?.trim() || 'Playing';
-      const gameArt = settings.showGameArtwork
-        ? getCachedSteamArtworkUrl(activeRunningGame.appId)
+      const cachedIcon = getCachedGameIconEntry(activeRunningGame.appId)?.iconUrl || null;
+      const activeIcon = resolvedGameLogo.appId === activeRunningGame.appId ? resolvedGameLogo.url : null;
+      const gameLogo = settings.showGameArtwork
+        ? (activeIcon || cachedIcon || deadstreamLogo)
         : deadstreamLogo;
       const startTimestamp = settings.showElapsedTime
         ? activeGameStartRef.current.startedAt || sessionStartRef.current
@@ -123,7 +192,7 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
         details: `${prefix} ${activeRunningGame.title}`,
         state: settings.playingStateText?.trim() || null,
         startTimestamp,
-        largeImage: gameArt || deadstreamLogo,
+        largeImage: gameLogo,
         largeText: activeRunningGame.title,
         smallImage: settings.showSmallLogo ? deadstreamLogo : null,
         smallText: settings.showSmallLogo ? 'DeadStream' : null,
@@ -142,7 +211,7 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
       smallText: null,
       buttons,
     };
-  }, [activeTab, activeRunningGame, settings]);
+  }, [activeTab, activeRunningGame, resolvedGameLogo, settings]);
 
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;

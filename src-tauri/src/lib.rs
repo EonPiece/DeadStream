@@ -309,6 +309,13 @@ fn read_text(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+pub(crate) const SPACEWAR_APP_ID: u32 = 480;
+pub(crate) const STEAMWORKS_REDIST_APP_ID: u32 = 228980;
+
+pub(crate) fn is_ignored_steam_app_id(app_id: u32) -> bool {
+    app_id == 0 || app_id == SPACEWAR_APP_ID || app_id == STEAMWORKS_REDIST_APP_ID
+}
+
 fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>, BTreeMap<u32, String>) {
     let config = steam_root.join("config");
     let folders = [config.join("lua"), config.join("stplug-in")];
@@ -339,7 +346,7 @@ fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>, BTreeMap<u32, String>) {
                 .and_then(|stem| stem.to_str())
                 .and_then(|stem| stem.split('_').next())
                 .and_then(|id_str| id_str.parse::<u32>().ok())
-                .filter(|app_id| *app_id > 0)
+                .filter(|app_id| !is_ignored_steam_app_id(*app_id))
             else {
                 continue;
             };
@@ -400,7 +407,7 @@ fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>, BTreeMap<u32, Str
                 .strip_prefix("appmanifest_")
                 .and_then(|filename| filename.strip_suffix(".acf"))
                 .and_then(|app_id| app_id.parse::<u32>().ok())
-                .filter(|app_id| *app_id > 0)
+                .filter(|app_id| !is_ignored_steam_app_id(*app_id))
             else {
                 continue;
             };
@@ -443,7 +450,11 @@ fn libraryfolder_app_ids(steam_root: &Path) -> Vec<u32> {
             continue;
         };
         if let Some(apps) = child_object(folder, "apps") {
-            app_ids.extend(apps.iter().filter_map(|(app_id, _)| app_id.parse::<u32>().ok()).filter(|app_id| *app_id > 0));
+            app_ids.extend(
+                apps.iter()
+                    .filter_map(|(app_id, _)| app_id.parse::<u32>().ok())
+                    .filter(|app_id| !is_ignored_steam_app_id(*app_id)),
+            );
         }
     }
     app_ids.into_iter().collect()
@@ -513,6 +524,9 @@ fn game_stats(local_config: Option<&Path>) -> Vec<SteamAppStats> {
         .iter()
         .filter_map(|(app_id, value)| {
             let app_id = app_id.parse::<u32>().ok()?;
+            if is_ignored_steam_app_id(app_id) {
+                return None;
+            }
             let app = object(value)?;
             let last_played_at = scalar(app, "LastPlayed")
                 .and_then(|value| value.parse::<u64>().ok())
@@ -2257,8 +2271,25 @@ async fn install_better_steam_tools(
     steam_folder: Option<String>,
     zip_url: Option<String>,
     expected_sha256: Option<String>,
+    version: Option<String>,
+    remote_zip_sha: Option<String>,
 ) -> Result<installer::BetterSteamToolsReceipt, String> {
-    installer::install_better_steam_tools_impl(steam_folder, zip_url, expected_sha256).await
+    installer::install_better_steam_tools_with_metadata_impl(
+        steam_folder,
+        zip_url,
+        expected_sha256,
+        version,
+        remote_zip_sha,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn check_better_steam_tools_status(
+    steam_folder: Option<String>,
+    backend_url: Option<String>,
+) -> Result<installer::BetterSteamToolsStatus, String> {
+    installer::check_better_steam_tools_status_impl(steam_folder, backend_url).await
 }
 
 #[tauri::command]
@@ -2606,6 +2637,11 @@ fn get_discord_rpc_status(
     state.status()
 }
 
+#[tauri::command]
+async fn resolve_discord_game_logo(app_id: u32) -> Result<Option<String>, String> {
+    discord_rpc::resolve_discord_game_logo_impl(app_id).await
+}
+
 pub fn run() {
     #[cfg(target_os = "windows")]
     {
@@ -2631,6 +2667,7 @@ pub fn run() {
             repair_steam_download_cache,
             clear_steam_download_cache,
             install_better_steam_tools,
+            check_better_steam_tools_status,
             get_better_steam_tools_url,
             set_better_steam_tools_url,
             check_game_bypass,
@@ -2713,6 +2750,7 @@ pub fn run() {
             update_discord_rpc,
             clear_discord_rpc,
             get_discord_rpc_status,
+            resolve_discord_game_logo,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadStream");
@@ -2863,5 +2901,58 @@ mod tests {
             let titles = resolve_steam_app_titles(Vec::new()).await.unwrap();
             assert!(titles.is_empty());
         });
+    }
+
+    #[test]
+    fn test_scan_filters_out_spacewar_480() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_filter_480_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        let steamapps = temp_dir.join("steamapps");
+        let common_spacewar = steamapps.join("common").join("Spacewar");
+        let common_real = steamapps.join("common").join("Schedule I");
+        let config_lua = temp_dir.join("config").join("lua");
+        let userdata_cfg = temp_dir.join("userdata").join("12345").join("config");
+
+        fs::create_dir_all(&common_spacewar).unwrap();
+        fs::create_dir_all(&common_real).unwrap();
+        fs::create_dir_all(&config_lua).unwrap();
+        fs::create_dir_all(&userdata_cfg).unwrap();
+
+        fs::write(config_lua.join("480.lua"), b"addappid(480)\n").unwrap();
+        fs::write(config_lua.join("228980.lua"), b"addappid(228980)\n").unwrap();
+        fs::write(config_lua.join("3164500.lua"), b"addappid(3164500)\n").unwrap();
+        fs::write(
+            steamapps.join("appmanifest_480.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\"480\"\n\t\"name\"\t\"Spacewar\"\n\t\"installdir\"\t\"Spacewar\"\n}\n",
+        ).unwrap();
+        fs::write(
+            steamapps.join("appmanifest_228980.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\"228980\"\n\t\"name\"\t\"Steamworks Common Redistributables\"\n\t\"installdir\"\t\"Steamworks Shared\"\n}\n",
+        ).unwrap();
+        fs::write(
+            steamapps.join("appmanifest_3164500.acf"),
+            "\"AppState\"\n{\n\t\"appid\"\t\"3164500\"\n\t\"name\"\t\"Schedule I\"\n\t\"installdir\"\t\"Schedule I\"\n}\n",
+        ).unwrap();
+
+        let localconfig_vdf = userdata_cfg.join("localconfig.vdf");
+        fs::write(
+            &localconfig_vdf,
+            "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"Apps\"\n\t\t\t\t{\n\t\t\t\t\t\"480\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\"1796400000\"\n\t\t\t\t\t\t\"Playtime\"\t\"120\"\n\t\t\t\t\t}\n\t\t\t\t\t\"228980\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\"1796400050\"\n\t\t\t\t\t\t\"Playtime\"\t\"5\"\n\t\t\t\t\t}\n\t\t\t\t\t\"3164500\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LastPlayed\"\t\"1796400100\"\n\t\t\t\t\t\t\"Playtime\"\t\"60\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n",
+        ).unwrap();
+
+        let (_, lua_ids, _) = lua_app_ids(&temp_dir);
+        assert_eq!(lua_ids, vec![3164500]);
+
+        let (manifest_ids, installed_ids, names) = manifest_app_ids(&[temp_dir.clone()]);
+        assert_eq!(manifest_ids, vec![3164500]);
+        assert_eq!(installed_ids, vec![3164500]);
+        assert!(!names.contains_key(&480));
+        assert!(!names.contains_key(&228980));
+
+        let stats = game_stats(Some(&localconfig_vdf));
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].app_id, 3164500);
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

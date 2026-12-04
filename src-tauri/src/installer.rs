@@ -99,6 +99,37 @@ pub struct BetterSteamToolsReceipt {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BetterSteamToolsMarker {
+    pub version: Option<String>,
+    pub remote_zip_sha: Option<String>,
+    pub archive_sha256: Option<String>,
+    pub open_steam_tool_sha256: Option<String>,
+    pub dwmapi_sha256: Option<String>,
+    pub xinput_sha256: Option<String>,
+    pub installed_at_secs: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BetterSteamToolsStatus {
+    pub steam_found: bool,
+    pub is_installed: bool,
+    pub needs_install: bool,
+    pub update_available: bool,
+    pub is_manual_install: bool,
+    pub current_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub release_name: Option<String>,
+    pub commit_message: Option<String>,
+    pub remote_zip_sha: Option<String>,
+    pub archive_sha256: Option<String>,
+    pub size: Option<u64>,
+    pub download_url: Option<String>,
+    pub remote_reachable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ClearSteamDownloadCacheReceipt {
     pub success: bool,
     pub items_cleared: usize,
@@ -2409,10 +2440,259 @@ fn copy_dir_all_with_rollback(
     Ok(files_copied)
 }
 
+const BETTER_STEAM_TOOLS_MARKER_FILE: &str = ".deadstream_bettersteamtools.json";
+
+fn better_steam_tools_marker_path(steam_root: &Path) -> PathBuf {
+    steam_root.join("config").join(BETTER_STEAM_TOOLS_MARKER_FILE)
+}
+
+fn read_better_steam_tools_marker(steam_root: &Path) -> Option<BetterSteamToolsMarker> {
+    let raw = fs::read_to_string(better_steam_tools_marker_path(steam_root)).ok()?;
+    serde_json::from_str::<BetterSteamToolsMarker>(&raw).ok()
+}
+
+fn write_better_steam_tools_marker(steam_root: &Path, marker: &BetterSteamToolsMarker) {
+    let config_dir = steam_root.join("config");
+    if fs::create_dir_all(&config_dir).is_err() {
+        return;
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(marker) {
+        let _ = fs::write(better_steam_tools_marker_path(steam_root), serialized);
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteBetterSteamToolsLatest {
+    #[serde(default)]
+    success: bool,
+    version: Option<String>,
+    release_name: Option<String>,
+    zip_sha: Option<String>,
+    archive_sha256: Option<String>,
+    size: Option<u64>,
+    commit_message: Option<String>,
+    #[serde(default)]
+    dll_hashes: HashMap<String, String>,
+}
+
+fn hashes_match(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(a), Some(b)) => {
+            let a = a.trim();
+            let b = b.trim();
+            !a.is_empty() && a.eq_ignore_ascii_case(b)
+        }
+        _ => false,
+    }
+}
+
+fn evaluate_better_steam_tools_status(
+    steam_root: &Path,
+    remote: Option<(&RemoteBetterSteamToolsLatest, &str)>,
+) -> BetterSteamToolsStatus {
+    let ost_path = steam_root.join("OpenSteamTool.dll");
+    let dwm_path = steam_root.join("dwmapi.dll");
+    let xinput_path = steam_root.join("xinput1_4.dll");
+
+    let has_ost = ost_path.is_file();
+    let has_dwm = dwm_path.is_file();
+    let has_xinput = xinput_path.is_file();
+    let has_loader = has_dwm || has_xinput;
+    let is_installed = has_ost;
+    let needs_install = !has_ost && !has_loader;
+
+    let marker = read_better_steam_tools_marker(steam_root);
+    let is_manual_install = has_ost && marker.is_none();
+
+    let local_ost_sha = if has_ost { compute_sha256(&ost_path).ok() } else { None };
+    let local_dwm_sha = if has_dwm { compute_sha256(&dwm_path).ok() } else { None };
+    let local_xinput_sha = if has_xinput { compute_sha256(&xinput_path).ok() } else { None };
+
+    let Some((remote_info, base_api_url)) = remote else {
+        return BetterSteamToolsStatus {
+            steam_found: true,
+            is_installed,
+            needs_install,
+            update_available: false,
+            is_manual_install,
+            current_version: marker.as_ref().and_then(|m| m.version.clone()),
+            latest_version: None,
+            release_name: None,
+            commit_message: None,
+            remote_zip_sha: None,
+            archive_sha256: None,
+            size: None,
+            download_url: None,
+            remote_reachable: false,
+        };
+    };
+
+    let clean_base = base_api_url.trim().trim_end_matches('/');
+    let download_url = match remote_info.zip_sha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sha) => Some(format!("{clean_base}/api/bettersteamtools?v={sha}")),
+        None => Some(format!("{clean_base}/api/bettersteamtools")),
+    };
+
+    let remote_ost_sha = remote_info.dll_hashes.get("OpenSteamTool.dll").map(String::as_str);
+    let remote_dwm_sha = remote_info.dll_hashes.get("dwmapi.dll").map(String::as_str);
+    let remote_xinput_sha = remote_info.dll_hashes.get("xinput1_4.dll").map(String::as_str);
+
+    let ost_matches = hashes_match(local_ost_sha.as_deref(), remote_ost_sha);
+    let loader_matches = (has_dwm && hashes_match(local_dwm_sha.as_deref(), remote_dwm_sha))
+        || (has_xinput && hashes_match(local_xinput_sha.as_deref(), remote_xinput_sha));
+
+    let dlls_verified_current = if remote_ost_sha.is_some() {
+        has_ost && has_loader && ost_matches && loader_matches
+    } else {
+        let marker_zip_matches = marker
+            .as_ref()
+            .is_some_and(|m| hashes_match(m.remote_zip_sha.as_deref(), remote_info.zip_sha.as_deref()));
+        let marker_archive_matches = marker
+            .as_ref()
+            .is_some_and(|m| hashes_match(m.archive_sha256.as_deref(), remote_info.archive_sha256.as_deref()));
+        has_ost && has_loader && (marker_zip_matches || marker_archive_matches)
+    };
+
+    let mut current_version = marker.as_ref().and_then(|m| m.version.clone());
+
+    if dlls_verified_current {
+        // Automatically record/sync marker for manual installs or version-tagged updates
+        let marker_needs_sync = marker.as_ref().map_or(true, |m| {
+            !hashes_match(m.remote_zip_sha.as_deref(), remote_info.zip_sha.as_deref())
+                || m.version != remote_info.version
+        });
+        if marker_needs_sync {
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            write_better_steam_tools_marker(
+                steam_root,
+                &BetterSteamToolsMarker {
+                    version: remote_info.version.clone(),
+                    remote_zip_sha: remote_info.zip_sha.clone(),
+                    archive_sha256: remote_info.archive_sha256.clone(),
+                    open_steam_tool_sha256: local_ost_sha,
+                    dwmapi_sha256: local_dwm_sha,
+                    xinput_sha256: local_xinput_sha,
+                    installed_at_secs: marker.as_ref().map(|m| m.installed_at_secs).unwrap_or(now_secs),
+                },
+            );
+        }
+        current_version = remote_info.version.clone().or(current_version);
+    }
+
+    let update_available = if needs_install {
+        false
+    } else if has_ost {
+        !dlls_verified_current
+    } else {
+        // Partial hook DLL without OpenSteamTool.dll: treat as needing repair/update
+        true
+    };
+
+    BetterSteamToolsStatus {
+        steam_found: true,
+        is_installed: has_ost || has_loader,
+        needs_install,
+        update_available,
+        is_manual_install,
+        current_version,
+        latest_version: remote_info.version.clone(),
+        release_name: remote_info.release_name.clone(),
+        commit_message: remote_info.commit_message.clone(),
+        remote_zip_sha: remote_info.zip_sha.clone(),
+        archive_sha256: remote_info.archive_sha256.clone(),
+        size: remote_info.size,
+        download_url,
+        remote_reachable: true,
+    }
+}
+
+pub async fn check_better_steam_tools_status_impl(
+    steam_folder: Option<String>,
+    backend_url: Option<String>,
+) -> Result<BetterSteamToolsStatus, String> {
+    let Ok(steam_root) = resolve_steam_root(steam_folder.as_deref()) else {
+        return Ok(BetterSteamToolsStatus {
+            steam_found: false,
+            is_installed: false,
+            needs_install: false,
+            update_available: false,
+            is_manual_install: false,
+            current_version: None,
+            latest_version: None,
+            release_name: None,
+            commit_message: None,
+            remote_zip_sha: None,
+            archive_sha256: None,
+            size: None,
+            download_url: None,
+            remote_reachable: false,
+        });
+    };
+
+    let configured_base = backend_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.trim_end_matches('/').replace(
+                "deadsteam-backend.unt1tletalks.workers.dev",
+                "deadstream-backend.unt1tletalks.workers.dev",
+            )
+        })
+        .unwrap_or_else(get_backend_api_url);
+
+    let client = shared_http_client();
+    let mut remote_result: Option<(RemoteBetterSteamToolsLatest, String)> = None;
+
+    let mut candidate_bases = vec![configured_base.clone()];
+    if configured_base != DEFAULT_BACKEND_API_URL {
+        candidate_bases.push(DEFAULT_BACKEND_API_URL.to_owned());
+    }
+
+    for base in candidate_bases {
+        let clean = base.trim_end_matches('/');
+        let endpoint = format!("{clean}/api/bettersteamtools/latest");
+        if let Ok(resp) = client.get(&endpoint).send().await {
+            if resp.status().is_success() {
+                if let Ok(parsed) = resp.json::<RemoteBetterSteamToolsLatest>().await {
+                    if parsed.success {
+                        remote_result = Some((parsed, clean.to_owned()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        evaluate_better_steam_tools_status(
+            &steam_root,
+            remote_result.as_ref().map(|(info, base)| (info, base.as_str())),
+        )
+    })
+    .await
+    .map_err(|e| format!("Failed checking BetterSteamTools status: {e}"))?)
+}
+
 pub async fn install_better_steam_tools_impl(
     steam_folder: Option<String>,
     zip_url: Option<String>,
     expected_sha256: Option<String>,
+) -> Result<BetterSteamToolsReceipt, String> {
+    install_better_steam_tools_with_metadata_impl(steam_folder, zip_url, expected_sha256, None, None)
+        .await
+}
+
+pub async fn install_better_steam_tools_with_metadata_impl(
+    steam_folder: Option<String>,
+    zip_url: Option<String>,
+    expected_sha256: Option<String>,
+    version: Option<String>,
+    remote_zip_sha: Option<String>,
 ) -> Result<BetterSteamToolsReceipt, String> {
     let steam_root = resolve_steam_root(steam_folder.as_deref())?;
 
@@ -2652,6 +2932,27 @@ pub async fn install_better_steam_tools_impl(
             ));
         }
     };
+
+    let archive_sha256 = compute_sha256(&temp_zip_path).ok();
+    let open_steam_tool_sha256 = compute_sha256(&steam_root.join("OpenSteamTool.dll")).ok();
+    let dwmapi_sha256 = compute_sha256(&steam_root.join("dwmapi.dll")).ok();
+    let xinput_sha256 = compute_sha256(&steam_root.join("xinput1_4.dll")).ok();
+    let marker_time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    write_better_steam_tools_marker(
+        &steam_root,
+        &BetterSteamToolsMarker {
+            version: version.filter(|v| !v.trim().is_empty()),
+            remote_zip_sha: remote_zip_sha.filter(|s| !s.trim().is_empty()),
+            archive_sha256,
+            open_steam_tool_sha256,
+            dwmapi_sha256,
+            xinput_sha256,
+            installed_at_secs: marker_time,
+        },
+    );
 
     let _ = fs::remove_dir_all(&temp_install_dir);
     let _ = ensure_opensteamtool_manifest_config(&steam_root);
@@ -4760,6 +5061,68 @@ addappid(3950810) --Dlcname 007 First Light - Gleaming Earphones (Gadget Skin)
         assert_eq!(check_after.app_id, Some(550));
         assert!(check_after.is_game_installed);
         assert!(check_after.conflicting_files.contains(&"550.lua".to_string()));
+
+        let _ = fs::remove_dir_all(&temp_steam);
+    }
+
+    #[test]
+    fn test_evaluate_better_steam_tools_status_manual_and_missing_cases() {
+        let temp_steam = std::env::temp_dir().join(format!("test_bst_status_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_steam);
+        fs::create_dir_all(temp_steam.join("config")).unwrap();
+
+        let ost_bytes = b"opensteamtool-v111-payload";
+        let dwm_bytes = b"dwmapi-v111-payload";
+        let ost_path = temp_steam.join("OpenSteamTool.dll");
+        let dwm_path = temp_steam.join("dwmapi.dll");
+        fs::write(&ost_path, ost_bytes).unwrap();
+        fs::write(&dwm_path, dwm_bytes).unwrap();
+        let ost_sha = compute_sha256(&ost_path).unwrap();
+        let dwm_sha = compute_sha256(&dwm_path).unwrap();
+
+        let mut dll_hashes = HashMap::new();
+        dll_hashes.insert("OpenSteamTool.dll".to_owned(), ost_sha.clone());
+        dll_hashes.insert("dwmapi.dll".to_owned(), dwm_sha.clone());
+
+        let remote = RemoteBetterSteamToolsLatest {
+            success: true,
+            version: Some("v1.1.1".to_owned()),
+            release_name: Some("BetterSteamTools v1.1.1".to_owned()),
+            zip_sha: Some("abc123def".to_owned()),
+            archive_sha256: Some("deadbeef".to_owned()),
+            size: Some(938617),
+            commit_message: Some("update".to_owned()),
+            dll_hashes: dll_hashes.clone(),
+        };
+
+        // 1. Not installed at all -> needs_install = true, update_available = false
+        let _ = fs::remove_file(&ost_path);
+        let _ = fs::remove_file(&dwm_path);
+        let fresh = evaluate_better_steam_tools_status(&temp_steam, Some((&remote, "https://api.example")));
+        assert!(!fresh.is_installed);
+        assert!(fresh.needs_install);
+        assert!(!fresh.update_available);
+        assert_eq!(fresh.download_url.as_deref(), Some("https://api.example/api/bettersteamtools?v=abc123def"));
+
+        // 2. Manual install matching latest DLL hashes (no marker file yet) -> recognized & synced silently
+        fs::write(&ost_path, ost_bytes).unwrap();
+        fs::write(&dwm_path, dwm_bytes).unwrap();
+        let manual_current = evaluate_better_steam_tools_status(&temp_steam, Some((&remote, "https://api.example")));
+        assert!(manual_current.is_installed);
+        assert!(!manual_current.needs_install);
+        assert!(!manual_current.update_available);
+        assert!(manual_current.is_manual_install);
+        assert_eq!(manual_current.current_version.as_deref(), Some("v1.1.1"));
+        assert!(better_steam_tools_marker_path(&temp_steam).is_file());
+
+        // 3. Outdated manual install (stale OpenSteamTool.dll bytes, remove marker) -> update_available = true
+        let _ = fs::remove_file(better_steam_tools_marker_path(&temp_steam));
+        fs::write(&ost_path, b"old-opensteamtool-v109").unwrap();
+        let manual_old = evaluate_better_steam_tools_status(&temp_steam, Some((&remote, "https://api.example")));
+        assert!(manual_old.is_installed);
+        assert!(!manual_old.needs_install);
+        assert!(manual_old.update_available);
+        assert!(manual_old.is_manual_install);
 
         let _ = fs::remove_dir_all(&temp_steam);
     }

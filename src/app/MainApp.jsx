@@ -11,6 +11,7 @@ import { useNewsFeed } from '../hooks/useNewsFeed';
 import { useSteamManagement } from '../hooks/useSteamManagement';
 import { useGameRuntime } from '../hooks/useGameRuntime';
 import { useAutoUpdater } from '../hooks/useAutoUpdater';
+import { useBetterSteamToolsUpdater } from '../hooks/useBetterSteamToolsUpdater';
 import { useDiscordRpc } from '../hooks/useDiscordRpc';
 import AppShell from './AppShell';
 
@@ -217,6 +218,15 @@ export default function MainApp() {
     libraryCatalogGames,
   });
 
+  const betterSteamToolsUpdater = useBetterSteamToolsUpdater({
+    backendApiUrl,
+    customSteamFolder,
+    steamSnapshot,
+    runningGameIds,
+    isAppUpdateDialogOpen: Boolean(autoUpdater?.showUpdateDialog),
+    onReinstallBetterSteamTools: handleReinstallBetterSteamTools,
+  });
+
   // Persist library and favorite lists
   useEffect(() => {
     setStorageItem('deadstream:library', JSON.stringify([...libraryGameIds]));
@@ -328,6 +338,7 @@ export default function MainApp() {
         appRootRef,
         autoRotate,
         autoUpdater,
+        betterSteamToolsUpdater,
         backendApiUrl,
         isApiOffline,
         clearArtworkCache,
