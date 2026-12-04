@@ -4,6 +4,7 @@ import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScroll
 import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage } from '../lib/gameMedia';
 import { toGame } from '../data/gameCatalog';
 import { isValidGameId } from '../lib/gameIds';
+import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
@@ -279,7 +280,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                                   isRunning
                                     ? `Stop ${game.title}`
                                     : showInstalledNoExe
-                                    ? 'This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup'
+                                    ? INSTALLED_NO_EXE_TOOLTIP
                                     : isGameInstalled
                                     ? `Launch ${game.title}`
                                     : `${game.title} is not installed`
@@ -288,7 +289,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                                   isRunning
                                     ? `Stop ${game.title}`
                                     : showInstalledNoExe
-                                    ? `${game.title} is installed`
+                                    ? `${game.title} is currently being installed or was installed via a 3rd party. Executable not found.`
                                     : `Launch ${game.title}`
                                 }
                                 className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 transition-[color,background-color,transform] duration-150 shadow-md disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -314,7 +315,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                                   role="tooltip"
                                   className="pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/home-installed-tip:block z-50 w-60 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
                                 >
-                                  This game was installed using 3rd party and we cannot find the exe, look through the files via browse files or run setup
+                                  {INSTALLED_NO_EXE_TOOLTIP}
                                   <div className="absolute top-full right-4 -mt-1 border-4 border-transparent border-t-[#252627]" />
                                 </div>
                               )}

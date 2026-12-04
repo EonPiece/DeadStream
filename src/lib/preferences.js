@@ -202,6 +202,7 @@ export const DEFAULT_DISCORD_RPC_SETTINGS = {
   clientId: '1578037348434837524',
   showPageStatus: true,
   showGameStatus: true,
+  showGameNameAsActivity: true,
   showGameArtwork: true,
   showSmallLogo: true,
   showElapsedTime: true,

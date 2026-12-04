@@ -28,6 +28,10 @@ pub struct DiscordRpcPayload {
     #[serde(default)]
     pub client_id: String,
     #[serde(default)]
+    pub activity_type: Option<u8>,
+    #[serde(default)]
+    pub status_display_type: Option<u8>,
+    #[serde(default)]
     pub details: Option<String>,
     #[serde(default)]
     pub state: Option<String>,
@@ -133,16 +137,19 @@ impl DiscordRpcService {
             }
         }
 
-        let activity_value = build_activity_json(&payload);
-        let frame_body = serde_json::json!({
-            "cmd": "SET_ACTIVITY",
-            "args": {
-                "pid": std::process::id(),
-                "activity": activity_value,
-            },
-            "nonce": format!("ds-{}", NONCE_COUNTER.fetch_add(1, Ordering::Relaxed)),
-        });
-        let frame_str = frame_body.to_string();
+        let has_display_overrides = payload.activity_type.is_some() || payload.status_display_type.is_some();
+        let build_set_activity_frame = |activity_value: serde_json::Value| {
+            serde_json::json!({
+                "cmd": "SET_ACTIVITY",
+                "args": {
+                    "pid": std::process::id(),
+                    "activity": activity_value,
+                },
+                "nonce": format!("ds-{}", NONCE_COUNTER.fetch_add(1, Ordering::Relaxed)),
+            })
+            .to_string()
+        };
+        let frame_str = build_set_activity_frame(build_activity_json(&payload));
 
         // Try existing connection first; if broken, reconnect once
         if let Some(conn) = guard.as_mut() {
@@ -165,6 +172,24 @@ impl DiscordRpcService {
                             connected: true,
                             client_id_configured: true,
                             message: "Connected to Discord.".to_owned(),
+                        }
+                    }
+                    Err(err) if has_display_overrides => {
+                        let fallback_frame =
+                            build_set_activity_frame(build_activity_json_with_display(&payload, false));
+                        if send_and_read_ack(&mut stream, &fallback_frame).is_ok() {
+                            *guard = Some(RpcConnection { client_id, stream });
+                            DiscordRpcStatus {
+                                connected: true,
+                                client_id_configured: true,
+                                message: "Connected to Discord.".to_owned(),
+                            }
+                        } else {
+                            DiscordRpcStatus {
+                                connected: false,
+                                client_id_configured: true,
+                                message: format!("Discord rejected presence update: {err}"),
+                            }
                         }
                     }
                     Err(err) => DiscordRpcStatus {
@@ -279,7 +304,26 @@ fn sanitize_url(raw: Option<&str>) -> Option<String> {
 }
 
 pub fn build_activity_json(payload: &DiscordRpcPayload) -> serde_json::Value {
+    build_activity_json_with_display(payload, true)
+}
+
+pub fn build_activity_json_with_display(
+    payload: &DiscordRpcPayload,
+    include_display_overrides: bool,
+) -> serde_json::Value {
     let mut activity = serde_json::Map::new();
+
+    if include_display_overrides {
+        if let Some(activity_type) = payload.activity_type.filter(|&v| v <= 5) {
+            activity.insert("type".to_owned(), serde_json::json!(activity_type));
+        }
+        if let Some(status_display_type) = payload.status_display_type.filter(|&v| v <= 2) {
+            activity.insert(
+                "status_display_type".to_owned(),
+                serde_json::json!(status_display_type),
+            );
+        }
+    }
 
     if let Some(details) = sanitize_discord_text(payload.details.as_deref(), 128) {
         activity.insert("details".to_owned(), serde_json::Value::String(details));
@@ -541,6 +585,8 @@ mod tests {
     fn test_build_activity_json_sanitizes_and_limits_buttons() {
         let payload = DiscordRpcPayload {
             client_id: "123456".to_owned(),
+            activity_type: Some(0),
+            status_display_type: Some(2),
             details: Some("Playing Black Myth: Wukong".to_owned()),
             state: Some("In Game".to_owned()),
             start_timestamp: Some(1700000000),
@@ -561,6 +607,8 @@ mod tests {
         };
 
         let activity = build_activity_json(&payload);
+        assert_eq!(activity["type"], 0);
+        assert_eq!(activity["status_display_type"], 2);
         assert_eq!(activity["details"], "Playing Black Myth: Wukong");
         assert_eq!(activity["state"], "In Game");
         assert_eq!(activity["timestamps"]["start"], 1700000000);

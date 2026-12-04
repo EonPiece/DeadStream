@@ -169,15 +169,15 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
     const deadstreamLogo = settings.largeLogoUrl?.trim() || 'https://deadstream.gg/logo.png';
     const buttons = [];
     if (settings.showButton) {
-      const label = settings.buttonLabel?.trim() || 'Get DeadStream';
-      const url = settings.buttonUrl?.trim() || 'https://deadstream.gg';
-      if (/^https?:\/\//i.test(url)) {
-        buttons.push({ label, url });
-      }
+      buttons.push({
+        label: DEFAULT_DISCORD_RPC_SETTINGS.buttonLabel,
+        url: DEFAULT_DISCORD_RPC_SETTINGS.buttonUrl,
+      });
     }
 
     if (activeRunningGame && settings.showGameStatus) {
       const prefix = settings.playingPrefix?.trim() || 'Playing';
+      const useGameTitleAsStatus = settings.showGameNameAsActivity !== false;
       const cachedIcon = getCachedGameIconEntry(activeRunningGame.appId)?.iconUrl || null;
       const activeIcon = resolvedGameLogo.appId === activeRunningGame.appId ? resolvedGameLogo.url : null;
       const gameLogo = settings.showGameArtwork
@@ -189,7 +189,11 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
 
       return {
         clientId: settings.clientId?.trim() || '',
-        details: `${prefix} ${activeRunningGame.title}`,
+        activityType: 0,
+        statusDisplayType: useGameTitleAsStatus ? 2 : 0,
+        details: useGameTitleAsStatus
+          ? activeRunningGame.title
+          : `${prefix} ${activeRunningGame.title}`,
         state: settings.playingStateText?.trim() || null,
         startTimestamp,
         largeImage: gameLogo,
@@ -202,6 +206,8 @@ export function useDiscordRpc({ activeTab, runningGameIds, libraryCatalogGames }
 
     return {
       clientId: settings.clientId?.trim() || '',
+      activityType: 0,
+      statusDisplayType: 0,
       details: resolveBrowsingDetails(activeTab, settings),
       state: settings.browsingStateText?.trim() || null,
       startTimestamp: settings.showElapsedTime ? sessionStartRef.current : null,

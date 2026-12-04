@@ -2,6 +2,9 @@ import { setStorageItem } from './storage';
 
 const DIRECT_GAMES_KEY = 'deadstream:direct-games';
 
+export const INSTALLED_NO_EXE_TOOLTIP =
+  'Your game is currently being installed or was installed via a 3rd party, so we cannot find the exe. Look through the files via browse files or run setup.';
+
 export function getDirectGames() {
   try {
     const raw = window.localStorage.getItem(DIRECT_GAMES_KEY);
