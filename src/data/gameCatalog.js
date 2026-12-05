@@ -12,7 +12,9 @@ export const toGame = (game = {}) => {
     steamCapsuleUrl: withMediaCacheVersion(game.media?.steamCapsuleUrl || mediaRouteFor('steam-capsule', appId)),
     headerUrl: withMediaCacheVersion(game.media?.headerUrl || mediaRouteFor('header', appId)),
     heroUrl: withMediaCacheVersion(game.media?.heroUrl || mediaRouteFor('hero', appId)),
-    logoUrl: withMediaCacheVersion(game.media?.logoUrl || mediaRouteFor('logo', appId)),
+    ...(typeof game.media?.logoUrl === 'string' && game.media.logoUrl.trim()
+      ? { logoUrl: withMediaCacheVersion(game.media.logoUrl.trim()) }
+      : {}),
   };
 
   return {
