@@ -174,7 +174,7 @@ export default function AppShell({
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
         <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-1 animate-in fade-in duration-150">
+            <div className="flex items-center gap-1 -ml-1 animate-in fade-in duration-150">
               <button
                 type="button"
                 onClick={goBack}
@@ -209,17 +209,17 @@ export default function AppShell({
         </div>
 
         {/* DeadStream Logo & Profile Switcher */}
-        <div className={`relative z-[80] flex items-center mb-4 h-12 whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
+        <div className={`relative z-[80] flex items-center mb-4 h-12 whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-5'}`}>
 
           {/* Left Aligned: Logo & Title */}
           <div className="flex items-center gap-0.5">
             <img
               src="/deadstream-logo.png"
               alt="DeadStream emblem"
-              className="w-7 h-7 object-contain flex-shrink-0"
+              className="w-7 h-7 -translate-y-[1px] object-contain flex-shrink-0"
             />
             {!sidebarCollapsed && (
-              <span className={`${typeClass("subtitle")} text-white tracking-tight -ml-1 animate-in fade-in duration-150`}>
+              <span className={`${typeClass("subtitle")} leading-none text-white tracking-tight -ml-1 animate-in fade-in duration-150`}>
                 DeadStream
               </span>
             )}
@@ -262,7 +262,7 @@ export default function AppShell({
           {/* Favorites */}
           <div className="flex flex-col mt-1 overflow-hidden whitespace-nowrap">
             {!sidebarCollapsed && (
-              <span className={`px-3 ${typeClass("caption", "compact")} font-medium text-gray-400 mb-2 animate-in fade-in duration-150`}>
+              <span className={`px-2 ${typeClass("caption", "compact")} font-medium text-gray-400 mb-2 animate-in fade-in duration-150`}>
                 Favorites
               </span>
             )}
@@ -273,7 +273,7 @@ export default function AppShell({
                   const isGameActionPending = gameActionIds.has(game.appId);
                   const isInstalled = installedGameIds.has(game.appId);
                   return (
-                    <div key={game.appId} title={game.title} className={`w-full flex min-w-0 items-center rounded-lg transition-colors group hover:bg-white/10 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-3 py-2 text-left'}`}>
+                    <div key={game.appId} title={game.title} className={`w-full flex min-w-0 items-center rounded-lg transition-colors group hover:bg-white/10 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-3 px-2 py-2 text-left'}`}>
                       <img
                         src={gameMediaUrl(game, 'steam-poster', backendApiUrl)}
                         onError={(event) => handleGameImageError(event, game, 'steam-poster', backendApiUrl)}
