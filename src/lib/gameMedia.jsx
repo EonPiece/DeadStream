@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { isValidGameId } from './gameIds';
 
@@ -33,7 +33,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
   return resolveMediaUrl(game.media?.[key] || mediaRouteFor(routeType, game.appId), apiBaseUrl);
 };
 
- const STEAM_ARTWORK_CACHE_KEY = 'deadstream:steam-artwork-links:v2';
+ const STEAM_ARTWORK_CACHE_KEY = 'deadstream:steam-artwork-links:v3';
 
  const STEAM_ARTWORK_CACHE_TTL = 24 * 60 * 60 * 1000;
 
@@ -46,6 +46,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
  const readSteamArtworkCache = () => {
   try {
     window.localStorage.removeItem('deadstream:steam-artwork-links:v1');
+    window.localStorage.removeItem('deadstream:steam-artwork-links:v2');
     const value = JSON.parse(window.localStorage.getItem(STEAM_ARTWORK_CACHE_KEY) || '{}');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     return Object.fromEntries(Object.entries(value)
@@ -81,6 +82,46 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
 
  const isFreshSteamArtwork = (entry) => Number(entry?.expiresAt) > Date.now();
 
+ const normalizeSteamArtworkEntry = (appId, result, ttlMs = STEAM_ARTWORK_CACHE_TTL) => {
+  const id = Number(appId);
+  const now = Date.now();
+  const cleanName = typeof result?.name === 'string' && result.name.trim() ? result.name.trim() : null;
+  const headerUrl = typeof result?.headerUrl === 'string' && result.headerUrl.trim() ? result.headerUrl.trim() : null;
+  const coverUrl = typeof result?.coverUrl === 'string' && result.coverUrl.trim() ? result.coverUrl.trim() : null;
+  if (cleanName && !cleanName.startsWith('Steam game ') && !cleanName.startsWith('Game ') && !cleanName.startsWith('Juego ')) {
+    window.dispatchEvent(new CustomEvent('deadstream:app-title-resolved', {
+      detail: { appId: id, name: cleanName }
+    }));
+  }
+  return {
+    appId: id,
+    name: cleanName,
+    headerUrl,
+    coverUrl,
+    cachedAt: now,
+    expiresAt: now + ttlMs,
+  };
+ };
+
+export const seedSteamArtworkCache = (items = []) => {
+  if (!Array.isArray(items) || items.length === 0) return {};
+  const cache = getSteamArtworkCache();
+  const seeded = {};
+  for (const item of items) {
+    const id = Number(item?.appId ?? item?.appid ?? item?.id);
+    if (!isValidGameId(id)) continue;
+    const hasArt = Boolean(item?.headerUrl || item?.coverUrl);
+    if (!hasArt && isFreshSteamArtwork(cache[id])) continue;
+    const entry = normalizeSteamArtworkEntry(id, item, hasArt ? STEAM_ARTWORK_CACHE_TTL : 5 * 60 * 1000);
+    cache[id] = entry;
+    seeded[id] = entry;
+  }
+  if (Object.keys(seeded).length > 0) {
+    saveSteamArtworkCache();
+  }
+  return seeded;
+};
+
  const fetchSteamArtworkLinks = (appId) => {
   const id = Number(appId);
   const cache = getSteamArtworkCache();
@@ -90,26 +131,13 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
   if (!window.__TAURI_INTERNALS__) return Promise.resolve(null);
   const request = invoke('fetch_steam_artwork_links', { appId: id })
     .then((result) => {
-      const entry = {
-        appId: id,
-        name: typeof result?.name === 'string' && result.name.trim() ? result.name.trim() : null,
-        headerUrl: typeof result?.headerUrl === 'string' ? result.headerUrl : null,
-        coverUrl: typeof result?.coverUrl === 'string' ? result.coverUrl : null,
-        cachedAt: Date.now(),
-        expiresAt: Date.now() + STEAM_ARTWORK_CACHE_TTL,
-      };
+      const entry = normalizeSteamArtworkEntry(id, result);
       cache[id] = entry;
       saveSteamArtworkCache();
-      if (entry.name && !entry.name.startsWith('Steam game ') && !entry.name.startsWith('Game ') && !entry.name.startsWith('Juego ')) {
-        window.dispatchEvent(new CustomEvent('deadstream:app-title-resolved', {
-          detail: { appId: id, name: entry.name }
-        }));
-      }
       return entry;
     })
     .catch(() => {
-      const cachedAt = Date.now();
-      const entry = { appId: id, name: null, headerUrl: null, coverUrl: null, cachedAt, expiresAt: cachedAt + 5 * 60 * 1000 };
+      const entry = normalizeSteamArtworkEntry(id, null, 5 * 60 * 1000);
       cache[id] = entry;
       saveSteamArtworkCache();
       return entry;
@@ -117,7 +145,7 @@ export const gameMediaUrl = (game, type, apiBaseUrl) => {
     .finally(() => steamArtworkRequests.delete(id));
   steamArtworkRequests.set(id, request);
   return request;
-};
+ };
 
 export const useSteamArtwork = (games) => {
   const appIdKey = [...new Set((games || []).map((game) => Number(game?.appId)).filter(isValidGameId))]
@@ -125,52 +153,76 @@ export const useSteamArtwork = (games) => {
     .join(',');
   const [artworkById, setArtworkById] = useState(getSteamArtworkCache);
 
+  const mergedArtworkById = useMemo(() => {
+    const cache = getSteamArtworkCache();
+    if (!appIdKey) return artworkById;
+    let changed = false;
+    const next = { ...artworkById };
+    for (const rawId of appIdKey.split(',')) {
+      const appId = Number(rawId);
+      const cached = cache[appId];
+      if (isFreshSteamArtwork(cached) && cached !== next[appId]) {
+        next[appId] = cached;
+        changed = true;
+      }
+    }
+    return changed ? next : artworkById;
+  }, [artworkById, appIdKey]);
+
   useEffect(() => {
     const appIds = appIdKey ? appIdKey.split(',').map(Number) : [];
     const missing = appIds.filter((appId) => !isFreshSteamArtwork(getSteamArtworkCache()[appId]));
     if (!missing.length || !window.__TAURI_INTERNALS__) return undefined;
 
     let active = true;
-    let nextIndex = 0;
-    const pendingUpdates = {};
-    let flushTimer = null;
 
-    const flushUpdates = () => {
-      flushTimer = null;
-      if (!active) return;
-      const keys = Object.keys(pendingUpdates);
-      if (keys.length === 0) return;
-      const batch = { ...pendingUpdates };
-      for (const k of keys) delete pendingUpdates[k];
-      setArtworkById((current) => ({ ...current, ...batch }));
+    const commitBatchEntries = (entriesMap) => {
+      if (!active || Object.keys(entriesMap).length === 0) return;
+      setArtworkById((current) => ({ ...current, ...entriesMap }));
     };
 
-    const worker = async () => {
-      while (active && nextIndex < missing.length) {
-        const appId = missing[nextIndex++];
-        const entry = await fetchSteamArtworkLinks(appId);
-        if (active && entry) {
-          pendingUpdates[appId] = entry;
-          if (!flushTimer) {
-            flushTimer = window.setTimeout(flushUpdates, 80);
+    const runBatchLookup = async () => {
+      const batchSize = 50;
+      for (let offset = 0; offset < missing.length && active; offset += batchSize) {
+        const chunk = missing.slice(offset, offset + batchSize);
+        try {
+          const results = await invoke('fetch_steam_artwork_links_batch', { appIds: chunk });
+          const cache = getSteamArtworkCache();
+          const byId = new Map((Array.isArray(results) ? results : []).map((item) => [Number(item?.appId), item]));
+          const chunkUpdates = {};
+          for (const appId of chunk) {
+            const raw = byId.get(appId) || null;
+            const hasLinks = Boolean(raw?.headerUrl || raw?.coverUrl);
+            const entry = normalizeSteamArtworkEntry(appId, raw, hasLinks ? STEAM_ARTWORK_CACHE_TTL : 5 * 60 * 1000);
+            cache[appId] = entry;
+            chunkUpdates[appId] = entry;
           }
+          saveSteamArtworkCache();
+          commitBatchEntries(chunkUpdates);
+        } catch {
+          // Fall back to per-item appdetails resolution if batch lookup fails
+          let nextIndex = 0;
+          const worker = async () => {
+            while (active && nextIndex < chunk.length) {
+              const appId = chunk[nextIndex++];
+              const entry = await fetchSteamArtworkLinks(appId);
+              if (active && entry) {
+                commitBatchEntries({ [appId]: entry });
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(4, chunk.length) }, worker));
         }
       }
     };
-    const workerCount = Math.min(4, missing.length);
-    Promise.all(Array.from({ length: workerCount }, worker)).then(() => {
-      if (flushTimer) {
-        window.clearTimeout(flushTimer);
-        flushUpdates();
-      }
-    });
+
+    runBatchLookup();
     return () => {
       active = false;
-      if (flushTimer) window.clearTimeout(flushTimer);
     };
   }, [appIdKey]);
 
-  return artworkById;
+  return mergedArtworkById;
 };
 
  const steamStaticAssetUrl = (appId, filename) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${Number(appId)}/${filename}`;
@@ -180,7 +232,7 @@ export const useSteamArtwork = (games) => {
   const entry = artworkById[appId];
   return uniqueArtworkSources(mode === 'header'
     ? [entry?.headerUrl, steamStaticAssetUrl(appId, 'header.jpg'), steamStaticAssetUrl(appId, 'library_header.jpg')]
-    : [entry?.coverUrl, steamStaticAssetUrl(appId, 'library_600x900.jpg'), steamStaticAssetUrl(appId, 'library_600x900_2x.jpg')]);
+    : [entry?.coverUrl, steamStaticAssetUrl(appId, 'library_600x900.jpg')]);
 };
 
  const steamArtworkUrl = (game, mode, artworkById = {}) => steamArtworkCandidates(game, mode, artworkById)[0] || '';
@@ -325,11 +377,14 @@ export const clearArtworkCache = async () => {
   return request;
 };
 
- const CachedArtworkImage = ({ appId, kind, sourceUrl, ...imageProps }) => {
+ const CachedArtworkImage = ({ appId, kind, sourceUrl, cacheToDisk = true, onLoad, ...imageProps }) => {
   const imageRef = useRef(null);
   const [shouldLoad, setShouldLoad] = useState(imageProps.loading === 'eager');
   const requestKey = `${appId}:${kind}:${sourceUrl}`;
-  const [resolvedImage, setResolvedImage] = useState(() => ({ key: requestKey, src: artworkImageSrcCache.get(requestKey)?.src || '' }));
+  const cachedEntry = cacheToDisk ? artworkImageSrcCache.get(requestKey) : null;
+  const cachedSrc = cachedEntry?.src && Date.now() - Number(cachedEntry.cachedAt) < ARTWORK_IMAGE_CACHE_TTL
+    ? cachedEntry.src
+    : '';
   const loading = imageProps.loading || 'lazy';
 
   useEffect(() => {
@@ -350,45 +405,13 @@ export const clearArtworkCache = async () => {
         setShouldLoad(true);
         observer.disconnect();
       }
-    }, { rootMargin: '180px 0px' });
+    }, { rootMargin: '600px 0px' });
     observer.observe(image);
     return () => observer.disconnect();
   }, [requestKey, sourceUrl, loading]);
 
-  useEffect(() => {
-    if (!sourceUrl || !shouldLoad) return undefined;
-    const cached = artworkImageSrcCache.get(requestKey);
-    if (cached?.src) {
-      setResolvedImage({ key: requestKey, src: cached.src });
-      if (Date.now() - Number(cached.cachedAt) < ARTWORK_IMAGE_CACHE_TTL) return undefined;
-    }
-    let active = true;
-    const useImage = (src) => {
-      if (!active) return;
-      const currentImage = imageRef.current;
-      // Keep an already visible image in place. The local file is recorded for
-      // the next mount, while this card avoids a remote-to-local source flash.
-      if (!currentImage?.complete || currentImage.naturalWidth === 0) {
-        setResolvedImage({ key: requestKey, src });
-      }
-    };
-
-    if (!window.__TAURI_INTERNALS__) {
-      useImage(sourceUrl);
-      return () => { active = false; };
-    }
-
-    fetchCachedArtworkImage(appId, kind, sourceUrl)
-      .catch(() => sourceUrl)
-      .then(useImage);
-
-    return () => { active = false; };
-  }, [appId, kind, requestKey, shouldLoad, sourceUrl]);
-
   const { style, onError, ...props } = imageProps;
-  const src = resolvedImage.key === requestKey && resolvedImage.src
-    ? resolvedImage.src
-    : (artworkImageSrcCache.get(requestKey)?.src || sourceUrl || '');
+  const src = shouldLoad ? (cachedSrc || sourceUrl || '') : '';
   return (
     <img
       {...props}
@@ -396,15 +419,27 @@ export const clearArtworkCache = async () => {
       src={src || undefined}
       style={style}
       loading={loading}
+      onLoad={(event) => {
+        onLoad?.(event);
+        const loadedSrc = event.currentTarget.currentSrc || event.currentTarget.src;
+        if (
+          cacheToDisk &&
+          window.__TAURI_INTERNALS__ &&
+          loadedSrc &&
+          /^https?:\/\//i.test(loadedSrc)
+        ) {
+          fetchCachedArtworkImage(appId, kind, loadedSrc).catch(() => {});
+        }
+      }}
       onError={(event) => {
-        forgetArtworkImageSrcCache(requestKey);
+        if (cacheToDisk) forgetArtworkImageSrcCache(requestKey);
         onError?.(event);
       }}
     />
   );
 };
 
-export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, className, fallbackClassName, alt, loading = 'lazy', decoding = 'async' }) => {
+export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, className, fallbackClassName, alt, loading = 'lazy', decoding = 'async', cacheToDisk = true }) => {
   const [imageState, setImageState] = useState({ key: '', stage: 'steam' });
   const imageUrl = steamArtworkUrl(game, mode, artworkById);
   const headerUrl = steamArtworkUrl(game, 'header', artworkById);
@@ -434,14 +469,14 @@ export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, classNa
     };
     return (
       <div aria-label={alt} role="img" className={`pointer-events-none overflow-hidden bg-[#101112] ${fallbackClassName || ''}`}>
-        <CachedArtworkImage key={`backdrop:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-2xl" />
-        <CachedArtworkImage key={`cover:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 z-[1] h-full w-full object-contain" />
+        <CachedArtworkImage key={`backdrop:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} cacheToDisk={cacheToDisk} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 h-full w-full scale-110 object-cover opacity-50 blur-2xl" />
+        <CachedArtworkImage key={`cover:${fallbackUrl}`} appId={game.appId} kind="header" sourceUrl={fallbackUrl} cacheToDisk={cacheToDisk} alt="" aria-hidden="true" loading={loading} decoding={decoding} onLoad={handleSteamArtworkLoad} onError={handleHeaderFallbackError} className="absolute inset-0 z-[1] h-full w-full object-contain" />
       </div>
     );
   }
 
   const src = stage === 'api' ? apiUrl : imageUrl;
-  return <CachedArtworkImage key={`${stage}:${src}`} appId={game.appId} kind={mode} sourceUrl={src} onLoad={handleSteamArtworkLoad} onError={handleError} alt={alt} loading={loading} decoding={decoding} className={className} />;
+  return <CachedArtworkImage key={`${stage}:${src}`} appId={game.appId} kind={mode} sourceUrl={src} cacheToDisk={cacheToDisk} onLoad={handleSteamArtworkLoad} onError={handleError} alt={alt} loading={loading} decoding={decoding} className={className} />;
 };
 
 export const handleGameImageError = (event, game, assetType = 'any', apiBaseUrl) => {

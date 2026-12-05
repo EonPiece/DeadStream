@@ -3,9 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { normalizeApiGameItems, toGame } from '../data/gameCatalog';
 import { isValidGameId } from '../lib/gameIds';
-import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
+import { SteamArtworkImage } from '../lib/gameMedia';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 import { typeClass } from '../components/ui/Button';
+
+const SEARCH_CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const searchCatalogMemoryCache = new Map();
 
 export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, isActive = true }) => {
   const pageScrollRef = useRef(null);
@@ -15,8 +18,12 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
   const catalogApiUrlRef = useRef(backendApiUrl);
   const [searchQuery, setSearchQuery] = useState("");
   const [remoteGames, setRemoteGames] = useState([]);
-  const [apiCatalogItems, setApiCatalogItems] = useState(null);
-  const [catalogLoadStatus, setCatalogLoadStatus] = useState('loading');
+  const [apiCatalogItems, setApiCatalogItems] = useState(() => {
+    const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+    const cached = searchCatalogMemoryCache.get(baseUrl);
+    return cached && Date.now() - cached.cachedAt < SEARCH_CATALOG_CACHE_TTL_MS ? cached.results : null;
+  });
+  const [catalogLoadStatus, setCatalogLoadStatus] = useState(() => (apiCatalogItems ? 'ready' : 'loading'));
   const [catalogStatus, setCatalogStatus] = useState('idle');
   const searchRequestId = useRef(0);
 
@@ -29,12 +36,17 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
     }
     let requestController = null;
     const loadCatalog = () => {
+      const existingCache = searchCatalogMemoryCache.get(baseUrl);
+      if (existingCache && Date.now() - existingCache.cachedAt < SEARCH_CATALOG_CACHE_TTL_MS) {
+        setApiCatalogItems(existingCache.results);
+        setCatalogLoadStatus('ready');
+        return;
+      }
       requestController?.abort();
       const controller = new AbortController();
       requestController = controller;
       fetch(`${baseUrl}/api/search`, {
         signal: controller.signal,
-        cache: 'no-store',
         headers: { Accept: 'application/json' },
       })
         .then((response) => {
@@ -44,6 +56,7 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
         .then((payload) => {
           if (payload?.success !== true || !Array.isArray(payload.results)) throw new Error('Game catalog returned an invalid response');
           if (!controller.signal.aborted) {
+            searchCatalogMemoryCache.set(baseUrl, { results: payload.results, cachedAt: Date.now() });
             setApiCatalogItems(payload.results);
             setCatalogLoadStatus('ready');
           }
@@ -130,7 +143,6 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
     if (!hasQuery) return apiCatalogGames;
     return searchQuery.trim().length >= 2 ? remoteGames : [];
   }, [apiCatalogGames, remoteGames, searchQuery]);
-  const steamArtwork = useSteamArtwork(results);
 
   return (
     <div className="relative w-full h-full overflow-hidden">
@@ -164,7 +176,7 @@ export const SearchView = ({ featuredGames, libraryGameIds, onToggleLibrary, bac
                   className="flex flex-col group text-left"
                 >
                   <div className="relative mb-3 aspect-[2/3] overflow-hidden rounded-sm bg-[#111] shadow-xl">
-                    <SteamArtworkImage game={game} mode="cover" artworkById={steamArtwork} apiBaseUrl={backendApiUrl} alt={game.title} className="h-full w-full object-cover" fallbackClassName="absolute inset-0" />
+                    <SteamArtworkImage game={game} mode="cover" apiBaseUrl={backendApiUrl} alt={game.title} cacheToDisk={false} className="h-full w-full object-cover" fallbackClassName="absolute inset-0" />
                     <LibraryActionButton
                       game={game}
                       isInLibrary={isInLibrary}

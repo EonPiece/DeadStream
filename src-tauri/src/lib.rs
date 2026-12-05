@@ -921,6 +921,189 @@ pub(crate) fn steam_library_cover_url(header_url: &str) -> Option<String> {
     Some(format!("{directory}/library_600x900.jpg{suffix}"))
 }
 
+fn steam_http_client() -> &'static reqwest::Client {
+    STEAM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent("DeadStream/0.1")
+            .build()
+            .expect("valid Steam HTTP client configuration")
+    })
+}
+
+pub(crate) fn resolve_store_browse_asset_url(
+    format_str: &str,
+    filename: Option<&str>,
+) -> Option<String> {
+    let fmt = format_str.trim();
+    let file = filename.map(str::trim).filter(|value| !value.is_empty())?;
+    if fmt.is_empty() {
+        return None;
+    }
+    let resolved = if fmt.contains("${FILENAME}") {
+        fmt.replace("${FILENAME}", file)
+    } else {
+        format!("{}/{}", fmt.trim_end_matches('/'), file)
+    };
+    if resolved.starts_with("https://") {
+        Some(resolved)
+    } else {
+        Some(format!(
+            "https://shared.akamai.steamstatic.com/store_item_assets/{}",
+            resolved.trim_start_matches('/')
+        ))
+    }
+}
+
+async fn fetch_store_browse_artwork_map(
+    app_ids: &[u32],
+) -> std::collections::HashMap<u32, (Option<String>, Option<String>, Option<String>)> {
+    use std::collections::HashMap;
+
+    let unique_ids: Vec<u32> = app_ids
+        .iter()
+        .copied()
+        .filter(|id| *id > 0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let mut out = HashMap::new();
+    if unique_ids.is_empty() {
+        return out;
+    }
+
+    let client = steam_http_client();
+    for chunk in unique_ids.chunks(50) {
+        let ids_json: Vec<serde_json::Value> =
+            chunk.iter().map(|id| serde_json::json!({ "appid": id })).collect();
+        let input_json = serde_json::json!({
+            "ids": ids_json,
+            "context": {
+                "language": "english",
+                "country_code": "US",
+            },
+            "data_request": {
+                "include_assets": true,
+            }
+        })
+        .to_string();
+
+        let Ok(resp) = client
+            .get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1")
+            .query(&[("input_json", input_json)])
+            .send()
+            .await
+        else {
+            continue;
+        };
+        let Ok(resp) = resp.error_for_status() else {
+            continue;
+        };
+        let Ok(payload) = resp.json::<serde_json::Value>().await else {
+            continue;
+        };
+
+        for item in payload["response"]["store_items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = item["appid"]
+                .as_u64()
+                .or_else(|| item["id"].as_u64())
+                .and_then(|v| u32::try_from(v).ok())
+            else {
+                continue;
+            };
+            if id == 0 {
+                continue;
+            }
+            let name = item["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let assets = &item["assets"];
+            let fmt = assets["asset_url_format"].as_str().unwrap_or("");
+            let header_url = resolve_store_browse_asset_url(fmt, assets["header"].as_str())
+                .or_else(|| resolve_store_browse_asset_url(fmt, assets["header_2x"].as_str()));
+            let cover_url = resolve_store_browse_asset_url(
+                fmt,
+                assets["library_capsule"].as_str(),
+            )
+            .or_else(|| {
+                resolve_store_browse_asset_url(fmt, assets["library_capsule_2x"].as_str())
+            });
+            out.insert(id, (name, header_url, cover_url));
+        }
+    }
+
+    out
+}
+
+fn build_artwork_links_entry(
+    app_id: u32,
+    name: Option<String>,
+    header_url: Option<String>,
+    cover_url: Option<String>,
+    steam_root: Option<&Path>,
+) -> SteamArtworkLinks {
+    let (local_cover_path, local_header_path) = match steam_root {
+        Some(root) => (
+            installer::find_local_cover_art(root, app_id).map(|p| p.to_string_lossy().into_owned()),
+            installer::find_local_header_art(root, app_id)
+                .map(|p| p.to_string_lossy().into_owned()),
+        ),
+        None => (None, None),
+    };
+
+    SteamArtworkLinks {
+        app_id,
+        name,
+        header_url,
+        cover_url,
+        local_cover_path,
+        local_header_path,
+    }
+}
+
+#[tauri::command]
+async fn fetch_steam_artwork_links_batch(
+    app_ids: Vec<u32>,
+    steam_folder: Option<String>,
+) -> Result<Vec<SteamArtworkLinks>, String> {
+    let unique_ids: Vec<u32> = app_ids
+        .into_iter()
+        .filter(|id| *id > 0)
+        .take(200)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    if unique_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let detected_root = discover_steam_root();
+    let requested_root = steam_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let steam_root = requested_root.or(detected_root);
+
+    let browse_map = fetch_store_browse_artwork_map(&unique_ids).await;
+    Ok(unique_ids
+        .into_iter()
+        .map(|app_id| {
+            let (name, header_url, cover_url) =
+                browse_map.get(&app_id).cloned().unwrap_or((None, None, None));
+            build_artwork_links_entry(app_id, name, header_url, cover_url, steam_root.as_deref())
+        })
+        .collect())
+}
+
 #[tauri::command]
 async fn fetch_steam_artwork_links(
     app_id: u32,
@@ -938,22 +1121,21 @@ async fn fetch_steam_artwork_links(
         .map(PathBuf::from);
     let steam_root = requested_root.or(detected_root);
 
-    let (local_cover_path, local_header_path) = match steam_root.as_deref() {
-        Some(root) => (
-            installer::find_local_cover_art(root, app_id).map(|p| p.to_string_lossy().into_owned()),
-            installer::find_local_header_art(root, app_id)
-                .map(|p| p.to_string_lossy().into_owned()),
-        ),
-        None => (None, None),
-    };
+    if let Some((name, header_url, cover_url)) = fetch_store_browse_artwork_map(&[app_id])
+        .await
+        .remove(&app_id)
+        .filter(|(_, header, cover)| header.is_some() || cover.is_some())
+    {
+        return Ok(build_artwork_links_entry(
+            app_id,
+            name,
+            header_url,
+            cover_url,
+            steam_root.as_deref(),
+        ));
+    }
 
-    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .user_agent("DeadStream/0.1")
-            .build()
-            .expect("valid Steam HTTP client configuration")
-    });
+    let client = steam_http_client();
     let response = client
         .get("https://store.steampowered.com/api/appdetails")
         .query(&[
@@ -1000,14 +1182,13 @@ async fn fetch_steam_artwork_links(
         .map(str::to_owned);
     let cover_url = header_url.as_deref().and_then(steam_library_cover_url);
 
-    Ok(SteamArtworkLinks {
+    Ok(build_artwork_links_entry(
         app_id,
         name,
         header_url,
         cover_url,
-        local_cover_path,
-        local_header_path,
-    })
+        steam_root.as_deref(),
+    ))
 }
 
 fn artwork_extension(content_type: &str) -> Option<&'static str> {
@@ -2719,6 +2900,7 @@ pub fn run() {
             pick_game_directory,
             pick_game_executable,
             fetch_steam_artwork_links,
+            fetch_steam_artwork_links_batch,
             cache_artwork_image,
             remove_artwork_cache_for_game,
             clear_artwork_cache,
@@ -2901,6 +3083,26 @@ mod tests {
             let titles = resolve_steam_app_titles(Vec::new()).await.unwrap();
             assert!(titles.is_empty());
         });
+    }
+
+    #[test]
+    fn test_resolve_store_browse_asset_url() {
+        assert_eq!(
+            resolve_store_browse_asset_url(
+                "steam/apps/3164500/${FILENAME}?t=1785744977",
+                Some("83b75c1bc8ea91b7503d8816832188635ba75a72/library_600x900.jpg"),
+            ),
+            Some("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3164500/83b75c1bc8ea91b7503d8816832188635ba75a72/library_600x900.jpg?t=1785744977".to_owned())
+        );
+        assert_eq!(
+            resolve_store_browse_asset_url(
+                "steam/apps/730/${FILENAME}?t=1793054556",
+                Some("library_600x900.jpg"),
+            ),
+            Some("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/730/library_600x900.jpg?t=1793054556".to_owned())
+        );
+        assert_eq!(resolve_store_browse_asset_url("", Some("library_600x900.jpg")), None);
+        assert_eq!(resolve_store_browse_asset_url("steam/apps/730/${FILENAME}", None), None);
     }
 
     #[test]
