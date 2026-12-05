@@ -6,6 +6,7 @@ import { toGame } from '../data/gameCatalog';
 import { isValidGameId } from '../lib/gameIds';
 import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
+import { FloatingTooltip } from '../components/ui/FloatingTooltip';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
 const HeroBannerLogo = ({ game, priority }) => {
@@ -291,7 +292,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                           const showInstalledNoExe = isGameInstalled && !hasExecutable && !isRunning;
 
                           return (
-                            <div className="relative group/home-installed-tip">
+                            <FloatingTooltip content={INSTALLED_NO_EXE_TOOLTIP} enabled={showInstalledNoExe} className="inline-flex flex-shrink-0">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -308,7 +309,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                                   isRunning
                                     ? `Stop ${game.title}`
                                     : showInstalledNoExe
-                                    ? INSTALLED_NO_EXE_TOOLTIP
+                                    ? undefined
                                     : isGameInstalled
                                     ? `Launch ${game.title}`
                                     : `${game.title} is not installed`
@@ -338,16 +339,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                                   <Play size={16} fill="currentColor" className="ml-0.5" />
                                 )}
                               </button>
-                              {showInstalledNoExe && (
-                                <div
-                                  role="tooltip"
-                                  className="frosted-menu-surface pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/home-installed-tip:block z-50 w-60 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
-                                >
-                                  {INSTALLED_NO_EXE_TOOLTIP}
-                                  <div className="absolute top-full right-4 -mt-1 border-4 border-transparent border-t-[#252627]" />
-                                </div>
-                              )}
-                            </div>
+                            </FloatingTooltip>
                           );
                         })()}
                       </div>

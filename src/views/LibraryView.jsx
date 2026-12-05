@@ -5,6 +5,7 @@ import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScroll
 import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
 import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
+import { FloatingTooltip } from '../components/ui/FloatingTooltip';
 import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/LibraryMenu';
 import { ConfirmRemoveGameDialog } from '../components/modals/ConfirmRemoveGameDialog';
 import { ConfirmUninstallGameDialog } from '../components/modals/ConfirmUninstallGameDialog';
@@ -288,25 +289,17 @@ export const LibraryView = ({
                               <span>{isGameActionPending ? 'STOPPING' : 'STOP'}</span>
                             </button>
                           ) : showInstalledNoExe ? (
-                            <div className="relative group/lib-installed-tip inline-flex">
+                            <FloatingTooltip content={INSTALLED_NO_EXE_TOOLTIP}>
                               <button
                                 type="button"
                                 onClick={() => onBrowseGameFiles(game.appId)}
                                 aria-label={`${game.title} is currently being installed or was installed via a 3rd party. Executable not found. Click to browse local files.`}
-                                title={INSTALLED_NO_EXE_TOOLTIP}
                                 className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-green-300/45 bg-green-600/75 hover:border-green-200/65 hover:bg-green-500/85 px-2.5 text-xs font-semibold tracking-wide text-white shadow-lg backdrop-blur-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 cursor-pointer"
                               >
                                 <Check size={14} strokeWidth={2.5} />
                                 <span>INSTALLED</span>
                               </button>
-                              <div
-                                role="tooltip"
-                                className="frosted-menu-surface pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/lib-installed-tip:block z-50 w-64 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
-                              >
-                                {INSTALLED_NO_EXE_TOOLTIP}
-                                <div className="absolute top-full right-5 -mt-1 border-4 border-transparent border-t-[#252627]" />
-                              </div>
-                            </div>
+                            </FloatingTooltip>
                           ) : isAvailableToLaunch ? (
                             <button
                               type="button"
