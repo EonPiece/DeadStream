@@ -8,6 +8,48 @@ import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
 import { LibraryActionButton } from '../components/library/LibraryActionButton';
 
+const HeroBannerLogo = ({ game, backendApiUrl, priority }) => {
+  const appId = Number(game.appId);
+  const apiFallbackUrl = gameMediaUrl(game, 'logo', backendApiUrl);
+  const candidates = useMemo(() => [
+    `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/logo_2x.png`,
+    `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/logo.png`,
+    apiFallbackUrl,
+  ].filter(Boolean), [appId, apiFallbackUrl]);
+  const logoKey = `${appId}:${apiFallbackUrl}`;
+  const [logoState, setLogoState] = useState({ key: logoKey, index: 0, failed: false });
+  const activeIndex = logoState.key === logoKey ? logoState.index : 0;
+  const failed = logoState.key === logoKey ? logoState.failed : false;
+
+  if (failed || !candidates[activeIndex]) {
+    return (
+      <h1 className={`${typeClass('display')} text-white drop-shadow-lg tracking-tight`}>
+        {game.title}
+      </h1>
+    );
+  }
+
+  return (
+    <img
+      src={candidates[activeIndex]}
+      alt={game.title}
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchPriority={priority ? 'high' : 'auto'}
+      draggable={false}
+      onError={() => {
+        const nextIndex = activeIndex + 1;
+        if (nextIndex < candidates.length) {
+          setLogoState({ key: logoKey, index: nextIndex, failed: false });
+        } else {
+          setLogoState({ key: logoKey, index: activeIndex, failed: true });
+        }
+      }}
+      className="max-h-24 sm:max-h-32 w-auto max-w-[min(380px,75vw)] object-contain object-left drop-shadow-[0_6px_18px_rgba(0,0,0,0.75)] select-none"
+    />
+  );
+};
+
 export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], steamScanStatus = 'loading', newsItems = [], newsStatus = 'ready', runningGameIds, installedGameIds, directGamesMap = new Map(), executableStatus = {}, gameActionIds, onToggleRunning, onBrowseGameFiles, libraryGameIds, onToggleLibrary, backendApiUrl, sidebarInset = false, autoRotate = true, isActive = true }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
@@ -134,9 +176,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
 
             {/* Banner Content */}
             <div style={sidebarInset ? { left: 'var(--sidebar-width)' } : undefined} className="absolute bottom-0 left-0 max-w-2xl pl-4 pr-4 pt-10 pb-6 flex flex-col gap-3 z-10 sm:pl-6 sm:pr-10 sm:pb-8 lg:pl-8 lg:pr-12">
-              <h1 className={`${typeClass('display')} text-white drop-shadow-lg tracking-tight`}>
-                {game.title}
-              </h1>
+              <HeroBannerLogo game={game} backendApiUrl={backendApiUrl} priority={index === currentIndex} />
               <p className={`${typeClass('body')} text-gray-300 drop-shadow-md mb-2`}>
                 {game.description}
               </p>
