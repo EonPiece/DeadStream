@@ -137,6 +137,7 @@ export default function MainApp() {
     setLibraryGameIds,
     setHiddenGameIds,
     setInstalledGameIds,
+    lastPlayedAt,
     setLastPlayedAt,
   });
 

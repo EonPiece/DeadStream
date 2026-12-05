@@ -548,7 +548,13 @@ fn game_stats(local_config: Option<&Path>) -> Vec<SteamAppStats> {
             })
         })
         .collect::<Vec<_>>();
-    stats.sort_by_key(|game| std::cmp::Reverse(game.last_played_at));
+    stats.sort_by(|left, right| {
+        right
+            .last_played_at
+            .cmp(&left.last_played_at)
+            .then_with(|| right.playtime_minutes.cmp(&left.playtime_minutes))
+            .then_with(|| left.app_id.cmp(&right.app_id))
+    });
     stats
 }
 

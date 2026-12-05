@@ -23,6 +23,12 @@ export const isFallbackTitle = (title) => {
   return clean.startsWith('Steam game ') || clean.startsWith('Game ') || clean.startsWith('Juego ');
 };
 
+const toTimestampMs = (value) => {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+  return numeric < 1e12 ? numeric * 1000 : numeric;
+};
+
 export const normalizeSteamSnapshot = (payload) => {
   const rawLuaAppIds = Array.isArray(payload?.luaAppIds) ? payload.luaAppIds : payload?.appIds;
   const luaAppIds = Array.isArray(rawLuaAppIds)
@@ -71,6 +77,7 @@ export function useSteamManagement({
   setLibraryGameIds,
   setHiddenGameIds,
   setInstalledGameIds,
+  lastPlayedAt = {},
   setLastPlayedAt,
 }) {
   const [steamSnapshot, setSteamSnapshot] = useState(loadCachedSteamLibrary);
@@ -169,11 +176,21 @@ export function useSteamManagement({
           });
         }
         setInstalledGameIds(new Set(snapshot.installedAppIds));
-        setLastPlayedAt?.(
-          Object.fromEntries(
-            snapshot.recentGames.map((game) => [game.appId, Number(game.lastPlayedAt) * 1000])
-          )
-        );
+        setLastPlayedAt?.((current) => {
+          const next = { ...(current || {}) };
+          let changed = false;
+          for (const game of snapshot.recentGames) {
+            const appId = Number(game.appId);
+            const scannedMs = toTimestampMs(game.lastPlayedAt);
+            if (!isValidGameId(appId) || scannedMs <= 0) continue;
+            const existingMs = toTimestampMs(next[appId] ?? next[String(appId)]);
+            if (scannedMs > existingMs) {
+              next[appId] = scannedMs;
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
         setSteamScanStatus(snapshot.steamFound ? 'ready' : 'not-found');
         setStorageItem(STEAM_LIBRARY_CACHE_KEY, JSON.stringify(snapshot));
       })
@@ -396,21 +413,79 @@ export function useSteamManagement({
   }, [steamAppDetails, steamLibraryIds, steamStatsById, directGamesMap, steamSnapshot?.manifestGameNames]);
 
   const steamRecentGames = useMemo(() => {
-    const knownGames = new Map(steamLibraryGames.map((game) => [game.appId, game]));
-    return (steamSnapshot?.recentGames || []).flatMap((activity) => {
-      const appId = Number(activity.appId);
-      const knownGame = knownGames.get(appId);
-      const details = steamAppDetails[appId];
-      const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
-      const candidateName = (!isFallbackTitle(details?.name) ? details.name : null)
-        || (!isFallbackTitle(knownGame?.name) ? knownGame.name : null)
-        || (!isFallbackTitle(manifestName) ? manifestName : null)
-        || (!isFallbackTitle(directGamesMap.get(Number(appId))?.title) ? directGamesMap.get(Number(appId))?.title : null);
-      const name = candidateName || `Steam game ${appId}`;
-      if (!isValidGameId(appId)) return [];
-      return [normalizeLocalSteamGame({ ...(knownGame || {}), ...details, ...activity, appId, name })].filter(Boolean);
-    }).slice(0, 20);
-  }, [steamAppDetails, steamLibraryGames, steamSnapshot, directGamesMap]);
+    const knownGames = new Map(steamLibraryGames.map((game) => [Number(game.appId), game]));
+    const mergedByAppId = new Map();
+
+    const upsertActivity = (rawAppId, activity = {}) => {
+      const appId = Number(rawAppId);
+      if (!isValidGameId(appId)) return;
+      const existing = mergedByAppId.get(appId);
+      const localPlayedMs = toTimestampMs(lastPlayedAt?.[appId] ?? lastPlayedAt?.[String(appId)]);
+      const activityPlayedMs = toTimestampMs(activity?.lastPlayedAt);
+      const effectivePlayedMs = Math.max(
+        existing?.effectiveLastPlayedMs || 0,
+        activityPlayedMs,
+        localPlayedMs,
+      );
+      if (effectivePlayedMs <= 0) return;
+
+      mergedByAppId.set(appId, {
+        ...(existing || {}),
+        ...activity,
+        appId,
+        playtimeMinutes: Math.max(
+          Number(existing?.playtimeMinutes) || 0,
+          Number(activity?.playtimeMinutes) || 0,
+        ),
+        playtimeTwoWeeksMinutes: Math.max(
+          Number(existing?.playtimeTwoWeeksMinutes) || 0,
+          Number(activity?.playtimeTwoWeeksMinutes) || 0,
+        ),
+        lastPlayedAt: effectivePlayedMs,
+        effectiveLastPlayedMs: effectivePlayedMs,
+      });
+    };
+
+    for (const activity of steamSnapshot?.recentGames || []) {
+      upsertActivity(activity?.appId, activity);
+    }
+
+    for (const [rawAppId, rawTimestamp] of Object.entries(lastPlayedAt || {})) {
+      const appId = Number(rawAppId);
+      if (!isValidGameId(appId) || toTimestampMs(rawTimestamp) <= 0) continue;
+      if (
+        !mergedByAppId.has(appId) &&
+        !knownGames.has(appId) &&
+        !directGamesMap.has(appId) &&
+        !steamStatsById.has(appId) &&
+        !steamAppDetails[appId]
+      ) {
+        continue;
+      }
+      upsertActivity(appId, steamStatsById.get(appId) || { appId, lastPlayedAt: rawTimestamp });
+    }
+
+    return [...mergedByAppId.values()]
+      .sort((left, right) => (
+        (right.effectiveLastPlayedMs - left.effectiveLastPlayedMs)
+        || ((Number(right.playtimeMinutes) || 0) - (Number(left.playtimeMinutes) || 0))
+        || (left.appId - right.appId)
+      ))
+      .flatMap((activity) => {
+        const appId = Number(activity.appId);
+        const knownGame = knownGames.get(appId);
+        const details = steamAppDetails[appId];
+        const directGame = directGamesMap.get(appId);
+        const manifestName = steamSnapshot?.manifestGameNames?.[appId] || steamSnapshot?.manifestGameNames?.[String(appId)];
+        const candidateName = (!isFallbackTitle(details?.name) ? details.name : null)
+          || (!isFallbackTitle(knownGame?.name) ? knownGame.name : null)
+          || (!isFallbackTitle(manifestName) ? manifestName : null)
+          || (!isFallbackTitle(directGame?.title) ? directGame.title : null);
+        const name = candidateName || `Steam game ${appId}`;
+        return [normalizeLocalSteamGame({ ...(knownGame || {}), ...details, ...activity, appId, name })].filter(Boolean);
+      })
+      .slice(0, 20);
+  }, [steamAppDetails, steamLibraryGames, steamSnapshot, directGamesMap, steamStatsById, lastPlayedAt]);
 
   const libraryGameIdsForUi = useMemo(() => {
     const detectedIds = showInstalledGames

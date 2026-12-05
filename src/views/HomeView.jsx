@@ -42,7 +42,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
-  const [activeRecentGame, setActiveRecentGame] = useState(null);
+  const [selectedRecentGameId, setSelectedRecentGameId] = useState(null);
   const [heroManifest, setHeroManifest] = useState(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('deadstream:home-hero-manifest') || 'null');
@@ -56,6 +56,11 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   isActiveRef.current = isActive;
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const recentGames = steamRecentGames.slice(0, 6);
+  const topRecentGameId = recentGames[0]?.id ?? null;
+  const previousTopRecentIdRef = useRef(topRecentGameId);
+  const activeRecentGame = (selectedRecentGameId != null && recentGames.some((game) => game.id === selectedRecentGameId))
+    ? selectedRecentGameId
+    : topRecentGameId;
   const runningIds = runningGameIds instanceof Set ? runningGameIds : new Set(runningGameIds || []);
   const installedIds = installedGameIds instanceof Set ? installedGameIds : new Set(installedGameIds || []);
   const actionIds = gameActionIds instanceof Set ? gameActionIds : new Set(gameActionIds || []);
@@ -131,11 +136,15 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   }, [backendApiUrl, isActive]);
 
   useEffect(() => {
-    if (!recentGames.some((game) => game.id === activeRecentGame)) {
-      setActiveRecentGame(recentGames[0]?.id ?? null);
+    const topChanged = previousTopRecentIdRef.current !== topRecentGameId;
+    if (topChanged) {
+      previousTopRecentIdRef.current = topRecentGameId;
+    }
+    if (topChanged || (selectedRecentGameId != null && !recentGames.some((game) => game.id === selectedRecentGameId))) {
+      setSelectedRecentGameId(null);
     }
     if (currentIndex >= bannerGames.length) setCurrentIndex(0);
-  }, [recentGames, activeRecentGame, currentIndex, bannerGames.length]);
+  }, [recentGames, topRecentGameId, selectedRecentGameId, currentIndex, bannerGames.length]);
 
 
   return (
@@ -245,7 +254,9 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                   <div
                     key={game.id}
                     onClick={() => {
-                      if (!isActive) setActiveRecentGame(game.id);
+                      if (!isActive) {
+                        setSelectedRecentGameId(game.id === topRecentGameId ? null : game.id);
+                      }
                     }}
               className={`flex-shrink-0 h-[225px] flex flex-col group cursor-pointer rounded-sm overflow-hidden bg-[#111] relative shadow-lg transition-[width,transform,box-shadow] duration-200 ease-out ${isActive ? 'w-[min(360px,calc(100vw-120px))]' : 'w-[150px]'}`}
                   >
