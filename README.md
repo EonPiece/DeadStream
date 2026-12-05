@@ -132,15 +132,13 @@ The Software is provided "AS IS", without warranties or guarantees of any kind. 
 
 ## License
 
-DeadStream is distributed under the **Free Distribution, No Modification License (FDNM) v1.0**.
+DeadStream is distributed under the **Non-Commercial License**.
 
-The license permits free personal, non-commercial use and redistribution of the original, unmodified Software, subject to its terms.
+The license permits free personal, educational, and other non-commercial use, including copying, modifying, and redistributing the Software, subject to its terms.
 
-Commercial use, selling, monetization, and public distribution of modified versions are prohibited.
+Commercial use, including selling, licensing, monetization, or using the Software for commercial advantage or monetary compensation, is strictly prohibited.
 
-Private modifications for personal, non-commercial use are permitted but must not be publicly distributed.
-
-All copyright and ownership rights remain with the original copyright holder, **EonPiece**.
+The original copyright notice and license terms must be retained in all copies or substantial portions of the Software.
 
 See the [LICENSE](LICENSE) file for the complete license terms.
 
