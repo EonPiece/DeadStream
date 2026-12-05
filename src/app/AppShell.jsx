@@ -172,7 +172,7 @@ export default function AppShell({
       <aside className={`app-sidebar h-full flex flex-col flex-shrink-0 pt-4 border-r transition-[width,background-color,border-color] duration-200 ease-out relative z-20 ${frostedSidebar ? 'app-sidebar-glass' : 'bg-[#2F3030] border-white/5'} ${sidebarCollapsed ? 'w-[72px]' : 'w-64'}`}>
 
         {/* Top Controls Row: Navigation Arrows & Collapse Icon */}
-        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-6'}`}>
+        <div className={`flex items-center mb-4 overflow-hidden whitespace-nowrap transition-[padding] duration-200 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-between pl-3 pr-6'}`}>
           {!sidebarCollapsed && (
             <div className="flex items-center gap-1 animate-in fade-in duration-150">
               <button
@@ -520,17 +520,17 @@ export default function AppShell({
         />
 
         {/* In-app Window Controls */}
-        <div className="absolute top-0 right-0 z-50 flex items-center overflow-hidden rounded-bl-2xl bg-black/15 backdrop-blur-xl backdrop-saturate-150">
-          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
+        <div className="absolute top-0 right-0 z-50 flex items-center overflow-hidden rounded-bl-2xl bg-[#222324]/85 backdrop-blur-md">
+          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
             <Minus size={16} strokeWidth={2} />
           </button>
-          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
+          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
             <span className="relative h-4 w-4" aria-hidden="true">
               <Square size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-75 opacity-0' : 'scale-100 opacity-100'}`} />
               <Copy size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`} />
             </span>
           </button>
-          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
+          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-300 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
             <X size={16} strokeWidth={2} />
           </button>
         </div>
