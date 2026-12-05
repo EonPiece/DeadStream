@@ -28,20 +28,21 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
 
   const dialogElement = (
     <div
-      className="frosted-dialog-backdrop fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto p-4 animate-in fade-in duration-150"
       onClick={(event) => {
         if (event.target === event.currentTarget && onDismiss) {
           onDismiss();
         }
       }}
     >
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/75 backdrop-blur-sm" />
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         onKeyDown={handleKeyDown}
-        className={`frosted-menu-surface my-auto max-h-[calc(100vh-2rem)] overflow-y-auto ${className || "w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2F3030] p-6 shadow-2xl shadow-black/60 sm:p-8"}`}
+        className={`frosted-menu-surface relative z-10 my-auto max-h-[calc(100vh-2rem)] overflow-y-auto ${className || "w-full max-w-lg rounded-lg border border-white/[0.08] bg-[#2F3030] p-6 shadow-2xl shadow-black/60 sm:p-8"}`}
       >
         {children}
       </section>

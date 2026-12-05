@@ -62,7 +62,7 @@ export const GameBypassDialog = ({
   const dialogContent = (
     /* Modal Backdrop */
     <div
-      className="frosted-dialog-backdrop fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in duration-150"
+      className="fixed inset-0 flex items-center justify-center p-4 z-50 animate-in fade-in duration-150"
       onClick={(e) => {
         if (e.target === e.currentTarget && !applying) {
           onCancel?.();
@@ -70,9 +70,10 @@ export const GameBypassDialog = ({
       }}
       role="presentation"
     >
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/75 backdrop-blur-md" />
       {/* Dialogue Card */}
       <div
-        className="frosted-menu-surface bg-[#2F3030] rounded-xl p-7 w-full max-w-lg shadow-2xl transform transition-all border border-white/10 relative overflow-hidden"
+        className="frosted-menu-surface bg-[#2F3030] rounded-xl p-7 w-full max-w-lg shadow-2xl transform transition-all border border-white/10 relative z-10 overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="bypass-dialog-title"

@@ -103,12 +103,6 @@ button:focus:not(:focus-visible) { outline: none; }
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45) !important;
 }
 
-:root[data-frosted-menus="true"] .frosted-dialog-backdrop {
-  background-color: rgba(0, 0, 0, 0.32) !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
 .app-root {
   contain: layout;
 }

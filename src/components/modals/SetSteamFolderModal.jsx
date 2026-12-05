@@ -53,14 +53,15 @@ export const SetSteamFolderModal = ({ defaultPath, onSave, onClose }) => {
 
   const modalContent = (
     <div
-      className="frosted-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
       onClick={(e) => {
         if (e.target === e.currentTarget && onClose && !isValidating) {
           onClose();
         }
       }}
     >
-      <div className="frosted-menu-surface relative w-full max-w-lg rounded-xl border border-white/10 bg-[#2F3030] p-6 shadow-2xl">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/70 backdrop-blur-sm" />
+      <div className="frosted-menu-surface relative z-10 w-full max-w-lg rounded-xl border border-white/10 bg-[#2F3030] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-white">Set Steam Directory</h2>
