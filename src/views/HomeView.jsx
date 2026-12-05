@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Settings, Play, X, Check } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Play, X, Check } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage } from '../lib/gameMedia';
 import { toGame } from '../data/gameCatalog';
@@ -366,9 +366,6 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
             className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
           >
             DeadStream News
-            <button onClick={(e) => e.stopPropagation()} className="text-gray-400 hover:text-white transition-colors mt-0.5 ml-1">
-              <Settings size={18} />
-            </button>
             <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isNewsOpen ? '-rotate-90' : ''}`} />
           </h2>
           <div className="flex-1 h-px bg-white/10 mx-2"></div>
