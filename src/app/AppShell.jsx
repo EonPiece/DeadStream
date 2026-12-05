@@ -54,6 +54,7 @@ export default function AppShell({
   showInstalledGames,
   featuredGames,
   gameActionIds,
+  frostedMenus,
   frostedSidebar,
   handleAutoDetectSteamDirectory,
   handleBrowseSteamDirectory,
@@ -103,6 +104,7 @@ export default function AppShell({
   runningGameIds,
   setAutoRotate,
   setCustomSteamFolder,
+  setFrostedMenus,
   setFrostedSidebar,
   setIsApiOffline,
   setIncludeManifests,
@@ -414,6 +416,8 @@ export default function AppShell({
                 <SettingsView
                   frostedSidebar={frostedSidebar}
                   onFrostedSidebarChange={setFrostedSidebar}
+                  frostedMenus={frostedMenus}
+                  onFrostedMenusChange={setFrostedMenus}
                   sidebarCollapsed={isSidebarCollapsed}
                   onSidebarCollapsedChange={setIsSidebarCollapsed}
                   autoRotate={autoRotate}

@@ -59,6 +59,8 @@ const SettingRow = ({ title, description, children, last = false, stacked = fals
 export const SettingsView = ({
   frostedSidebar,
   onFrostedSidebarChange,
+  frostedMenus = false,
+  onFrostedMenusChange,
   sidebarCollapsed,
   onSidebarCollapsedChange,
   autoRotate,
@@ -289,6 +291,9 @@ export const SettingsView = ({
             <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
               <SettingRow title="Frosted sidebar" description="Use translucent frosted glass on the sidebar revealing your desktop behind the window.">
                 <ToggleSwitch label="Frosted sidebar" checked={frostedSidebar} onChange={onFrostedSidebarChange} />
+              </SettingRow>
+              <SettingRow title="Frosted menus" description="Use translucent frosted glass blur on profile menus, card options menus, tooltips, and dialogs.">
+                <ToggleSwitch label="Frosted menus" checked={frostedMenus} onChange={onFrostedMenusChange} />
               </SettingRow>
               <SettingRow title="Compact sidebar" description="Keep navigation icons-only when there is room to expand.">
                 <ToggleSwitch label="Compact sidebar" checked={sidebarCollapsed} onChange={onSidebarCollapsedChange} />

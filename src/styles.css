@@ -92,6 +92,20 @@ button:focus:not(:focus-visible) { outline: none; }
   box-shadow: 2px 0 16px rgba(0, 0, 0, 0.25) !important;
 }
 
+:root[data-frosted-menus="true"] .profile-menu-enter,
+:root[data-frosted-menus="true"] .library-menu-panel,
+:root[data-frosted-menus="true"] .frosted-menu-surface {
+  background-color: rgba(34, 35, 37, 0.56) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.28) !important;
+  backdrop-filter: blur(22px) saturate(1.28) !important;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45) !important;
+}
+
+:root[data-frosted-menus="true"] .frosted-dialog-backdrop {
+  background-color: rgba(0, 0, 0, 0.56) !important;
+}
+
 .app-root {
   contain: layout;
 }

@@ -119,6 +119,9 @@ export function useAppSettings() {
   const [frostedSidebar, setFrostedSidebar] = useState(() =>
     loadBooleanPreference('deadstream:frosted-sidebar', false)
   );
+  const [frostedMenus, setFrostedMenus] = useState(() =>
+    loadBooleanPreference('deadstream:frosted-menus', false)
+  );
   const [autoRotate, setAutoRotate] = useState(() =>
     loadBooleanPreference('deadstream:auto-rotate', true)
   );
@@ -142,6 +145,14 @@ export function useAppSettings() {
       });
     }
   }, [frostedSidebar]);
+
+  useEffect(() => {
+    document.documentElement.dataset.frostedMenus = String(frostedMenus);
+    setStorageItem('deadstream:frosted-menus', String(frostedMenus));
+    return () => {
+      delete document.documentElement.dataset.frostedMenus;
+    };
+  }, [frostedMenus]);
 
   useEffect(() => {
     setStorageItem('deadstream:compact-sidebar', String(isSidebarCollapsed));
@@ -278,6 +289,8 @@ export function useAppSettings() {
     isMaximized,
     frostedSidebar,
     setFrostedSidebar,
+    frostedMenus,
+    setFrostedMenus,
     autoRotate,
     setAutoRotate,
     reduceMotion,

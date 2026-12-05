@@ -301,7 +301,7 @@ export const LibraryView = ({
                               </button>
                               <div
                                 role="tooltip"
-                                className="pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/lib-installed-tip:block z-50 w-64 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
+                                className="frosted-menu-surface pointer-events-none absolute bottom-full right-0 mb-2 hidden group-hover/lib-installed-tip:block z-50 w-64 rounded-md border border-white/10 bg-[#252627] p-2.5 text-xs font-normal leading-relaxed text-gray-200 shadow-2xl animate-fade-in"
                               >
                                 {INSTALLED_NO_EXE_TOOLTIP}
                                 <div className="absolute top-full right-5 -mt-1 border-4 border-transparent border-t-[#252627]" />
