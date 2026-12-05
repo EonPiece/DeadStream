@@ -32,7 +32,7 @@ const HeroBannerLogo = ({ game, priority }) => {
       fetchPriority={priority ? 'high' : 'auto'}
       draggable={false}
       onError={() => setFailedUrl(rawLogoUrl)}
-      className="max-h-24 sm:max-h-32 w-auto max-w-[min(380px,75vw)] object-contain object-left drop-shadow-[0_6px_18px_rgba(0,0,0,0.75)] select-none"
+      className="self-start max-h-24 sm:max-h-32 w-auto max-w-[min(380px,75vw)] object-contain object-left drop-shadow-[0_6px_18px_rgba(0,0,0,0.75)] select-none"
     />
   );
 };
@@ -90,6 +90,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
       requestController = controller;
       fetch(`${baseUrl}/api/media/hero`, {
         signal: controller.signal,
+        cache: 'no-store',
         headers: { Accept: 'application/json' },
       })
         .then((response) => {
