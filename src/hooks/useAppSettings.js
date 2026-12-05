@@ -138,12 +138,16 @@ export function useAppSettings() {
 
   // Save UI preferences on change to both localStorage and Rust file store
   useEffect(() => {
+    document.documentElement.dataset.frostedSidebar = String(frostedSidebar);
     setStorageItem('deadstream:frosted-sidebar', String(frostedSidebar));
     if (window.__TAURI_INTERNALS__) {
       invoke('set_window_frosted_vibrancy', { enabled: Boolean(frostedSidebar) }).catch((err) => {
         console.error('Failed to set window frosted vibrancy:', err);
       });
     }
+    return () => {
+      delete document.documentElement.dataset.frostedSidebar;
+    };
   }, [frostedSidebar]);
 
   useEffect(() => {
