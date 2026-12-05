@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Check, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { DialogShell } from './DialogShell';
+import { Checkbox } from '../ui/Checkbox';
 
 export const BetterSteamToolsDialog = ({
   open,
@@ -67,22 +68,14 @@ export const BetterSteamToolsDialog = ({
       )}
 
       {!isInstall && (
-        <label className="mt-5 flex cursor-pointer select-none items-center gap-2.5 text-xs text-gray-300 transition-colors hover:text-white">
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={autoUpdateChecked}
+        <label className="mt-5 flex cursor-pointer group select-none items-center gap-2.5 text-xs text-gray-300 transition-colors hover:text-white">
+          <Checkbox
+            checked={autoUpdateChecked}
+            onChange={setAutoUpdateChecked}
             disabled={applying}
-            onClick={() => setAutoUpdateChecked((prev) => !prev)}
-            className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded border transition-colors ${
-              autoUpdateChecked
-                ? 'border-white bg-white text-[#18191a]'
-                : 'border-white/25 bg-[#1c1d1e] text-transparent hover:border-white/40'
-            } disabled:opacity-50`}
-          >
-            <Check size={11} strokeWidth={3} />
-          </button>
-          <span onClick={() => !applying && setAutoUpdateChecked((prev) => !prev)}>
+            size="sm"
+          />
+          <span>
             Auto-update BetterSteamTools without asking
           </span>
         </label>

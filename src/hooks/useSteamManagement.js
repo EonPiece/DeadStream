@@ -13,7 +13,12 @@ import {
   STEAM_LIBRARY_CACHE_KEY,
   STEAM_APP_DETAILS_CACHE_KEY,
 } from '../lib/preferences';
-import { getDirectGamePath, removeDirectGame } from '../lib/directGames';
+import {
+  getDirectGame,
+  getDirectGameExecutablePath,
+  getDirectGameFolderPath,
+  removeDirectGame,
+} from '../lib/directGames';
 import { removeCachedArtworkForGame } from '../lib/gameMedia';
 import { setStorageItem } from '../lib/storage';
 
@@ -612,16 +617,21 @@ export function useSteamManagement({
   const removeSteamGame = useCallback(async (appId, { preserveArtwork = false, keepLua = true } = {}) => {
     if (!window.__TAURI_INTERNALS__) throw new Error('File removal is only available in the DeadStream desktop app.');
     const numId = Number(appId);
-    const customPath = getDirectGamePath(numId);
+    const directGame = getDirectGame(numId);
+    const customDir = getDirectGameFolderPath(numId);
+    const customExe = getDirectGameExecutablePath(numId);
     try {
       if (!preserveArtwork) await removeCachedArtworkForGame(numId);
       const receipt = await invoke('remove_steam_game', {
         appId: numId,
         steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
-        customPath: customPath || null,
+        customPath: customExe || customDir || null,
+        customDir: customDir || null,
+        gid: directGame?.gid ? String(directGame.gid) : null,
+        downloadUrl: directGame?.downloadUrl || null,
         keepLua: Boolean(keepLua),
       });
-      if (customPath || !keepLua) {
+      if (directGame || customDir || customExe || !keepLua) {
         removeDirectGame(numId);
       }
       setInstalledGameIds((current) => {

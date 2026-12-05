@@ -13,6 +13,7 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use std::collections::HashSet;
 use tauri::{path::BaseDirectory, AppHandle, Manager};
 
 static RPC_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -182,6 +183,8 @@ impl Aria2Service {
         }
 
         let executable = resolve_aria2_executable(app)?;
+        let default_download_dir = resolve_default_download_directory(app);
+        let default_alloc = recommended_file_allocation(&default_download_dir);
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .map_err(|error| format!("Could not reserve a local aria2 port: {error}"))?;
         let port = listener
@@ -192,53 +195,23 @@ impl Aria2Service {
 
         let secret = generate_rpc_secret();
         let endpoint = format!("http://127.0.0.1:{port}/jsonrpc");
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|error| format!("Could not initialize aria2 RPC: {error}"))?;
+        let client = build_rpc_client(Duration::from_secs(20))?;
 
-        let app_data_dir = app
-            .path()
-            .app_data_dir()
-            .ok()
-            .unwrap_or_else(|| std::env::temp_dir().join("DeadStream"));
+        let app_data_dir = aria2_app_data_dir(app);
         let _ = std::fs::create_dir_all(&app_data_dir);
         let session_file = app_data_dir.join("aria2.session");
         let dht_file = app_data_dir.join("dht.dat");
         let log_file = app_data_dir.join("aria2.log");
 
-        // Protect against zero-length or corrupted session file crashing aria2 on startup
-        if session_file.exists() {
-            if let Ok(meta) = std::fs::metadata(&session_file) {
-                if meta.len() == 0 {
-                    let _ = std::fs::remove_file(&session_file);
-                    let _ = std::fs::File::create(&session_file);
-                } else if let Ok(content) = std::fs::read_to_string(&session_file) {
-                    let cleaned: Vec<String> = content
-                        .lines()
-                        .filter_map(|line| {
-                            let trimmed = line.trim();
-                            if trimmed.starts_with("check-integrity=")
-                                || trimmed.starts_with("conditional-get=")
-                                || trimmed.starts_with("file-allocation=")
-                                || trimmed.starts_with("force-save=")
-                            {
-                                None
-                            } else if trimmed == "bt-save-metadata=false" {
-                                Some(" bt-save-metadata=true".to_string())
-                            } else if trimmed == "follow-torrent=mem" {
-                                Some(" follow-torrent=true".to_string())
-                            } else {
-                                Some(line.to_string())
-                            }
-                        })
-                        .collect();
-                    let _ = std::fs::write(&session_file, cleaned.join("\r\n"));
-                }
+        // Remove empty/corrupt dht.dat so DHT startup initializes cleanly
+        if let Ok(meta) = std::fs::metadata(&dht_file) {
+            if meta.len() == 0 {
+                let _ = std::fs::remove_file(&dht_file);
             }
-        } else {
-            let _ = std::fs::File::create(&session_file);
         }
+
+        // Sanitize session file: remove invalid options, upgrade NTFS allocation, and deduplicate duplicate torrents
+        prepare_session_file(&session_file, default_alloc);
 
         let mut command = Command::new(&executable);
         command
@@ -247,6 +220,7 @@ impl Aria2Service {
             .arg("--rpc-listen-all=false")
             .arg("--rpc-secure=false")
             .arg("--rpc-allow-origin-all=false")
+            .arg("--rpc-max-request-size=16M")
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--rpc-secret={secret}"))
             .arg("--max-concurrent-downloads=1")
@@ -265,7 +239,7 @@ impl Aria2Service {
             .arg(format!("--input-file={}", session_file.to_string_lossy()))
             .arg("--allow-overwrite=true")
             .arg("--auto-file-renaming=false")
-            .arg("--file-allocation=none")
+            .arg(format!("--file-allocation={default_alloc}"))
             .arg("--disk-cache=64M")
             .arg("--socket-recv-buffer-size=1M")
             .arg("--async-dns=true")
@@ -285,7 +259,7 @@ impl Aria2Service {
             .arg("--bt-prioritize-piece=head,tail")
             .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
             .arg("--seed-time=0")
-            .arg("--bt-max-peers=120")
+            .arg("--bt-max-peers=64")
             .arg("--peer-agent=DeadStream/0.1")
             .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .stdin(Stdio::null())
@@ -336,30 +310,92 @@ impl Aria2Service {
     }
 
     pub(crate) fn graceful_shutdown(&self) {
-        if let Ok(mut guard) = self.process.lock() {
-            if let Some(mut running) = guard.take() {
-                let connection = running.connection.clone();
-                let _ = tauri::async_runtime::block_on(async {
-                    let _ = connection.call("aria2.saveSession", vec![]).await;
-                    let _ = connection.call("aria2.shutdown", vec![]).await;
-                });
+        let taken = self.process.lock().ok().and_then(|mut guard| guard.take());
+        let Some(mut running) = taken else {
+            return;
+        };
 
-                let start = std::time::Instant::now();
-                while start.elapsed() < Duration::from_millis(1500) {
-                    if let Ok(Some(_)) = running.child.try_wait() {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+        if let Ok(fast_client) = build_rpc_client(Duration::from_millis(800)) {
+            let connection = running.connection.clone();
+            let _ = tauri::async_runtime::block_on(async {
+                let _ = connection
+                    .call_with_client(&fast_client, "aria2.saveSession", vec![], true)
+                    .await;
+                if connection
+                    .call_with_client(&fast_client, "aria2.forceShutdown", vec![], true)
+                    .await
+                    .is_err()
+                {
+                    let _ = connection
+                        .call_with_client(&fast_client, "aria2.shutdown", vec![], true)
+                        .await;
                 }
-
-                let _ = running.child.kill();
-                let _ = running.child.wait();
-            }
+            });
         }
+
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(800) {
+            if let Ok(Some(_)) = running.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let _ = running.child.kill();
+        let _ = running.child.wait();
     }
 
     pub(crate) fn terminate(&self) {
         self.graceful_shutdown();
+    }
+
+    fn restart_if_matches(&self, expected: &Aria2Connection) {
+        let stale = {
+            let Ok(mut guard) = self.process.lock() else {
+                return;
+            };
+            let matches = guard.as_ref().is_some_and(|running| {
+                running.connection.endpoint == expected.endpoint
+                    && running.connection.secret == expected.secret
+            });
+            if matches {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(mut running) = stale {
+            let _ = running.child.kill();
+            let _ = running.child.wait();
+        }
+    }
+
+    async fn call_with_recovery(
+        &self,
+        app: &AppHandle,
+        method: &str,
+        params: Vec<Value>,
+    ) -> Result<Value, String> {
+        let conn = self.connection(app)?;
+        match conn.call(method, params.clone()).await {
+            Ok(val) => Ok(val),
+            Err(err) if err.starts_with("Could not contact the local aria2 engine:") => {
+                let is_responsive = if let Ok(ping_client) = build_rpc_client(Duration::from_secs(2)) {
+                    conn.call_with_client(&ping_client, "aria2.getVersion", vec![], true)
+                        .await
+                        .is_ok()
+                } else {
+                    false
+                };
+                if is_responsive {
+                    return Err(err);
+                }
+                self.restart_if_matches(&conn);
+                let fresh = self.connection(app)?;
+                fresh.call(method, params).await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     fn existing_connection(&self) -> Result<Option<Aria2Connection>, String> {
@@ -388,12 +424,53 @@ impl Drop for Aria2Service {
 }
 
 impl Aria2Connection {
-    async fn call(&self, method: &str, mut params: Vec<Value>) -> Result<Value, String> {
-        params.insert(0, Value::String(format!("token:{}", self.secret)));
+    async fn call(&self, method: &str, params: Vec<Value>) -> Result<Value, String> {
+        self.call_with_client(&self.client, method, params, true).await
+    }
+
+    async fn multicall(&self, calls: Vec<(&str, Vec<Value>)>) -> Result<Vec<Result<Value, String>>, String> {
+        let mut formatted = Vec::with_capacity(calls.len());
+        for (method, mut params) in calls {
+            params.insert(0, Value::String(format!("token:{}", self.secret)));
+            formatted.push(json!({
+                "methodName": method,
+                "params": params,
+            }));
+        }
+        let result = self
+            .call_with_client(&self.client, "system.multicall", vec![Value::Array(formatted)], false)
+            .await?;
+        let items = result
+            .as_array()
+            .ok_or_else(|| "The local aria2 engine returned invalid multicall data.".to_owned())?;
+        Ok(items
+            .iter()
+            .map(|entry| {
+                if let Some(arr) = entry.as_array() {
+                    Ok(arr.first().cloned().unwrap_or(Value::Null))
+                } else if let Some(err) = entry.get("faultString").or_else(|| entry.get("message")) {
+                    Err(err.as_str().unwrap_or("aria2 multicall error").to_owned())
+                } else {
+                    Err("aria2 multicall sub-call failed".to_owned())
+                }
+            })
+            .collect())
+    }
+
+    async fn call_with_client(
+        &self,
+        client: &reqwest::Client,
+        method: &str,
+        mut params: Vec<Value>,
+        with_secret: bool,
+    ) -> Result<Value, String> {
+        if with_secret {
+            params.insert(0, Value::String(format!("token:{}", self.secret)));
+        }
         let request_id = RPC_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-        let response = self
-            .client
+        let response = client
             .post(&self.endpoint)
+            .header("Connection", "close")
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -428,6 +505,316 @@ impl Aria2Connection {
             .cloned()
             .ok_or_else(|| "The local aria2 engine omitted its RPC result.".to_owned())
     }
+}
+
+fn build_rpc_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(timeout)
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|error| format!("Could not initialize aria2 RPC: {error}"))
+}
+
+fn aria2_app_data_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .unwrap_or_else(|| std::env::temp_dir().join("DeadStream"))
+}
+
+pub(crate) fn recommended_file_allocation(destination: &Path) -> &'static str {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+
+        let mut check_path = destination.to_path_buf();
+        while !check_path.exists() {
+            if !check_path.pop() {
+                break;
+            }
+        }
+        let root_str = check_path
+            .ancestors()
+            .last()
+            .map(|p| {
+                let mut s = p.to_string_lossy().into_owned();
+                if !s.ends_with('\\') {
+                    s.push('\\');
+                }
+                s
+            })
+            .unwrap_or_else(|| "C:\\".to_owned());
+
+        let wide_root: Vec<u16> = std::ffi::OsStr::new(&root_str)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut fs_name = [0u16; 64];
+        let ok = unsafe {
+            GetVolumeInformationW(
+                wide_root.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs_name.as_mut_ptr(),
+                fs_name.len() as u32,
+            )
+        };
+        if ok != 0 {
+            let len = fs_name.iter().position(|&c| c == 0).unwrap_or(fs_name.len());
+            let name = String::from_utf16_lossy(&fs_name[..len]).to_ascii_uppercase();
+            if name == "NTFS" || name == "REFS" {
+                return "falloc";
+            }
+            return "none";
+        }
+        "falloc"
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = destination;
+        "trunc"
+    }
+}
+
+pub(crate) fn extract_btih(uri: &str) -> Option<String> {
+    let lower = uri.trim().to_ascii_lowercase();
+    let idx = lower.find("urn:btih:")?;
+    let rest = &lower[idx + "urn:btih:".len()..];
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if token.len() >= 32 {
+        Some(token)
+    } else {
+        None
+    }
+}
+
+fn normalize_path_key(raw: &str) -> String {
+    raw.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+struct SessionBlock {
+    uri_line: String,
+    options: Vec<String>,
+}
+
+impl SessionBlock {
+    fn gid(&self) -> Option<String> {
+        self.options.iter().find_map(|line| {
+            line.trim()
+                .strip_prefix("gid=")
+                .map(|v| v.trim().to_ascii_lowercase())
+        })
+    }
+
+    fn dir(&self) -> Option<String> {
+        self.options.iter().find_map(|line| {
+            line.trim()
+                .strip_prefix("dir=")
+                .map(normalize_path_key)
+                .filter(|s| !s.is_empty())
+        })
+    }
+
+    fn dedup_key(&self) -> String {
+        if let Some(btih) = extract_btih(&self.uri_line) {
+            return format!("btih:{btih}");
+        }
+        format!("uri:{}", self.uri_line.trim().to_ascii_lowercase())
+    }
+}
+
+#[derive(Default)]
+struct SessionFilter {
+    gids: HashSet<String>,
+    btihs: HashSet<String>,
+    uris: HashSet<String>,
+    dirs: HashSet<String>,
+}
+
+fn sanitize_session_content(
+    content: &str,
+    default_alloc: Option<&str>,
+    drop_filter: Option<&SessionFilter>,
+) -> String {
+    let mut blocks: Vec<SessionBlock> = Vec::new();
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !raw_line.starts_with(' ') && !raw_line.starts_with('\t') {
+            blocks.push(SessionBlock {
+                uri_line: trimmed.to_owned(),
+                options: Vec::new(),
+            });
+        } else if let Some(current) = blocks.last_mut() {
+            if trimmed.starts_with("check-integrity=")
+                || trimmed.starts_with("conditional-get=")
+                || trimmed.starts_with("force-save=")
+            {
+                continue;
+            }
+            if trimmed.starts_with("file-allocation=") {
+                if let Some(alloc) = default_alloc {
+                    current.options.push(format!(" file-allocation={alloc}"));
+                }
+                continue;
+            }
+            if trimmed == "bt-save-metadata=false" {
+                current.options.push(" bt-save-metadata=true".to_owned());
+                continue;
+            }
+            if trimmed == "follow-torrent=mem" {
+                current.options.push(" follow-torrent=true".to_owned());
+                continue;
+            }
+            current.options.push(raw_line.to_owned());
+        }
+    }
+
+    let mut seen_keys = HashSet::new();
+    let mut kept = Vec::new();
+    // Iterate in reverse so the latest block wins deduplication while keeping order cleanly
+    for block in blocks.into_iter().rev() {
+        if let Some(filter) = drop_filter {
+            let gid_hit = block
+                .gid()
+                .is_some_and(|g| filter.gids.contains(&g));
+            let btih_hit = extract_btih(&block.uri_line)
+                .is_some_and(|h| filter.btihs.contains(&h));
+            let uri_hit = filter
+                .uris
+                .contains(&block.uri_line.trim().to_ascii_lowercase());
+            let dir_hit = block
+                .dir()
+                .is_some_and(|d| filter.dirs.contains(&d));
+            if gid_hit || btih_hit || uri_hit || dir_hit {
+                continue;
+            }
+        }
+        let key = block.dedup_key();
+        if seen_keys.insert(key) {
+            kept.push(block);
+        }
+    }
+    kept.reverse();
+
+    let mut out_lines = Vec::new();
+    for block in kept {
+        out_lines.push(block.uri_line);
+        out_lines.extend(block.options);
+    }
+    out_lines.join("\r\n")
+}
+
+fn prepare_session_file(session_file: &Path, default_alloc: &str) {
+    if !session_file.exists() {
+        let _ = std::fs::File::create(session_file);
+        return;
+    }
+    if let Ok(meta) = std::fs::metadata(session_file) {
+        if meta.len() == 0 {
+            let _ = std::fs::remove_file(session_file);
+            let _ = std::fs::File::create(session_file);
+            return;
+        }
+    }
+    if let Ok(content) = std::fs::read_to_string(session_file) {
+        let cleaned = sanitize_session_content(&content, Some(default_alloc), None);
+        let _ = std::fs::write(session_file, cleaned);
+    }
+}
+
+fn remove_from_session_file(session_file: &Path, filter: &SessionFilter) {
+    if !session_file.is_file() {
+        return;
+    }
+    if let Ok(content) = std::fs::read_to_string(session_file) {
+        let cleaned = sanitize_session_content(&content, None, Some(filter));
+        let _ = std::fs::write(session_file, cleaned);
+    }
+}
+
+fn clear_readonly_recursive(path: &Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+        if meta.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    clear_readonly_recursive(&entry.path());
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn force_remove_file(path: &Path) -> Result<bool, String> {
+    if !path.exists() && std::fs::symlink_metadata(path).is_err() {
+        return Ok(false);
+    }
+    let mut last_err = None;
+    for attempt in 0..5 {
+        clear_readonly_recursive(path);
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 4 {
+                    thread::sleep(Duration::from_millis(80));
+                }
+            }
+        }
+    }
+    Err(format!(
+        "Could not remove file {}: {}",
+        path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+pub(crate) fn force_remove_dir_all(path: &Path) -> Result<bool, String> {
+    if !path.exists() && std::fs::symlink_metadata(path).is_err() {
+        return Ok(false);
+    }
+    let mut last_err = None;
+    for attempt in 0..6 {
+        clear_readonly_recursive(path);
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 5 {
+                    thread::sleep(Duration::from_millis(90));
+                }
+            }
+        }
+    }
+    Err(format!(
+        "Could not remove folder {}: {}",
+        path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
 }
 
 fn resolve_aria2_executable(app: &AppHandle) -> Result<PathBuf, String> {
@@ -621,6 +1008,75 @@ pub(crate) async fn aria2_add_download(
 ) -> Result<String, String> {
     let (destination, urls) = validate_download_request(&app, &request)?;
     let connection = service.connection(&app)?;
+    let alloc_method = recommended_file_allocation(&destination);
+
+    // Prevent queueing duplicate downloads for the exact same BitTorrent infoHash or URL
+    let incoming_btihs: HashSet<String> = urls.iter().filter_map(|u| extract_btih(u)).collect();
+    let incoming_uris: HashSet<String> = urls.iter().map(|u| u.trim().to_ascii_lowercase()).collect();
+
+    if let Ok(results) = connection
+        .multicall(vec![
+            ("aria2.tellActive", vec![json!(["gid", "status", "dir", "infoHash", "files"])]),
+            ("aria2.tellWaiting", vec![json!(0), json!(100), json!(["gid", "status", "dir", "infoHash", "files"])]),
+            ("aria2.tellStopped", vec![json!(0), json!(100), json!(["gid", "status", "dir", "infoHash", "files"])]),
+        ])
+        .await
+    {
+        let mut live_match: Option<(String, String)> = None;
+        let mut stopped_dups: Vec<String> = Vec::new();
+        for (idx, res) in results.into_iter().enumerate() {
+            let Ok(Value::Array(items)) = res else { continue };
+            for item in items {
+                let Some(existing_gid) = item.get("gid").and_then(Value::as_str) else { continue };
+                let existing_status = item.get("status").and_then(Value::as_str).unwrap_or("");
+                let hash_match = item
+                    .get("infoHash")
+                    .and_then(Value::as_str)
+                    .map(|h| h.to_ascii_lowercase())
+                    .is_some_and(|h| incoming_btihs.contains(&h));
+                let uri_match = item
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .is_some_and(|files| {
+                        files.iter().any(|f| {
+                            f.get("uris")
+                                .and_then(Value::as_array)
+                                .is_some_and(|uris| {
+                                    uris.iter().any(|u| {
+                                        u.get("uri")
+                                            .and_then(Value::as_str)
+                                            .is_some_and(|s| {
+                                                incoming_uris.contains(&s.trim().to_ascii_lowercase())
+                                                    || extract_btih(s).is_some_and(|b| incoming_btihs.contains(&b))
+                                            })
+                                    })
+                                })
+                        })
+                    });
+                if !hash_match && !uri_match {
+                    continue;
+                }
+                if idx < 2 && matches!(existing_status, "active" | "waiting" | "paused") {
+                    if live_match.is_none() {
+                        live_match = Some((existing_gid.to_owned(), existing_status.to_owned()));
+                    }
+                } else {
+                    stopped_dups.push(existing_gid.to_owned());
+                }
+            }
+        }
+        for dup_gid in stopped_dups {
+            let _ = connection.call("aria2.removeDownloadResult", vec![json!(dup_gid)]).await;
+        }
+        if let Some((existing_gid, status)) = live_match {
+            if status == "paused" {
+                let _ = connection.call("aria2.unpause", vec![json!(existing_gid)]).await;
+            }
+            let _ = connection.call("aria2.saveSession", vec![]).await;
+            return Ok(existing_gid);
+        }
+    }
+
     let mut options = serde_json::Map::new();
     options.insert("dir".to_owned(), json!(destination.to_string_lossy()));
     options.insert("continue".to_owned(), json!("true"));
@@ -645,7 +1101,7 @@ pub(crate) async fn aria2_add_download(
     options.insert("http-accept-gzip".to_owned(), json!("true"));
     options.insert("remote-time".to_owned(), json!("true"));
     options.insert("reuse-uri".to_owned(), json!("true"));
-    options.insert("file-allocation".to_owned(), json!("none"));
+    options.insert("file-allocation".to_owned(), json!(alloc_method));
     options.insert(
         "user-agent".to_owned(),
         json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -662,7 +1118,7 @@ pub(crate) async fn aria2_add_download(
         options.insert("allow-overwrite".to_owned(), json!("true"));
         options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("120"));
+        options.insert("bt-max-peers".to_owned(), json!("64"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
@@ -683,14 +1139,16 @@ pub(crate) async fn aria2_add_download(
     if let Some(file_name) = request.file_name.as_deref() {
         options.insert("out".to_owned(), json!(file_name.trim()));
     }
-    let result = connection
-        .call("aria2.addUri", vec![json!(urls), Value::Object(options)])
+    let result = service
+        .call_with_recovery(&app, "aria2.addUri", vec![json!(urls), Value::Object(options)])
         .await?;
     let gid = result
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| "aria2 did not return a download ID.".to_owned())?;
-    let _ = connection.call("aria2.saveSession", vec![]).await;
+    if let Some(conn) = service.existing_connection()? {
+        let _ = conn.call("aria2.saveSession", vec![]).await;
+    }
     Ok(gid)
 }
 
@@ -732,7 +1190,7 @@ pub(crate) async fn aria2_download_status(
         .map_err(|error| format!("aria2 returned an invalid download status: {error}"))
 }
 
-fn is_safe_to_remove_directory(dir: &Path, app: &AppHandle) -> bool {
+pub(crate) fn is_safe_to_remove_directory(dir: &Path, app: &AppHandle) -> bool {
     let Ok(canonical) = dir.canonicalize() else {
         return false;
     };
@@ -915,6 +1373,11 @@ async fn retry_download_impl(
 
     // Re-add download with continue enabled
     let mut options = serde_json::Map::new();
+    let alloc_method = dir
+        .as_deref()
+        .map(Path::new)
+        .map(recommended_file_allocation)
+        .unwrap_or_else(|| recommended_file_allocation(&resolve_default_download_directory(app)));
     if let Some(ref d) = dir {
         options.insert("dir".to_owned(), json!(d));
     }
@@ -933,7 +1396,7 @@ async fn retry_download_impl(
     options.insert("http-accept-gzip".to_owned(), json!("true"));
     options.insert("remote-time".to_owned(), json!("true"));
     options.insert("reuse-uri".to_owned(), json!("true"));
-    options.insert("file-allocation".to_owned(), json!("none"));
+    options.insert("file-allocation".to_owned(), json!(alloc_method));
     options.insert(
         "user-agent".to_owned(),
         json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -950,7 +1413,7 @@ async fn retry_download_impl(
         options.insert("allow-overwrite".to_owned(), json!("true"));
         options.insert("auto-file-renaming".to_owned(), json!("false"));
         options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("120"));
+        options.insert("bt-max-peers".to_owned(), json!("64"));
         options.insert("seed-time".to_owned(), json!("0"));
         options.insert(
             "bt-tracker".to_owned(),
@@ -1080,133 +1543,287 @@ pub(crate) async fn aria2_retry_download(
     retry_download_impl(&app, &service, &gid).await
 }
 
+fn record_dir_target(
+    raw: &str,
+    target_dir_keys: &mut HashSet<String>,
+    dirs_to_delete: &mut Vec<PathBuf>,
+    files_to_delete: &mut Vec<PathBuf>,
+) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let p = PathBuf::from(trimmed);
+    if p.is_file() {
+        files_to_delete.push(p);
+        files_to_delete.push(PathBuf::from(format!("{trimmed}.aria2")));
+        return;
+    }
+    let key = normalize_path_key(trimmed);
+    if target_dir_keys.insert(key) {
+        dirs_to_delete.push(p);
+        files_to_delete.push(PathBuf::from(format!(
+            "{}.aria2",
+            trimmed.trim_end_matches(&['\\', '/'][..])
+        )));
+    }
+}
+
+pub(crate) async fn purge_matching_downloads(
+    app: &AppHandle,
+    service: &Aria2Service,
+    gid: Option<&str>,
+    extra_dir: Option<&str>,
+    download_url: Option<&str>,
+    should_delete_files: bool,
+) -> Result<(), String> {
+    let mut target_gids: HashSet<String> = HashSet::new();
+    let mut target_btihs: HashSet<String> = HashSet::new();
+    let mut target_uris: HashSet<String> = HashSet::new();
+    let mut target_dir_keys: HashSet<String> = HashSet::new();
+    let mut files_to_delete: Vec<PathBuf> = Vec::new();
+    let mut dirs_to_delete: Vec<PathBuf> = Vec::new();
+
+    if let Some(d) = extra_dir {
+        record_dir_target(d, &mut target_dir_keys, &mut dirs_to_delete, &mut files_to_delete);
+    }
+    if let Some(u) = download_url {
+        let trimmed = u.trim();
+        if !trimmed.is_empty() {
+            target_uris.insert(trimmed.to_ascii_lowercase());
+            if let Some(btih) = extract_btih(trimmed) {
+                target_btihs.insert(btih);
+            }
+        }
+    }
+
+    let valid_primary_gid = gid.map(str::trim).filter(|g| validate_gid(g).is_ok());
+    if let Some(g) = valid_primary_gid {
+        target_gids.insert(g.to_owned());
+    }
+
+    let mut rpc_failed = false;
+    let conn_opt = match service.connection(app) {
+        Ok(c) => Some(c),
+        Err(_) => {
+            rpc_failed = true;
+            None
+        }
+    };
+
+    if let Some(ref connection) = conn_opt {
+        if let Some(primary) = valid_primary_gid {
+            if let Ok(status) = connection
+                .call(
+                    "aria2.tellStatus",
+                    vec![
+                        json!(primary),
+                        json!(["dir", "files", "followedBy", "following", "infoHash"]),
+                    ],
+                )
+                .await
+            {
+                if let Some(following) = status.get("following").and_then(Value::as_str) {
+                    let s = following.trim();
+                    if !s.is_empty() {
+                        target_gids.insert(s.to_owned());
+                    }
+                }
+                if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
+                    for f in followed_by {
+                        if let Some(s) = f.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            target_gids.insert(s.to_owned());
+                        }
+                    }
+                }
+                if let Some(hash) = status.get("infoHash").and_then(Value::as_str) {
+                    let h = hash.trim().to_ascii_lowercase();
+                    if !h.is_empty() {
+                        target_btihs.insert(h);
+                    }
+                }
+                if let Some(dir_str) = status.get("dir").and_then(Value::as_str) {
+                    record_dir_target(dir_str, &mut target_dir_keys, &mut dirs_to_delete, &mut files_to_delete);
+                }
+                if let Some(files) = status.get("files").and_then(Value::as_array) {
+                    for f in files {
+                        if let Some(path_str) = f.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                            files_to_delete.push(PathBuf::from(path_str));
+                            files_to_delete.push(PathBuf::from(format!("{path_str}.aria2")));
+                        }
+                        if let Some(uris) = f.get("uris").and_then(Value::as_array) {
+                            for u in uris {
+                                if let Some(uri_str) = u.get("uri").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                                    target_uris.insert(uri_str.to_ascii_lowercase());
+                                    if let Some(btih) = extract_btih(uri_str) {
+                                        target_btihs.insert(btih);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also scan all live/queued/stopped items for duplicate tasks sharing the same infoHash, URI, or directory
+        let scan_keys = json!(["gid", "dir", "files", "followedBy", "following", "infoHash"]);
+        if let Ok(results) = connection
+            .multicall(vec![
+                ("aria2.tellActive", vec![scan_keys.clone()]),
+                ("aria2.tellWaiting", vec![json!(0), json!(100), scan_keys.clone()]),
+                ("aria2.tellStopped", vec![json!(0), json!(100), scan_keys]),
+            ])
+            .await
+        {
+            for res in results {
+                let Ok(Value::Array(items)) = res else { continue };
+                for item in items {
+                    let Some(item_gid) = item.get("gid").and_then(Value::as_str).map(str::trim) else {
+                        continue;
+                    };
+                    let gid_hit = target_gids.contains(item_gid)
+                        || item.get("following").and_then(Value::as_str).is_some_and(|f| target_gids.contains(f.trim()))
+                        || item.get("followedBy").and_then(Value::as_array).is_some_and(|arr| {
+                            arr.iter().filter_map(Value::as_str).any(|f| target_gids.contains(f.trim()))
+                        });
+                    let hash_hit = item
+                        .get("infoHash")
+                        .and_then(Value::as_str)
+                        .is_some_and(|h| target_btihs.contains(&h.trim().to_ascii_lowercase()));
+                    let dir_hit = item
+                        .get("dir")
+                        .and_then(Value::as_str)
+                        .map(normalize_path_key)
+                        .is_some_and(|d| !d.is_empty() && target_dir_keys.contains(&d));
+                    let uri_hit = item.get("files").and_then(Value::as_array).is_some_and(|files| {
+                        files.iter().any(|f| {
+                            f.get("uris").and_then(Value::as_array).is_some_and(|uris| {
+                                uris.iter().filter_map(|u| u.get("uri").and_then(Value::as_str)).any(|u| {
+                                    target_uris.contains(&u.trim().to_ascii_lowercase())
+                                        || extract_btih(u).is_some_and(|b| target_btihs.contains(&b))
+                                })
+                            })
+                        })
+                    });
+                    if !(gid_hit || hash_hit || dir_hit || uri_hit) {
+                        continue;
+                    }
+                    target_gids.insert(item_gid.to_owned());
+                    if let Some(following) = item.get("following").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        target_gids.insert(following.to_owned());
+                    }
+                    if let Some(followed_by) = item.get("followedBy").and_then(Value::as_array) {
+                        for f in followed_by {
+                            if let Some(s) = f.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                target_gids.insert(s.to_owned());
+                            }
+                        }
+                    }
+                    if let Some(dir_str) = item.get("dir").and_then(Value::as_str) {
+                        record_dir_target(dir_str, &mut target_dir_keys, &mut dirs_to_delete, &mut files_to_delete);
+                    }
+                    if let Some(files) = item.get("files").and_then(Value::as_array) {
+                        for f in files {
+                            if let Some(path_str) = f.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                                files_to_delete.push(PathBuf::from(path_str));
+                                files_to_delete.push(PathBuf::from(format!("{path_str}.aria2")));
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            rpc_failed = true;
+        }
+
+        if !target_gids.is_empty() {
+            for target_gid in &target_gids {
+                if connection.call("aria2.forceRemove", vec![json!(target_gid)]).await.is_err() {
+                    // May already be stopped; ignore unless transport failure
+                }
+            }
+            thread::sleep(Duration::from_millis(120));
+            for target_gid in &target_gids {
+                let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
+            }
+            if connection.call("aria2.saveSession", vec![]).await.is_err() {
+                rpc_failed = true;
+            }
+        }
+    }
+
+    // Always scrub matching tasks from aria2.session on disk so deleted downloads never resurrect
+    let session_file = aria2_app_data_dir(app).join("aria2.session");
+    let filter = SessionFilter {
+        gids: target_gids.iter().map(|g| g.to_ascii_lowercase()).collect(),
+        btihs: target_btihs.clone(),
+        uris: target_uris,
+        dirs: target_dir_keys,
+    };
+    remove_from_session_file(&session_file, &filter);
+
+    if should_delete_files {
+        // If aria2c RPC was unreachable while active files needed deletion, reset hung aria2c so file handles close
+        if rpc_failed {
+            if let Some(ref conn) = conn_opt {
+                service.restart_if_matches(conn);
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+
+        let mut failures = Vec::new();
+        for f in &files_to_delete {
+            if let Err(err) = force_remove_file(f) {
+                failures.push(err);
+            }
+        }
+
+        for dir in &dirs_to_delete {
+            for hash in &target_btihs {
+                let torrent_meta = dir.join(format!("{hash}.torrent"));
+                let _ = force_remove_file(&torrent_meta);
+            }
+            if dir.exists() && is_safe_to_remove_directory(dir, app) {
+                if let Err(err) = force_remove_dir_all(dir) {
+                    failures.push(err);
+                }
+            }
+        }
+
+        if !failures.is_empty() {
+            return Err(format!("Could not remove all download files: {}", failures.join("; ")));
+        }
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn aria2_cancel_download(
     app: AppHandle,
     service: tauri::State<'_, Aria2Service>,
     gid: String,
     delete_files: Option<bool>,
+    extra_dir: Option<String>,
+    download_url: Option<String>,
 ) -> Result<(), String> {
-    validate_gid(&gid)?;
-    let connection = service.connection(&app)?;
-    let should_delete_files = delete_files.unwrap_or(true);
-
-    let mut related_gids = vec![gid.clone()];
-    let mut files_to_delete = Vec::new();
-    let mut dir_to_delete = None;
-
-    if let Ok(status) = connection
-        .call(
-            "aria2.tellStatus",
-            vec![
-                json!(gid),
-                json!(["dir", "files", "followedBy", "following"]),
-            ],
-        )
-        .await
+    let gid_trimmed = gid.trim();
+    if validate_gid(gid_trimmed).is_err()
+        && extra_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none()
+        && download_url.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none()
     {
-        if let Some(following) = status.get("following").and_then(Value::as_str) {
-            let s = following.trim();
-            if !s.is_empty() {
-                related_gids.push(s.to_string());
-            }
-        }
-        if let Some(followed_by) = status.get("followedBy").and_then(Value::as_array) {
-            for f in followed_by {
-                if let Some(s) = f.as_str() {
-                    let st = s.trim();
-                    if !st.is_empty() {
-                        related_gids.push(st.to_string());
-                    }
-                }
-            }
-        }
-        if let Some(dir_str) = status.get("dir").and_then(Value::as_str) {
-            let trimmed = dir_str.trim();
-            if !trimmed.is_empty() {
-                dir_to_delete = Some(PathBuf::from(trimmed));
-            }
-        }
-        if let Some(files) = status.get("files").and_then(Value::as_array) {
-            for f in files {
-                if let Some(path_str) = f.get("path").and_then(Value::as_str) {
-                    let trimmed = path_str.trim();
-                    if !trimmed.is_empty() {
-                        let p = PathBuf::from(trimmed);
-                        files_to_delete.push(p);
-                        files_to_delete.push(PathBuf::from(format!("{trimmed}.aria2")));
-                    }
-                }
-            }
-        }
+        return Err("A valid aria2 download ID or target path is required.".to_owned());
     }
-
-    for other_gid in &related_gids {
-        if other_gid == &gid {
-            continue;
-        }
-        if let Ok(other_status) = connection
-            .call(
-                "aria2.tellStatus",
-                vec![json!(other_gid), json!(["dir", "files"])],
-            )
-            .await
-        {
-            if dir_to_delete.is_none() {
-                if let Some(dir_str) = other_status.get("dir").and_then(Value::as_str) {
-                    let trimmed = dir_str.trim();
-                    if !trimmed.is_empty() {
-                        dir_to_delete = Some(PathBuf::from(trimmed));
-                    }
-                }
-            }
-            if let Some(files) = other_status.get("files").and_then(Value::as_array) {
-                for f in files {
-                    if let Some(path_str) = f.get("path").and_then(Value::as_str) {
-                        let trimmed = path_str.trim();
-                        if !trimmed.is_empty() {
-                            let p = PathBuf::from(trimmed);
-                            files_to_delete.push(p);
-                            files_to_delete.push(PathBuf::from(format!("{trimmed}.aria2")));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 1. Forcibly remove from aria2
-    for target_gid in &related_gids {
-        let _ = connection.call("aria2.forceRemove", vec![json!(target_gid)]).await;
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    for target_gid in &related_gids {
-        let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
-    }
-
-    let _ = connection.call("aria2.saveSession", vec![]).await;
-
-    // 2. Delete downloaded files and directories if requested
-    if should_delete_files {
-        // Small delay to let aria2 close any open file handles on Windows
-        std::thread::sleep(Duration::from_millis(80));
-
-        // Delete explicit files and .aria2 control files
-        for f in &files_to_delete {
-            if f.is_file() {
-                let _ = std::fs::remove_file(f);
-            }
-        }
-
-        // If a dedicated safe game directory was created for this download, remove it and all contents
-        if let Some(dir) = dir_to_delete {
-            if is_safe_to_remove_directory(&dir, &app) {
-                let _ = std::fs::remove_dir_all(&dir);
-            }
-        }
-    }
-
-    Ok(())
+    purge_matching_downloads(
+        &app,
+        &service,
+        Some(gid_trimmed),
+        extra_dir.as_deref(),
+        download_url.as_deref(),
+        delete_files.unwrap_or(true),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1318,13 +1935,27 @@ pub(crate) async fn aria2_list_downloads(
         "infoHash"
     ]);
 
-    let active_res = connection.call("aria2.tellActive", vec![keys.clone()]).await;
-    let waiting_res = connection
-        .call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()])
-        .await;
-    let stopped_res = connection
-        .call("aria2.tellStopped", vec![json!(0), json!(100), keys])
-        .await;
+    let (active_res, waiting_res, stopped_res) = if let Ok(batch) = connection
+        .multicall(vec![
+            ("aria2.tellActive", vec![keys.clone()]),
+            ("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()]),
+            ("aria2.tellStopped", vec![json!(0), json!(100), keys.clone()]),
+        ])
+        .await
+    {
+        let mut iter = batch.into_iter();
+        (
+            iter.next().unwrap_or_else(|| Err("missing active".to_owned())),
+            iter.next().unwrap_or_else(|| Err("missing waiting".to_owned())),
+            iter.next().unwrap_or_else(|| Err("missing stopped".to_owned())),
+        )
+    } else {
+        (
+            connection.call("aria2.tellActive", vec![keys.clone()]).await,
+            connection.call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()]).await,
+            connection.call("aria2.tellStopped", vec![json!(0), json!(100), keys]).await,
+        )
+    };
 
     if active_res.is_err() && waiting_res.is_err() {
         return Err("Could not query active or waiting downloads from aria2 engine.".to_owned());
@@ -1466,5 +2097,49 @@ mod tests {
         let secret = generate_rpc_secret();
         assert_eq!(secret.len(), 16);
         assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn test_extract_btih_and_sanitize_session() {
+        let sample = concat!(
+            "magnet:?xt=urn:btih:5ea0f2bb95a2f71f1f7b433045bcb43d3ef7cd4b&dn=GameA\r\n",
+            " gid=1111111111111111\r\n",
+            " dir=C:\\Downloads\\GameA\r\n",
+            " file-allocation=none\r\n",
+            "magnet:?xt=urn:btih:5EA0F2BB95A2F71F1F7B433045BCB43D3EF7CD4B&dn=GameA_dup\r\n",
+            " gid=2222222222222222\r\n",
+            " dir=C:\\Downloads\\GameA\r\n",
+            " file-allocation=none\r\n",
+            "https://example.com/file.zip\r\n",
+            " gid=3333333333333333\r\n",
+            " dir=C:\\Downloads\\OtherGame\r\n"
+        );
+        let deduped = sanitize_session_content(sample, Some("falloc"), None);
+        assert!(!deduped.contains("gid=1111111111111111"));
+        assert!(deduped.contains("gid=2222222222222222"));
+        assert!(deduped.contains("file-allocation=falloc"));
+        assert!(deduped.contains("gid=3333333333333333"));
+
+        let mut drop = SessionFilter::default();
+        drop.btihs.insert("5ea0f2bb95a2f71f1f7b433045bcb43d3ef7cd4b".to_owned());
+        let purged = sanitize_session_content(&deduped, None, Some(&drop));
+        assert!(!purged.contains("5ea0f2bb"));
+        assert!(!purged.contains("gid=2222222222222222"));
+        assert!(purged.contains("gid=3333333333333333"));
+    }
+
+    #[test]
+    fn test_force_remove_dir_all_clears_readonly() {
+        let dir = std::env::temp_dir().join(format!("ds_aria2_rm_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let file = dir.join("sub").join("locked.bin");
+        std::fs::write(&file, b"hello").unwrap();
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+
+        assert!(force_remove_dir_all(&dir).unwrap());
+        assert!(!dir.exists());
     }
 }

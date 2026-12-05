@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check } from 'lucide-react';
 import { DialogShell } from '../modals/DialogShell';
+import { Checkbox } from '../ui/Checkbox';
 import { imageFileToAvatarDataUrl } from '../../lib/avatar';
 
 export const CreateProfileDialog = ({ open, onDismiss, onCreate }) => {
@@ -89,16 +89,12 @@ export const CreateProfileDialog = ({ open, onDismiss, onCreate }) => {
             <h3 id="show-installed-games-label" className="text-sm font-medium text-gray-100">Show installed Steam games</h3>
             <p className="mt-1 text-xs leading-relaxed text-gray-400">Include games already installed through Steam in this profile’s library.</p>
           </div>
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={showInstalledGames}
-            aria-labelledby="show-installed-games-label"
-            onClick={() => setShowInstalledGames((enabled) => !enabled)}
-            className={`grid h-6 w-6 flex-shrink-0 place-items-center rounded border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${showInstalledGames ? 'border-white/50 text-white' : 'border-white/25 text-transparent hover:border-white/45'}`}
-          >
-            <Check size={15} strokeWidth={2.5} />
-          </button>
+          <Checkbox
+            checked={showInstalledGames}
+            onChange={setShowInstalledGames}
+            ariaLabelledBy="show-installed-games-label"
+            size="lg"
+          />
         </div>
         {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
         <div className="mt-6 flex justify-end gap-2">

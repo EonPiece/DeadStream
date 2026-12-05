@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
+import { Checkbox } from '../ui/Checkbox';
 
 export const GameBypassDialog = ({
   open,
@@ -168,24 +169,12 @@ export const GameBypassDialog = ({
           ) : (
             /* Default Preference Checkbox */
             <label className="flex items-center gap-3 mb-6 cursor-pointer group select-none">
-              <div className="relative flex items-center justify-center w-5 h-5 border border-gray-600 rounded bg-black/30 group-hover:border-white/60 transition-colors shrink-0">
-                <input
-                  type="checkbox"
-                  checked={preferByDefault}
-                  onChange={(e) => setPreferByDefault(e.target.checked)}
-                  disabled={applying}
-                  className="peer appearance-none w-full h-full cursor-pointer rounded disabled:cursor-not-allowed"
-                />
-                <svg
-                  className={`absolute w-3.5 h-3.5 text-white pointer-events-none transition-opacity ${preferByDefault ? 'opacity-100' : 'opacity-0 peer-checked:opacity-100'}`}
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-              </div>
+              <Checkbox
+                checked={preferByDefault}
+                onChange={setPreferByDefault}
+                disabled={applying}
+                size="sm"
+              />
               <span className="text-sm text-gray-300 group-hover:text-white transition-colors">
                 Apply game bypasses automatically by default
               </span>

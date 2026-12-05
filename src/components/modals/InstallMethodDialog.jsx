@@ -1,10 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useState, useEffect, useMemo } from 'react';
 import {
+  Calendar,
+  CheckCircle2,
   Download,
+  ExternalLink,
   FolderOpen,
+  Layers,
   Loader2,
   Radio,
+  Search,
 } from 'lucide-react';
 import { DialogShell } from './DialogShell';
 import { aria2Engine } from '../../lib/aria2';
@@ -431,14 +436,14 @@ export const InstallMethodDialog = ({
     }
   };
 
-  // Card classes per view matching user specs
+  // Card classes per view (original View 1 + minimal compact Views 2-4)
   let cardClassName = 'bg-[#2F3030] rounded-xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden border border-white/5 animate-fade-in';
   if (view === 'sources') {
-    cardClassName = 'bg-[#2F3030] rounded-xl w-full max-w-2xl shadow-2xl flex flex-col overflow-hidden border border-white/5 animate-fade-in';
+    cardClassName = 'bg-[#2F3030] rounded-lg w-full max-w-2xl shadow-2xl shadow-black/60 flex flex-col overflow-hidden border border-white/[0.08] animate-fade-in';
   } else if (view === 'confirm') {
-    cardClassName = 'bg-[#2F3030] rounded-xl w-full max-w-xl shadow-2xl flex flex-col overflow-hidden border border-white/5 animate-fade-in';
+    cardClassName = 'bg-[#2F3030] rounded-lg w-full max-w-lg shadow-2xl shadow-black/60 flex flex-col overflow-hidden border border-white/[0.08] animate-fade-in';
   } else if (view === 'success') {
-    cardClassName = 'bg-[#2F3030] rounded-xl w-full max-w-lg shadow-2xl flex flex-col items-center p-10 border border-white/5 animate-pop-in text-center';
+    cardClassName = 'bg-[#2F3030] rounded-lg w-full max-w-md shadow-2xl shadow-black/60 flex flex-col items-center p-6 border border-white/[0.08] animate-pop-in text-center';
   }
 
   return (
@@ -504,50 +509,44 @@ export const InstallMethodDialog = ({
         </div>
       )}
 
-      {/* VIEW 2: SOURCES LIST - Compact */}
+      {/* VIEW 2: SOURCES LIST */}
       {view === 'sources' && (
         <>
-          {/* Header Section (Edge-to-edge border) */}
-          <div className="px-6 py-4 border-b border-white/10">
-            <h2 id="install-method-title" className="text-lg font-semibold text-white tracking-tight">
+          <div className="px-5 py-3.5 border-b border-white/[0.08]">
+            <h2 id="install-method-title" className="text-base font-semibold text-white tracking-tight">
               Available Downloads
             </h2>
             <p className="text-gray-400 text-xs mt-0.5">Select a repack or direct download source</p>
           </div>
 
-          {/* Content Section */}
-          <div className="p-6 flex flex-col gap-4">
+          <div className="p-5 flex flex-col gap-3">
             {/* Search Bar */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 fetchSources(searchQuery);
               }}
-              className="flex items-center bg-black/20 border border-white/10 rounded-lg p-1.5 focus-within:border-white/30 focus-within:bg-black/30 transition-colors"
+              className="flex h-9 items-center bg-black/25 border border-white/[0.08] rounded-md px-1 focus-within:border-white/25 transition-colors"
             >
-              <div className="pl-3 pr-2 text-gray-400">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-              </div>
+              <Search className="w-3.5 h-3.5 text-gray-400 ml-2 mr-2 shrink-0" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search games..."
-                className="flex-1 bg-transparent border-none outline-none text-white text-xs placeholder-gray-500 py-1"
+                placeholder="Search releases..."
+                className="flex-1 bg-transparent border-none outline-none text-white text-xs placeholder-gray-500 min-w-0"
               />
               <button
                 type="submit"
                 disabled={loadingSources}
-                className="bg-[#404141] hover:bg-[#4a4b4b] text-gray-200 text-xs font-medium px-3.5 py-1 rounded-md transition-colors ml-2 disabled:opacity-50"
+                className="h-7 bg-white/[0.08] hover:bg-white/[0.14] text-gray-200 hover:text-white text-xs font-medium px-3 rounded transition-colors ml-1.5 disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 Search
               </button>
             </form>
 
-            {/* Filters / Pills */}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Filters */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
               {availableSourceFilters.map((s) => {
                 const isSelected = activeSourceFilter === s;
                 const label = s === 'all' ? 'All Sources' : SOURCE_LABELS[s] || s;
@@ -558,8 +557,8 @@ export const InstallMethodDialog = ({
                     onClick={() => setActiveSourceFilter(s)}
                     className={
                       isSelected
-                        ? 'bg-white text-black px-3 py-1 rounded-md text-xs font-normal shadow-sm transition-transform active:scale-95'
-                        : 'bg-transparent border border-white/10 text-gray-400 hover:text-white hover:border-white/30 px-3 py-1 rounded-md text-xs font-normal transition-all active:scale-95'
+                        ? 'inline-flex h-6 items-center justify-center rounded border border-white bg-white px-2.5 text-[11px] font-medium leading-none text-[#202020] transition-colors'
+                        : 'inline-flex h-6 items-center justify-center rounded border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11px] font-normal leading-none text-gray-400 transition-colors hover:border-white/20 hover:text-white'
                     }
                   >
                     {label}
@@ -569,10 +568,10 @@ export const InstallMethodDialog = ({
             </div>
 
             {/* Download Options List */}
-            <div ref={sourcesScrollRef} className="flex flex-col gap-3 max-h-[310px] overflow-y-auto pr-2 -mr-2 scroll-fade">
+            <div ref={sourcesScrollRef} className="flex flex-col gap-2 max-h-[300px] overflow-y-auto pr-1.5 -mr-1.5 scroll-fade">
               {loadingSources ? (
-                <div className="flex h-36 flex-col items-center justify-center gap-2 text-gray-400">
-                  <Loader2 className="w-5 h-5 animate-spin text-white" />
+                <div className="flex h-32 flex-col items-center justify-center gap-2 text-gray-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
                   <span className="text-xs">Searching download sources…</span>
                 </div>
               ) : filteredDownloads.length > 0 ? (
@@ -582,33 +581,29 @@ export const InstallMethodDialog = ({
                   return (
                     <div
                       key={idx}
-                      className="border border-white/10 rounded-lg p-3.5 sm:p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white/[0.02] hover:bg-white/[0.04] transition-colors group"
+                      className="border border-white/[0.08] rounded-md px-3.5 py-2.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white/[0.02] hover:bg-white/[0.04] transition-colors group"
                     >
-                      <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-                        <div className="flex items-center gap-2.5">
-                          <span className="bg-white/10 text-gray-300 text-[10px] font-bold px-1.5 py-0.5 rounded tracking-wide uppercase">
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="bg-white/[0.08] text-gray-300 text-[10px] font-semibold px-1.5 py-0.5 rounded tracking-wide uppercase">
                             {sourceName}
                           </span>
-                          <span className="text-xs text-gray-300 font-medium">
+                          <span className="text-[11px] text-gray-400 font-medium">
                             {release.fileSize || 'Unknown size'}
                           </span>
                         </div>
-                        <h3 className="text-white font-medium text-sm leading-snug group-hover:text-white transition-colors">
+                        <h3 className="text-white font-medium text-xs leading-snug truncate" title={release.title}>
                           {release.title}
                         </h3>
-                        <div className="flex items-center gap-4 text-gray-500 text-[11px] font-medium">
+                        <div className="flex items-center gap-3.5 text-gray-500 text-[11px]">
                           {release.uploadDate && (
                             <div className="flex items-center gap-1">
-                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                              </svg>
+                              <Calendar className="w-3 h-3" />
                               <span>{new Date(release.uploadDate).toLocaleDateString()}</span>
                             </div>
                           )}
                           <div className="flex items-center gap-1">
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                            </svg>
+                            <Layers className="w-3 h-3" />
                             <span>{uriCount} {uriCount === 1 ? 'link' : 'links'}</span>
                           </div>
                         </div>
@@ -617,21 +612,17 @@ export const InstallMethodDialog = ({
                       <button
                         type="button"
                         onClick={() => handleSelectRelease(release)}
-                        className="w-full sm:w-auto bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-4 py-2 rounded-md text-xs font-normal flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                        className="w-full sm:w-auto h-7 bg-white text-[#202020] hover:bg-gray-200 active:scale-[0.98] transition-all px-3 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                       >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                        </svg>
+                        <Download className="w-3.5 h-3.5" />
                         <span>Download</span>
                       </button>
                     </div>
                   );
                 })
               ) : (
-                <div className="flex h-36 flex-col items-center justify-center gap-1.5 text-center text-gray-400">
-                  <svg className="w-7 h-7 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                  </svg>
+                <div className="flex h-32 flex-col items-center justify-center gap-1.5 text-center text-gray-400">
+                  <Search className="w-5 h-5 opacity-40" />
                   <p className="text-xs font-medium text-gray-300">No releases found</p>
                   <p className="max-w-xs text-[11px] text-gray-500">
                     Try searching with a shorter title or a different keyword above.
@@ -639,26 +630,24 @@ export const InstallMethodDialog = ({
                 </div>
               )}
 
-              {/* Spacer */}
-              <div className="h-4 shrink-0 w-full" />
+              <div className="h-2 shrink-0 w-full" />
             </div>
 
             {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           </div>
 
-          {/* Footer Section */}
-          <div className="px-6 pb-4 pt-1 flex justify-between items-center mt-auto">
+          <div className="px-5 py-3 border-t border-white/[0.08] flex justify-between items-center mt-auto">
             <button
               type="button"
               onClick={() => setView('methods')}
-              className="text-gray-400 hover:text-white text-xs font-medium transition-colors"
+              className="h-8 rounded-md px-3 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               Back
             </button>
             <button
               type="button"
               onClick={onCancel}
-              className="text-gray-400 hover:text-white text-xs font-medium transition-colors"
+              className="h-8 rounded-md px-3 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               Cancel
             </button>
@@ -666,86 +655,85 @@ export const InstallMethodDialog = ({
         </>
       )}
 
-      {/* VIEW 3: CONFIRM DOWNLOAD (Exact layout requested) */}
+      {/* VIEW 3: CONFIRM DOWNLOAD */}
       {view === 'confirm' && selectedRelease && (
         <>
-          {/* Header Section (Edge-to-edge border) */}
-          <div className="px-6 py-4 border-b border-white/10">
-            <h2 id="install-method-title" className="text-xl font-semibold text-white tracking-tight">
+          <div className="px-5 py-3.5 border-b border-white/[0.08]">
+            <h2 id="install-method-title" className="text-base font-semibold text-white tracking-tight">
               Confirm Download
             </h2>
-            <p className="text-gray-400 text-sm mt-1">Configure download destination folder and mirror</p>
+            <p className="text-gray-400 text-xs mt-0.5">Choose a destination folder and mirror</p>
           </div>
 
-          {/* Content Section */}
-          <div className="p-6 flex flex-col gap-5">
-            {/* Release Info Box */}
-            <div className="border border-white/10 rounded-xl p-4 bg-white/[0.02] flex flex-col gap-3">
-              <div className="flex justify-between items-start gap-4 text-[14px]">
-                <span className="text-gray-400 font-medium shrink-0">Release:</span>
-                <span className="text-white font-semibold text-right break-words min-w-0" title={selectedRelease.title}>
+          <div className="p-5 flex flex-col gap-3.5">
+            {/* Release Info Summary */}
+            <div className="border border-white/[0.08] rounded-md px-3.5 py-2.5 bg-white/[0.02] flex flex-col gap-1.5 text-xs">
+              <div className="flex justify-between items-start gap-4">
+                <span className="text-gray-400 shrink-0">Release</span>
+                <span className="text-white font-medium text-right break-words min-w-0" title={selectedRelease.title}>
                   {selectedRelease.title}
                 </span>
               </div>
-              <div className="flex justify-between items-center text-[14px]">
-                <span className="text-gray-400 font-medium">Size:</span>
-                <span className="text-white font-semibold">{selectedRelease.fileSize}</span>
+              <div className="flex justify-between items-center gap-4">
+                <span className="text-gray-400">Size</span>
+                <span className="text-white font-medium tabular-nums">{selectedRelease.fileSize}</span>
               </div>
-              <div className="flex justify-between items-center text-[14px]">
-                <span className="text-gray-400 font-medium">Source:</span>
-                <span className="text-white font-semibold capitalize">{selectedRelease.source}</span>
+              <div className="flex justify-between items-center gap-4">
+                <span className="text-gray-400">Source</span>
+                <span className="text-white font-medium">
+                  {selectedRelease.sourceName || SOURCE_LABELS[selectedRelease.source] || selectedRelease.source}
+                </span>
               </div>
             </div>
 
-            {/* Destination Folder Configuration */}
-            <div className="flex flex-col gap-2.5">
-              <label className="text-white text-sm font-medium">Download Destination Folder</label>
-              <div className="flex items-center bg-black/20 border border-white/10 rounded-lg p-1 focus-within:border-white/30 focus-within:bg-black/30 transition-colors group">
+            {/* Destination Folder */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-gray-300 text-xs font-medium">Destination Folder</label>
+              <div className="flex h-9 items-center bg-black/25 border border-white/[0.08] rounded-md px-1 focus-within:border-white/25 transition-colors">
                 <input
                   type="text"
                   value={destinationFolder}
                   onChange={(e) => setDestinationFolder(e.target.value)}
-                  className="flex-1 bg-transparent border-none outline-none text-white text-sm px-3 py-1 font-medium truncate"
+                  className="flex-1 bg-transparent border-none outline-none text-white text-xs px-2.5 truncate min-w-0"
                   placeholder="Select destination folder..."
                 />
                 <button
                   type="button"
                   onClick={handlePickFolder}
-                  className="bg-[#404141] hover:bg-[#4a4b4b] text-gray-200 text-sm font-medium px-3 py-1.5 rounded-md transition-colors flex items-center gap-2 border border-white/5 shadow-sm shrink-0"
+                  className="h-7 bg-white/[0.08] hover:bg-white/[0.14] text-gray-200 hover:text-white text-xs font-medium px-2.5 rounded transition-colors inline-flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                 >
-                  <svg className="w-4 h-4 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                  </svg>
+                  <FolderOpen className="w-3.5 h-3.5 text-gray-300" />
                   <span>Browse</span>
                 </button>
               </div>
             </div>
 
-            {/* Mirror / URI selection if multiple */}
+            {/* Mirror / Link selection if multiple */}
             {Array.isArray(selectedRelease.uris) && selectedRelease.uris.length > 1 && (
-              <div className="flex flex-col gap-2.5">
-                <label className="text-white text-sm font-medium">Download Mirror / Link</label>
-                <div ref={mirrorsScrollRef} className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1.5 scroll-fade">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-gray-300 text-xs font-medium">Mirror</label>
+                <div ref={mirrorsScrollRef} className="space-y-1 max-h-[132px] overflow-y-auto pr-1 scroll-fade">
                   {selectedRelease.uris.map((uri, idx) => {
                     const info = formatUriInfo(uri, idx);
+                    const isSelected = selectedUriIndex === idx;
                     return (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => setSelectedUriIndex(idx)}
-                        className={`w-full flex items-center justify-between rounded-lg p-2.5 text-left text-xs transition-colors ${
-                          selectedUriIndex === idx
-                            ? 'bg-white/10 border border-white/30 text-white font-medium'
-                            : 'bg-white/[0.02] border border-white/10 text-gray-400 hover:bg-white/[0.05] hover:text-white'
+                        className={`w-full min-h-[32px] flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          isSelected
+                            ? 'bg-white/[0.1] border border-white/25 text-white font-medium'
+                            : 'bg-white/[0.02] border border-white/[0.07] text-gray-400 hover:bg-white/[0.05] hover:text-white'
                         }`}
                       >
                         <div className="flex items-center gap-2 truncate pr-2">
-                          <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${info.badgeColor} shrink-0`}>
+                          <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${info.badgeColor} shrink-0`}>
                             {info.badge}
                           </span>
                           <span className="truncate">{info.name}</span>
                         </div>
-                        <Radio className={`w-3.5 h-3.5 shrink-0 ${selectedUriIndex === idx ? 'text-white' : 'opacity-40'}`} />
+                        <Radio className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-white' : 'opacity-35'}`} />
                       </button>
                     );
                   })}
@@ -753,13 +741,13 @@ export const InstallMethodDialog = ({
               </div>
             )}
 
-            {/* Web hoster browser fallback button */}
+            {/* Web hoster browser fallback */}
             {(() => {
               const currentChosen = selectedRelease?.uris?.[selectedUriIndex] || selectedRelease?.uris?.[0];
               if (isLinkProtector(currentChosen)) {
                 return (
-                  <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-white/15 bg-white/[0.04] text-gray-300 text-xs">
-                    <span className="truncate">This host requires browser verification / captcha.</span>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-white/[0.1] bg-white/[0.03] text-gray-300 text-xs">
+                    <span className="truncate">Host requires browser verification.</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -769,9 +757,10 @@ export const InstallMethodDialog = ({
                           window.open(currentChosen, '_blank');
                         }
                       }}
-                      className="px-2.5 py-1 bg-white/[0.08] hover:bg-white/[0.14] border border-white/20 text-white rounded font-medium transition-colors shrink-0"
+                      className="h-7 px-2.5 bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-white rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors shrink-0"
                     >
-                      Open in Browser
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open in Browser</span>
                     </button>
                   </div>
                 );
@@ -782,12 +771,11 @@ export const InstallMethodDialog = ({
             {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
           </div>
 
-          {/* Footer Section */}
-          <div className="px-8 pb-6 flex justify-between items-center mt-auto">
+          <div className="px-5 py-3 border-t border-white/[0.08] flex justify-between items-center mt-auto">
             <button
               type="button"
               onClick={() => setView('sources')}
-              className="text-gray-400 hover:text-white text-sm font-medium transition-colors"
+              className="h-8 rounded-md px-3 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               Back
             </button>
@@ -795,18 +783,16 @@ export const InstallMethodDialog = ({
               type="button"
               onClick={handleStartAria2Download}
               disabled={startingAria2}
-              className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-normal flex items-center justify-center gap-2.5 shadow-sm disabled:opacity-60"
+              className="h-8 bg-white text-[#202020] hover:bg-gray-200 active:scale-[0.98] transition-all px-3.5 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               {startingAria2 ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Queueing…</span>
                 </>
               ) : (
                 <>
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
+                  <Download className="w-3.5 h-3.5" />
                   <span>Start Download</span>
                 </>
               )}
@@ -815,36 +801,35 @@ export const InstallMethodDialog = ({
         </>
       )}
 
-      {/* VIEW 4: SUCCESS / DOWNLOAD QUEUED (Exact layout requested) */}
+      {/* VIEW 4: SUCCESS / DOWNLOAD QUEUED */}
       {view === 'success' && (
         <>
-          {/* Success Icon */}
-          <div className="w-16 h-16 rounded-full flex items-center justify-center mb-6">
-            <svg className="w-12 h-12 text-green-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <path d="M9 12l2 2 4-4"></path>
-            </svg>
+          <div className="flex items-center justify-center mb-3">
+            <CheckCircle2 className="w-9 h-9 text-emerald-400" strokeWidth={1.75} />
           </div>
 
-          {/* Title */}
-          <h2 id="install-method-title" className="text-2xl font-normal text-white tracking-tight mb-3">
-            Download Queued!
+          <h2 id="install-method-title" className="text-base font-semibold text-white tracking-tight">
+            Download Queued
           </h2>
 
-          {/* Description */}
-          <p className="text-gray-300 text-[15px] font-normal leading-relaxed max-w-md">
+          <p className="mt-1.5 text-gray-300 text-xs leading-relaxed max-w-sm">
             {selectedRelease?.title || game?.title} has been added to your downloads.
           </p>
 
-          {/* Folder Info */}
           {destinationFolder && (
-            <p className="text-gray-400 text-sm mt-3 font-normal truncate max-w-md">
-              Folder: {destinationFolder}
+            <p className="mt-2 text-gray-400 text-[11px] font-mono truncate max-w-full px-2" title={destinationFolder}>
+              {destinationFolder}
             </p>
           )}
 
-          {/* Actions */}
-          <div className="flex items-center justify-center gap-4 mt-8 w-full">
+          <div className="flex items-center justify-center gap-2.5 mt-5 w-full">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="h-8 rounded-md border border-white/[0.1] px-3.5 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              Done
+            </button>
             {onNavigateToDownloads && (
               <button
                 type="button"
@@ -852,21 +837,12 @@ export const InstallMethodDialog = ({
                   onNavigateToDownloads();
                   onCancel();
                 }}
-                className="bg-white text-black hover:bg-gray-200 active:scale-95 transition-all px-5 py-2.5 rounded-lg text-sm font-normal flex items-center justify-center gap-2.5 shadow-sm"
+                className="h-8 bg-white text-[#202020] hover:bg-gray-200 active:scale-[0.98] transition-all px-3.5 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
-                </svg>
+                <Download className="w-3.5 h-3.5" />
                 <span>Go to Downloads</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={onCancel}
-              className="bg-transparent border border-white/20 text-white hover:bg-white/10 active:scale-95 transition-all px-6 py-2.5 rounded-lg text-sm font-medium"
-            >
-              Done
-            </button>
           </div>
         </>
       )}

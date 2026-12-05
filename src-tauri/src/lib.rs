@@ -1642,9 +1642,7 @@ fn remove_file_if_present(path: &Path, allowed_root: &Path) -> Result<bool, Stri
             path.display()
         ));
     }
-    fs::remove_file(path)
-        .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
-    Ok(true)
+    aria2_engine::force_remove_file(path)
 }
 
 fn validated_install_directory(
@@ -1825,6 +1823,7 @@ fn remove_steam_game_sync(
 
     let mut manifest_paths = Vec::new();
     let mut game_directories = Vec::new();
+    let mut failures = Vec::new();
     for library_root in library_roots(&steam_root) {
         let canonical_library = match library_root.canonicalize() {
             Ok(c) => c,
@@ -1837,11 +1836,15 @@ fn remove_steam_game_sync(
 
         let downloading_path = steamapps.join("downloading").join(app_id.to_string());
         if downloading_path.is_dir() {
-            let _ = fs::remove_dir_all(&downloading_path);
+            if let Err(error) = aria2_engine::force_remove_dir_all(&downloading_path) {
+                failures.push(error);
+            }
         }
         let temp_path = steamapps.join("temp").join(app_id.to_string());
         if temp_path.is_dir() {
-            let _ = fs::remove_dir_all(&temp_path);
+            if let Err(error) = aria2_engine::force_remove_dir_all(&temp_path) {
+                failures.push(error);
+            }
         }
 
         let manifest_path = steamapps.join(format!("appmanifest_{app_id}.acf"));
@@ -1881,7 +1884,6 @@ fn remove_steam_game_sync(
         manifest_paths.push((manifest_path, canonical_library));
     }
 
-    let mut failures = Vec::new();
     let mut steam_files_removed = 0;
     let mut game_directories_removed = 0;
     let mut app_manifests_removed = 0;
@@ -1896,12 +1898,10 @@ fn remove_steam_game_sync(
         if !path.exists() {
             continue;
         }
-        match fs::remove_dir_all(&path) {
-            Ok(()) => game_directories_removed += 1,
-            Err(error) => failures.push(format!(
-                "Could not remove game folder {}: {error}",
-                path.display()
-            )),
+        match aria2_engine::force_remove_dir_all(&path) {
+            Ok(true) => game_directories_removed += 1,
+            Ok(false) => {}
+            Err(error) => failures.push(error),
         }
     }
     for (path, allowed_root) in manifest_paths {
@@ -1932,42 +1932,95 @@ fn remove_steam_game_sync(
 
 #[tauri::command]
 async fn remove_steam_game(
+    app: AppHandle,
+    service: tauri::State<'_, aria2_engine::Aria2Service>,
     app_id: u32,
     steam_folder: Option<String>,
     custom_path: Option<String>,
+    custom_dir: Option<String>,
+    gid: Option<String>,
+    download_url: Option<String>,
     keep_lua: Option<bool>,
 ) -> Result<SteamRemovalReceipt, String> {
+    let keep_lua_files = keep_lua.unwrap_or(true);
+    let custom_dir_clean = custom_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let custom_path_clean = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let gid_clean = gid.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let url_clean = download_url.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+
+    if gid_clean.is_some() || custom_dir_clean.is_some() || custom_path_clean.is_some() || url_clean.is_some() {
+        let purge_dir = custom_dir_clean.as_deref().or(custom_path_clean.as_deref());
+        aria2_engine::purge_matching_downloads(
+            &app,
+            &service,
+            gid_clean.as_deref(),
+            purge_dir,
+            url_clean.as_deref(),
+            true,
+        )
+        .await?;
+    }
+
+    let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let keep_lua_files = keep_lua.unwrap_or(true);
-        if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let p = std::path::PathBuf::from(path);
-            let mut removed_dirs = 0;
+        let mut custom_removed = 0usize;
+        if let Some(ref dir_str) = custom_dir_clean {
+            let dir_path = PathBuf::from(dir_str);
+            if dir_path.exists() {
+                if aria2_engine::is_safe_to_remove_directory(&dir_path, &app_handle) {
+                    if aria2_engine::force_remove_dir_all(&dir_path)? {
+                        custom_removed += 1;
+                    }
+                } else {
+                    return Err(format!(
+                        "Refusing to remove unsafe folder path: {}",
+                        dir_path.display()
+                    ));
+                }
+            }
+        }
+        if let Some(ref path_str) = custom_path_clean {
+            let p = PathBuf::from(path_str);
             if p.exists() {
                 if p.is_dir() {
-                    let _ = std::fs::remove_dir_all(&p);
-                    removed_dirs = 1;
-                } else if p.is_file() {
-                    let _ = std::fs::remove_file(&p);
-                    removed_dirs = 1;
-                }
-            }
-            if !keep_lua_files {
-                match remove_steam_game_sync(app_id, steam_folder, false) {
-                    Ok(mut receipt) => {
-                        receipt.game_directories_removed += removed_dirs;
-                        return Ok(receipt);
+                    if aria2_engine::is_safe_to_remove_directory(&p, &app_handle) {
+                        if aria2_engine::force_remove_dir_all(&p)? {
+                            custom_removed += 1;
+                        }
+                    } else {
+                        return Err(format!(
+                            "Refusing to remove unsafe folder path: {}",
+                            p.display()
+                        ));
                     }
-                    Err(err) if removed_dirs == 0 => return Err(err),
-                    Err(_) => {}
+                } else if p.is_file() {
+                    if aria2_engine::force_remove_file(&p)? {
+                        custom_removed += 1;
+                    }
                 }
             }
-            return Ok(SteamRemovalReceipt {
-                steam_files_removed: 0,
-                game_directories_removed: removed_dirs,
-                app_manifests_removed: 0,
-            });
         }
-        remove_steam_game_sync(app_id, steam_folder, keep_lua_files)
+
+        let has_custom_target = custom_dir_clean.is_some() || custom_path_clean.is_some();
+        if !keep_lua_files || !has_custom_target {
+            match remove_steam_game_sync(app_id, steam_folder, keep_lua_files) {
+                Ok(mut receipt) => {
+                    receipt.game_directories_removed += custom_removed;
+                    return Ok(receipt);
+                }
+                Err(err) if !has_custom_target || custom_removed == 0 => return Err(err),
+                Err(_) => {}
+            }
+        } else if let Ok(mut receipt) = remove_steam_game_sync(app_id, steam_folder, true) {
+            receipt.game_directories_removed += custom_removed;
+            return Ok(receipt);
+        }
+
+        Ok(SteamRemovalReceipt {
+            steam_files_removed: 0,
+            game_directories_removed: custom_removed,
+            app_manifests_removed: 0,
+        })
     })
     .await
     .map_err(|error| format!("Game removal task failed: {error}"))?
@@ -2967,13 +3020,34 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running DeadStream");
     app.run(|app_handle, event| {
-        if matches!(event, tauri::RunEvent::Exit) {
-            app_handle
-                .state::<discord_rpc::DiscordRpcService>()
-                .clear();
-            app_handle
-                .state::<aria2_engine::Aria2Service>()
-                .graceful_shutdown();
+        match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => {
+                app_handle
+                    .state::<discord_rpc::DiscordRpcService>()
+                    .clear();
+                app_handle
+                    .state::<aria2_engine::Aria2Service>()
+                    .graceful_shutdown();
+                for (win_label, window) in app_handle.webview_windows() {
+                    if win_label != "main" {
+                        let _ = window.close();
+                    }
+                }
+                app_handle.exit(0);
+            }
+            tauri::RunEvent::Exit => {
+                app_handle
+                    .state::<discord_rpc::DiscordRpcService>()
+                    .clear();
+                app_handle
+                    .state::<aria2_engine::Aria2Service>()
+                    .graceful_shutdown();
+            }
+            _ => {}
         }
     });
 }

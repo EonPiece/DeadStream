@@ -55,9 +55,14 @@ export const aria2Engine = Object.freeze({
     return invoke('aria2_retry_download', { gid: String(gid) });
   },
 
-  cancel(gid, deleteFiles = true) {
+  cancel(gid, deleteFiles = true, { extraDir = null, downloadUrl = null } = {}) {
     desktopOnly();
-    return invoke('aria2_cancel_download', { gid: String(gid), deleteFiles: Boolean(deleteFiles) });
+    return invoke('aria2_cancel_download', {
+      gid: String(gid ?? ''),
+      deleteFiles: Boolean(deleteFiles),
+      extraDir: extraDir || null,
+      downloadUrl: downloadUrl || null,
+    });
   },
 
   removeResult(gid) {

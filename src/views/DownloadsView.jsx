@@ -35,6 +35,7 @@ import { typeClass } from '../components/ui/Button';
 import { aria2Engine } from '../lib/aria2';
 import { getDirectGames, removeDirectGame, saveDirectGame } from '../lib/directGames';
 import { DialogShell } from '../components/modals/DialogShell';
+import { Checkbox } from '../components/ui/Checkbox';
 
 const chartConfig = {
   network: {
@@ -171,6 +172,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const lastSampleRef = useRef({ time: Date.now(), completed: 0 });
   const pendingOverridesRef = useRef(new Map());
   const consecutiveEmptyCountRef = useRef(0);
+  const isFetchingDownloadsRef = useRef(false);
 
   const promptDeleteDownload = (item) => {
     if (!item) return;
@@ -188,7 +190,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   }, []);
 
   const fetchDownloads = useCallback(async () => {
-    if (!window.__TAURI_INTERNALS__) return;
+    if (!window.__TAURI_INTERNALS__ || isFetchingDownloadsRef.current) return;
+    isFetchingDownloadsRef.current = true;
     try {
       const list = await aria2Engine.listDownloads();
       const currentDirect = getDirectGames();
@@ -269,6 +272,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       }
     } catch {
       // In web fallback or engine idle, silence polling errors
+    } finally {
+      isFetchingDownloadsRef.current = false;
     }
   }, [downloads.length]);
 
@@ -439,27 +444,37 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       )
     );
 
-    // Also remove from directGames if tracked
+    // Collect matching directGames metadata and purge all matching entries before/alongside backend cancel
+    let matchedDirect = null;
     try {
+      const normalizeDir = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase().trim();
+      const itemDirNorm = normalizeDir(item.dir);
       const games = getDirectGames();
-      const match = games.find((g) => {
+      const matches = games.filter((g) => {
         if (item.appId && Number(g.appId) === Number(item.appId)) return true;
         if (g.gid && String(g.gid) === gidStr) return true;
         if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
         if (g.gid && Array.isArray(item.followedBy) && item.followedBy.map(String).includes(String(g.gid))) return true;
+        if (itemDirNorm && normalizeDir(g.installPath) === itemDirNorm) return true;
         return false;
       });
-      if (match?.appId) {
-        removeDirectGame(match.appId);
+      matchedDirect = matches[0] || null;
+      for (const m of matches) {
+        if (m?.appId) {
+          removeDirectGame(m.appId);
+        }
       }
     } catch (e) {
       console.warn('Failed to clean directGames entry:', e);
     }
 
     try {
+      await aria2Engine.cancel(gidStr, deleteFiles, {
+        extraDir: matchedDirect?.installPath || item.dir || null,
+        downloadUrl: matchedDirect?.downloadUrl || item.downloadUrl || null,
+      });
       if (!item.isDirectSync) {
-        await aria2Engine.cancel(gid, deleteFiles);
-        await aria2Engine.removeResult(gid);
+        await aria2Engine.removeResult(gidStr);
       }
       await fetchDownloads();
     } catch (err) {
@@ -1288,14 +1303,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               : `Are you sure you want to stop and delete “${getDownloadName(itemToDelete, directGames)}”?`}
           </p>
 
-          <label className="mt-4 flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
+          <label className="mt-4 flex items-center gap-2.5 text-xs text-gray-300 cursor-pointer group select-none">
+            <Checkbox
               checked={deleteFilesOnDisk}
-              onChange={(e) => setDeleteFilesOnDisk(e.target.checked)}
-              className="rounded border-white/20 bg-white/5 text-red-500 focus:ring-0 focus:ring-offset-0"
+              onChange={setDeleteFilesOnDisk}
+              size="sm"
             />
-            <span>
+            <span className="group-hover:text-white transition-colors">
               {itemToDelete?.status === 'complete'
                 ? 'Also delete game files from disk'
                 : 'Also delete downloaded files from disk'}

@@ -17,6 +17,7 @@ export function useGameRuntime({
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
   const [gameActionIds, setGameActionIds] = useState(() => new Set());
   const gameActionIdsRef = useRef(new Set());
+  const isCheckingDownloadsRef = useRef(false);
   const [executableStatus, setExecutableStatus] = useState(() => ({}));
   const [preferAutoBypass, setPreferAutoBypass] = useState(() =>
     loadBooleanPreference('deadstream:prefer-auto-bypass', false)
@@ -464,7 +465,8 @@ export function useGameRuntime({
     let active = true;
 
     const checkDownloads = async () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || isCheckingDownloadsRef.current) return;
+      isCheckingDownloadsRef.current = true;
       try {
         const list = await aria2Engine.listDownloads();
         if (active && Array.isArray(list)) {
@@ -476,7 +478,9 @@ export function useGameRuntime({
             });
           });
         }
-      } catch {}
+      } catch {} finally {
+        isCheckingDownloadsRef.current = false;
+      }
     };
 
     checkDownloads();

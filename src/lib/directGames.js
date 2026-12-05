@@ -238,11 +238,30 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
             changed = true;
           }
         } else if (!match && game.status === 'installed') {
+          if (check && check.directory === null && !found) {
+            updatedGames.splice(i, 1);
+            i--;
+            changed = true;
+            continue;
+          }
           if (game.hasExecutable !== found) {
             game.hasExecutable = found;
             game.executablePath = check?.executable || null;
             changed = true;
           }
+        } else if (
+          !match &&
+          Array.isArray(downloadsList) &&
+          game.status === 'downloading' &&
+          check &&
+          check.directory === null &&
+          !found &&
+          Date.now() - Number(game.addedAt || 0) > 15000
+        ) {
+          updatedGames.splice(i, 1);
+          i--;
+          changed = true;
+          continue;
         }
       } catch {
         if (isComplete && game.status !== 'installed') {
