@@ -60,8 +60,8 @@ export const ProfileSwitcher = ({ profiles, activeProfileId, onSelectProfile, on
     const positionMenu = () => {
       const rect = rootRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.max(180, Math.min(280, window.innerWidth - 16));
-      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+      const width = Math.max(180, Math.min(260, window.innerWidth - 16));
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
       const availableBelow = window.innerHeight - rect.bottom - 16;
       const availableAbove = rect.top - 16;
       const openAbove = availableBelow < 220 && availableAbove > availableBelow;
