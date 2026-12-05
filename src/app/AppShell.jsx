@@ -524,7 +524,7 @@ export default function AppShell({
         />
 
         {/* In-app Window Controls */}
-        <div className="absolute top-0 right-0 z-50 flex items-center overflow-hidden rounded-bl-2xl bg-[#222324]/85 backdrop-blur-md">
+        <div className={`absolute top-0 right-0 z-50 flex items-center overflow-hidden rounded-bl-2xl transition-[background-color,backdrop-filter] duration-200 ${frostedSidebar ? 'bg-[#222324]/85 backdrop-blur-md' : 'bg-[#2F3030]'}`}>
           <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-300 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
             <Minus size={16} strokeWidth={2} />
           </button>
