@@ -520,17 +520,17 @@ export default function AppShell({
         />
 
         {/* In-app Window Controls */}
-        <div className="absolute top-0 right-0 z-50 flex items-center">
-          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
+        <div className="absolute top-0 right-0 z-50 flex items-center overflow-hidden rounded-bl-2xl bg-black/15 backdrop-blur-xl backdrop-saturate-150">
+          <button type="button" onClick={minimizeWindow} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-white/10 transition-colors" aria-label="Minimize">
             <Minus size={16} strokeWidth={2} />
           </button>
-          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
+          <button type="button" onClick={toggleMaximize} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-white/10 transition-colors" aria-label={isMaximized ? "Restore" : "Maximize"}>
             <span className="relative h-4 w-4" aria-hidden="true">
               <Square size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-75 opacity-0' : 'scale-100 opacity-100'}`} />
               <Copy size={14} strokeWidth={1.8} className={`absolute inset-0 transition-all duration-150 ${isMaximized ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`} />
             </span>
           </button>
-          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
+          <button type="button" onClick={closeWindow} className="w-12 h-10 flex items-center justify-center text-gray-200 hover:text-white hover:bg-red-500 transition-colors" aria-label="Close">
             <X size={16} strokeWidth={2} />
           </button>
         </div>
