@@ -11,6 +11,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { DialogShell } from './DialogShell';
 import { ConfirmReplaceGameDialog } from './ConfirmReplaceGameDialog';
 
@@ -26,6 +27,12 @@ export const getFileExtension = (name) => {
   if (typeof name !== 'string') return '';
   const parts = name.split('.');
   return parts.length > 1 ? parts.pop().toLowerCase() : '';
+};
+
+export const isSupportedImportFileName = (name) => {
+  if (typeof name !== 'string' || !name.trim()) return false;
+  const ext = getFileExtension(name);
+  return ['lua', 'manifest', 'zip'].includes(ext) || name.trim().toLowerCase() === 'key.vdf';
 };
 
 export const getFileIcon = (ext) => {
@@ -56,6 +63,10 @@ export const ImportGameModal = ({
   const fileInputRef = useRef(null);
   const lastDropTimeRef = useRef(0);
   const mountedTimeRef = useRef(0);
+  const isImportingRef = useRef(false);
+  const pendingConflictRef = useRef(null);
+  isImportingRef.current = isImporting;
+  pendingConflictRef.current = pendingConflict;
 
   const resetState = useCallback(() => {
     setSelectedFiles([]);
@@ -138,22 +149,18 @@ export const ImportGameModal = ({
     fileInputRef.current?.click();
   };
 
-  const handleHtmlFileInput = async (event) => {
-    const fileList = event.target.files;
-    if (!fileList || fileList.length === 0) return;
-
-    const files = [];
+  const extractValidHtmlFiles = useCallback(async (fileList) => {
+    const validFiles = [];
+    let unsupportedName = '';
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
-      const ext = getFileExtension(file.name);
-      if (!['lua', 'manifest', 'zip'].includes(ext) && file.name.toLowerCase() !== 'key.vdf') {
-        setError(`Check your file and try again: '${file.name}' is not a .lua, .manifest, or .zip file.`);
+      if (!isSupportedImportFileName(file.name)) {
+        unsupportedName = file.name;
         continue;
       }
-
       try {
         const arrayBuffer = await file.arrayBuffer();
-        files.push({
+        validFiles.push({
           name: file.name,
           path: file.path || null,
           size: file.size,
@@ -163,9 +170,78 @@ export const ImportGameModal = ({
         console.error('Failed to read file:', file.name, readErr);
       }
     }
+    return { validFiles, unsupportedName };
+  }, []);
 
-    if (files.length > 0) {
-      addFiles(files);
+  const handleDroppedPaths = useCallback((paths) => {
+    if (!Array.isArray(paths) || paths.length === 0) return;
+    const validFiles = [];
+    let unsupportedName = '';
+    for (const fullPath of paths) {
+      if (typeof fullPath !== 'string' || !fullPath.trim()) continue;
+      const name = fullPath.split(/[/\\]/).pop() || '';
+      if (!isSupportedImportFileName(name)) {
+        unsupportedName = name || fullPath;
+        continue;
+      }
+      validFiles.push({
+        name,
+        path: fullPath,
+        size: null,
+        bytes: null,
+      });
+    }
+    if (validFiles.length > 0) {
+      addFiles(validFiles);
+    }
+    if (unsupportedName) {
+      setError(`Check your file and try again: '${unsupportedName}' is not a .lua, .manifest, or .zip file.`);
+    }
+  }, [addFiles]);
+
+  useEffect(() => {
+    if (!open || !window.__TAURI_INTERNALS__) return undefined;
+    let active = true;
+    let unlisten = null;
+
+    getCurrentWindow()
+      .onDragDropEvent(({ payload }) => {
+        if (!active || !payload || isImportingRef.current || pendingConflictRef.current) return;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          setIsDragging(true);
+        } else if (payload.type === 'leave') {
+          setIsDragging(false);
+        } else if (payload.type === 'drop') {
+          setIsDragging(false);
+          lastDropTimeRef.current = Date.now();
+          handleDroppedPaths(payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn?.();
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [open, handleDroppedPaths]);
+
+  const handleHtmlFileInput = async (event) => {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const { validFiles, unsupportedName } = await extractValidHtmlFiles(fileList);
+    if (validFiles.length > 0) {
+      addFiles(validFiles);
+    }
+    if (unsupportedName) {
+      setError(`Check your file and try again: '${unsupportedName}' is not a .lua, .manifest, or .zip file.`);
     }
     event.target.value = '';
   };
@@ -188,33 +264,15 @@ export const ImportGameModal = ({
     setIsDragging(false);
     lastDropTimeRef.current = Date.now();
 
-    const droppedFiles = event.dataTransfer.files;
+    const droppedFiles = event.dataTransfer?.files;
     if (!droppedFiles || droppedFiles.length === 0) return;
 
-    const files = [];
-    for (let i = 0; i < droppedFiles.length; i++) {
-      const file = droppedFiles[i];
-      const ext = getFileExtension(file.name);
-      if (!['lua', 'manifest', 'zip'].includes(ext) && file.name.toLowerCase() !== 'key.vdf') {
-        setError(`Check your file and try again: '${file.name}' is not a .lua, .manifest, or .zip file.`);
-        continue;
-      }
-
-      try {
-        const arrayBuffer = await file.arrayBuffer();
-        files.push({
-          name: file.name,
-          path: file.path || null,
-          size: file.size,
-          bytes: Array.from(new Uint8Array(arrayBuffer)),
-        });
-      } catch (readErr) {
-        console.error('Failed to read dropped file:', file.name, readErr);
-      }
+    const { validFiles, unsupportedName } = await extractValidHtmlFiles(droppedFiles);
+    if (validFiles.length > 0) {
+      addFiles(validFiles);
     }
-
-    if (files.length > 0) {
-      addFiles(files);
+    if (unsupportedName) {
+      setError(`Check your file and try again: '${unsupportedName}' is not a .lua, .manifest, or .zip file.`);
     }
   };
 

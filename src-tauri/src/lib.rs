@@ -1734,32 +1734,41 @@ fn remove_steam_game_sync(
                         continue;
                     };
                     let lower = name.to_ascii_lowercase();
+                    let is_supported_ext = lower.ends_with(".lua")
+                        || lower.ends_with(".lua.disabled")
+                        || lower.ends_with(".key")
+                        || lower.ends_with(".vdf");
                     let is_app_file = lower == exact_lua
+                        || lower == format!("{app_id}.lua.disabled")
                         || lower == format!("{app_id}.key")
                         || lower == format!("{app_id}.vdf")
-                        || (lower.starts_with(&prefix_lua)
-                            && (lower.ends_with(".lua")
-                                || lower.ends_with(".key")
-                                || lower.ends_with(".vdf")));
+                        || (lower.starts_with(&prefix_lua) && is_supported_ext)
+                        || ((lower.ends_with(".lua") || lower.ends_with(".lua.disabled"))
+                            && installer::detect_app_id_from_lua(&path) == Some(app_id));
 
                     if is_app_file {
                         // Inspect file to collect any referenced depot IDs
                         if let Ok(content) = fs::read_to_string(&path) {
-                            for line in content.lines() {
-                                let line_lower = line.trim().to_ascii_lowercase();
-                                if line_lower.starts_with("addappid")
-                                    || line_lower.starts_with("setmanifestid")
-                                {
-                                    if let Some(open) = line_lower.find('(') {
-                                        let after_paren = &line_lower[open + 1..];
-                                        if let Some(depot_str) =
-                                            after_paren.split(&[',', ')'][..]).next()
-                                        {
-                                            let cleaned = depot_str
-                                                .trim()
-                                                .trim_matches(|c| c == '"' || c == '\'');
-                                            if let Ok(depot_id) = cleaned.parse::<u32>() {
-                                                associated_depot_ids.insert(depot_id);
+                            for raw_line in content.lines() {
+                                let code_line = raw_line.split("--").next().unwrap_or("");
+                                for stmt in code_line.split(';') {
+                                    let stmt_lower = stmt.trim().to_ascii_lowercase();
+                                    if stmt_lower.starts_with("addappid")
+                                        || stmt_lower.starts_with("setmanifestid")
+                                    {
+                                        if let Some(open) = stmt_lower.find('(') {
+                                            let after_paren = &stmt_lower[open + 1..];
+                                            if let Some(depot_str) =
+                                                after_paren.split(&[',', ')'][..]).next()
+                                            {
+                                                let cleaned = depot_str
+                                                    .trim()
+                                                    .trim_matches(|c| c == '"' || c == '\'');
+                                                if let Ok(depot_id) = cleaned.parse::<u32>() {
+                                                    if depot_id > 0 {
+                                                        associated_depot_ids.insert(depot_id);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1900,6 +1909,14 @@ fn remove_steam_game_sync(
         return Err(format!("Removal was incomplete: {}", failures.join("; ")));
     }
 
+    if !keep_lua {
+        installer::unmark_app_as_deadstream_installed(&steam_root, app_id);
+        installer::purge_staging_cache_for_app(&steam_root, app_id);
+        if steam_files_removed > 0 || app_manifests_removed > 0 {
+            let _ = fs::remove_file(steam_root.join("appcache").join("appinfo.vdf"));
+        }
+    }
+
     Ok(SteamRemovalReceipt {
         steam_files_removed,
         game_directories_removed,
@@ -1929,7 +1946,14 @@ async fn remove_steam_game(
                 }
             }
             if !keep_lua_files {
-                let _ = remove_steam_game_sync(app_id, steam_folder, false);
+                match remove_steam_game_sync(app_id, steam_folder, false) {
+                    Ok(mut receipt) => {
+                        receipt.game_directories_removed += removed_dirs;
+                        return Ok(receipt);
+                    }
+                    Err(err) if removed_dirs == 0 => return Err(err),
+                    Err(_) => {}
+                }
             }
             return Ok(SteamRemovalReceipt {
                 steam_files_removed: 0,
@@ -3073,6 +3097,63 @@ mod tests {
         assert!(!manifest_suffixed.exists());
         assert!(!root_manifest.exists());
         assert!(!depot_manifest.exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_remove_game_flushes_import_markers_backups_and_avoids_reimport_conflict() {
+        let temp_dir = std::env::temp_dir().join(format!("ds_test_reimport_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let steam_dir = temp_dir.join("Steam");
+        fs::create_dir_all(steam_dir.join("steamapps")).unwrap();
+        fs::create_dir_all(steam_dir.join("config").join("stplug-in")).unwrap();
+        fs::create_dir_all(steam_dir.join("config").join("lua")).unwrap();
+        fs::write(steam_dir.join("steam.exe"), b"exe").unwrap();
+
+        let lua_bytes = b"-- Test Game\naddappid(554433)\naddappid(554434, 1, \"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\")\n".to_vec();
+        let manifest_bytes = b"dummy-manifest".to_vec();
+        let inputs = vec![
+            installer::ImportFileInput {
+                name: "554433.lua".to_string(),
+                path: None,
+                bytes: Some(lua_bytes),
+            },
+            installer::ImportFileInput {
+                name: "554434_987654321.manifest".to_string(),
+                path: None,
+                bytes: Some(manifest_bytes),
+            },
+        ];
+
+        let steam_str = steam_dir.to_str().unwrap().to_string();
+        let receipt = installer::import_game_files_impl(inputs.clone(), Some(steam_str.clone())).unwrap();
+        assert!(receipt.success);
+
+        // Simulate persistent backup folder and disabled lua file created over time
+        let backup_entry = steam_dir.join("config").join("deadstream-backups").join("554433_1234567890");
+        fs::create_dir_all(&backup_entry).unwrap();
+        fs::write(backup_entry.join("554433.lua"), b"backup").unwrap();
+        let disabled_lua = steam_dir.join("config").join("stplug-in").join("554433.lua.disabled");
+        fs::write(&disabled_lua, b"addappid(554433)").unwrap();
+
+        let conflict_before = installer::check_game_import_conflicts_impl(inputs.clone(), Some(steam_str.clone())).unwrap();
+        assert!(conflict_before.has_conflict, "Expected conflict before game removal");
+
+        let removal = remove_steam_game_sync(554433, Some(steam_str.clone()), false).unwrap();
+        assert!(removal.steam_files_removed >= 5);
+        assert!(!disabled_lua.exists());
+        assert!(!backup_entry.exists());
+        assert!(!installer::is_app_installed_by_deadstream(&steam_dir, 554433));
+
+        let conflict_after = installer::check_game_import_conflicts_impl(inputs, Some(steam_str)).unwrap();
+        assert!(
+            !conflict_after.has_conflict,
+            "Expected zero conflict after complete removal, but got {:?}",
+            conflict_after
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

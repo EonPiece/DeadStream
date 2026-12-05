@@ -546,7 +546,7 @@ export function useSteamManagement({
         customPath: customPath || null,
         keepLua: Boolean(keepLua),
       });
-      if (customPath) {
+      if (customPath || !keepLua) {
         removeDirectGame(numId);
       }
       setInstalledGameIds((current) => {

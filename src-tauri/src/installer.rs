@@ -1962,6 +1962,42 @@ pub fn mark_app_as_deadstream_installed(steam_root: &Path, app_id: u32, source_t
     }
 }
 
+pub fn unmark_app_as_deadstream_installed(steam_root: &Path, app_id: u32) {
+    let app_str = app_id.to_string();
+    let json_path = steam_root.join("config").join("deadstream_installed_apps.json");
+    if json_path.is_file() {
+        if let Ok(content) = fs::read_to_string(&json_path) {
+            if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&content) {
+                if map.remove(&app_str).is_some() {
+                    if map.is_empty() {
+                        let _ = fs::remove_file(&json_path);
+                    } else if let Ok(serialized) = serde_json::to_string_pretty(&map) {
+                        let _ = fs::write(&json_path, serialized);
+                    }
+                }
+            }
+        }
+    }
+
+    let prefix = format!("{app_id}_");
+    for folder_name in ["deadstream-backups", "deadsteam-backups"] {
+        let backup_dir = steam_root.join("config").join(folder_name);
+        if let Ok(entries) = fs::read_dir(&backup_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == app_str || name.starts_with(&prefix) {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        let _ = fs::remove_dir_all(&path);
+                    } else if path.is_file() {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn is_app_installed_by_deadstream(steam_root: &Path, app_id: u32) -> bool {
     let json_path = steam_root.join("config").join("deadstream_installed_apps.json");
     if json_path.is_file() {
@@ -3996,8 +4032,14 @@ pub fn check_game_import_conflicts_impl(
 
     let mut is_game_installed = false;
     if let Some(app_id) = detected_app_id {
-        let manifest_acf = steamapps_dir.join(format!("appmanifest_{app_id}.acf"));
-        if manifest_acf.exists() || is_app_installed_by_deadstream(&steam_root, app_id) {
+        let manifest_name = format!("appmanifest_{app_id}.acf");
+        let has_manifest_in_any_library = library_roots(&steam_root)
+            .into_iter()
+            .any(|root| root.join("steamapps").join(&manifest_name).exists());
+        if steamapps_dir.join(&manifest_name).exists()
+            || has_manifest_in_any_library
+            || is_app_installed_by_deadstream(&steam_root, app_id)
+        {
             is_game_installed = true;
         }
 
