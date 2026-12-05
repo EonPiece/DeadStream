@@ -137,13 +137,16 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; Installer sidebar image
 !if "${SIDEBARIMAGE}" != ""
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
+  !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
 !endif
 
 ; Enable header images for installer and uninstaller pages when either image is configured.
 !if "${HEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
+  !define MUI_HEADERIMAGE_RIGHT
 !else if "${UNINSTALLERHEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE
+  !define MUI_HEADERIMAGE_RIGHT
 !endif
 
 ; Installer header image
@@ -481,7 +484,64 @@ FunctionEnd
 ; 5b. Choose Steam Directory & Options Page
 Page custom PageSteamDirectory PageLeaveSteamDirectory
 
+; Normalizes $SteamDir in-place: converts / -> \, restores canonical NTFS casing via Win32, and capitalizes drive letter.
+Function NormalizeSteamPath
+  ${If} $SteamDir == ""
+    Return
+  ${EndIf}
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+
+  StrCpy $0 $SteamDir
+  System::Call 'kernel32::GetFullPathNameW(t r0, i ${NSIS_MAX_STRLEN}, t .r1, p 0) i.r2'
+  ${If} $2 > 0
+  ${AndIf} $1 != ""
+    StrCpy $0 $1
+  ${EndIf}
+
+  System::Call 'kernel32::GetLongPathNameW(t r0, t .r1, i ${NSIS_MAX_STRLEN}) i.r2'
+  ${If} $2 > 0
+  ${AndIf} $1 != ""
+    StrCpy $0 $1
+  ${EndIf}
+
+  ; Strip trailing backslash except drive roots like D:\
+  StrLen $2 $0
+  ${If} $2 > 3
+    StrCpy $3 $0 1 -1
+    ${If} $3 == "\"
+      IntOp $2 $2 - 1
+      StrCpy $0 $0 $2
+    ${EndIf}
+  ${EndIf}
+
+  ; Uppercase drive letter when path starts with <letter>:\
+  StrCpy $3 $0 2 1
+  ${If} $3 == ":\"
+    StrCpy $3 $0 1
+    ${StrCase} $3 $3 "U"
+    StrCpy $4 $0 "" 1
+    StrCpy $0 "$3$4"
+  ${EndIf}
+
+  StrCpy $SteamDir $0
+
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Function AutoDetectSteamPath
+  Call DetectRawSteamPath
+  Call NormalizeSteamPath
+FunctionEnd
+
+Function DetectRawSteamPath
   ${If} $SteamDir == ""
     ; 1. DeadStream registry if previously set (or legacy DeadSteam)
     ReadRegStr $0 HKCU "Software\DeadStream" "SteamPath"
@@ -566,7 +626,7 @@ Function PageSteamDirectory
     StrCpy $OptLaunchApp 1
   ${EndIf}
 
-  !insertmacro MUI_HEADER_TEXT "Configuration & Preferences" "Configure your Steam directory and DeadStream setup preferences."
+  !insertmacro MUI_HEADER_TEXT "Configuration && Preferences" "Configure your Steam directory and DeadStream setup preferences."
 
   nsDialogs::Create 1018
   Pop $DialogSteam
@@ -680,6 +740,7 @@ Function OnBrowseSteamDir
   ${If} $0 != "error"
   ${AndIf} $0 != ""
     StrCpy $SteamDir $0
+    Call NormalizeSteamPath
     ${NSD_SetText} $TxtSteamDir $SteamDir
     ${If} ${FileExists} "$SteamDir\steamapps\*.*"
       ${NSD_SetText} $LblSteamStatus "✓ Steam installation verified at selected path"
@@ -693,6 +754,8 @@ FunctionEnd
 
 Function PageLeaveSteamDirectory
   ${NSD_GetText} $TxtSteamDir $SteamDir
+  Call NormalizeSteamPath
+  ${NSD_SetText} $TxtSteamDir $SteamDir
   ${NSD_GetState} $ShowInstalledGamesCheckbox $ShowInstalledGames
   ${NSD_GetState} $BetterSteamToolsCheckbox $OptBetterSteamTools
   ${NSD_GetState} $DesktopShortcutCheckbox $OptDesktopShortcut

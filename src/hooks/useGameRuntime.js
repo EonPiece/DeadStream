@@ -154,6 +154,9 @@ export function useGameRuntime({
             if (!check.found) {
               throw new Error('Could not find a game executable. Please browse local files to locate the game or run setup.');
             }
+            // 3rd-party / direct-folder games launch directly without community bypass or Goldberg prompts
+            await executeLaunch(appId);
+            return true;
           }
 
           const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;

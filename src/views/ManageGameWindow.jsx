@@ -119,6 +119,7 @@ export const ManageGameWindow = ({ game }) => {
   const directGame = getDirectGame(game?.appId);
   const [customFolder, setCustomFolder] = useState(() => cleanPath(directGame?.installPath) || '');
   const [customExe, setCustomExe] = useState(() => cleanPath(directGame?.executablePath) || '');
+  const isThirdPartyGame = Boolean(getDirectGame(game?.appId) || customFolder || customExe);
   const [detectedDirectory, setDetectedDirectory] = useState('');
   const [detectedExecutable, setDetectedExecutable] = useState('');
   const [exeCheckStatus, setExeCheckStatus] = useState({
@@ -364,6 +365,12 @@ export const ManageGameWindow = ({ game }) => {
 
   const checkBypassState = useCallback(async (preserveMessage = false, verifyLocalOnly = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (isThirdPartyGame) {
+      setIsBypassApplied(false);
+      setBypassInfo(null);
+      setCheckingBypass(false);
+      return;
+    }
     setCheckingBypass(true);
     if (!preserveMessage) {
       setActionMessage({ type: '', text: '' });
@@ -395,7 +402,7 @@ export const ManageGameWindow = ({ game }) => {
     } finally {
       setCheckingBypass(false);
     }
-  }, [game?.appId, customFolder]);
+  }, [game?.appId, customFolder, isThirdPartyGame]);
 
   const checkOnlineFixState = useCallback(async (preserveMessage = false, verifyLocalOnly = false, forceRefresh = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
@@ -436,6 +443,11 @@ export const ManageGameWindow = ({ game }) => {
 
   const checkGoldbergState = useCallback(async (preserveMessage = false) => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (isThirdPartyGame) {
+      setIsGoldbergApplied(false);
+      setCheckingGoldberg(false);
+      return;
+    }
     setCheckingGoldberg(true);
     if (!preserveMessage) {
       setGoldbergMessage({ type: '', text: '' });
@@ -485,7 +497,7 @@ export const ManageGameWindow = ({ game }) => {
     } finally {
       setCheckingGoldberg(false);
     }
-  }, [game?.appId, customFolder]);
+  }, [game?.appId, customFolder, isThirdPartyGame]);
 
   useEffect(() => {
     checkBypassState();
@@ -514,7 +526,7 @@ export const ManageGameWindow = ({ game }) => {
   }, [game?.appId]);
 
   const handleApplyBypass = async () => {
-    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (!window.__TAURI_INTERNALS__ || !game?.appId || isThirdPartyGame) return;
     setActionLoading(true);
     setActionMessage({ type: '', text: '' });
     setActionProgress(null);
@@ -543,7 +555,7 @@ export const ManageGameWindow = ({ game }) => {
   };
 
   const handleRemoveBypass = async () => {
-    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (!window.__TAURI_INTERNALS__ || !game?.appId || isThirdPartyGame) return;
     setActionLoading(true);
     setActionMessage({ type: '', text: '' });
     setActionProgress(null);
@@ -632,7 +644,7 @@ export const ManageGameWindow = ({ game }) => {
   };
 
   const handleApplyGoldberg = async () => {
-    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (!window.__TAURI_INTERNALS__ || !game?.appId || isThirdPartyGame) return;
     setGoldbergLoading(true);
     setGoldbergMessage({ type: '', text: '' });
     const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
@@ -661,7 +673,7 @@ export const ManageGameWindow = ({ game }) => {
   };
 
   const handleRemoveGoldberg = async () => {
-    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (!window.__TAURI_INTERNALS__ || !game?.appId || isThirdPartyGame) return;
     setGoldbergLoading(true);
     setGoldbergMessage({ type: '', text: '' });
     const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
@@ -689,7 +701,7 @@ export const ManageGameWindow = ({ game }) => {
   };
 
   const handleSaveGoldbergSettings = async () => {
-    if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    if (!window.__TAURI_INTERNALS__ || !game?.appId || isThirdPartyGame) return;
     setSavingGoldbergSettings(true);
     setGoldbergMessage({ type: '', text: '' });
     const customTargetFolder = cleanPath(customFolder) || getDirectGamePath(game.appId) || null;
@@ -855,22 +867,30 @@ export const ManageGameWindow = ({ game }) => {
             <FluidHoverHighlight hover={hover} className="rounded-md bg-white/[0.08]" />
             {navItems.map(({ id, label }, index) => {
               const isActive = section === id;
+              const isDisabled = isThirdPartyGame && id === 'goldberg';
               return (
                 <button
                   key={id}
                   ref={itemRefs[index]}
                   type="button"
+                  disabled={isDisabled}
                   aria-current={isActive ? 'page' : undefined}
+                  title={isDisabled ? 'Goldberg is unavailable for 3rd-party games' : undefined}
                   onClick={() => {
+                    if (isDisabled) return;
                     setSection(id);
                     hover.handlers.onMouseLeave();
                   }}
-                  onFocus={() => (isActive ? hover.handlers.onMouseLeave() : hover.setHovered(index))}
+                  onFocus={() => (isActive || isDisabled ? hover.handlers.onMouseLeave() : hover.setHovered(index))}
                   className={`group relative z-10 flex h-7 items-center rounded-md px-3 text-left text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 ${
-                    isActive ? 'text-white' : 'text-gray-300 hover:text-white'
+                    isDisabled
+                      ? 'cursor-not-allowed text-gray-500 opacity-45'
+                      : isActive
+                        ? 'text-white'
+                        : 'text-gray-300 hover:text-white'
                   }`}
                 >
-                  {isActive && (
+                  {isActive && !isDisabled && (
                     <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 rounded-md bg-white/[0.14]" />
                   )}
                   <span className="relative z-10">{label}</span>
@@ -1164,93 +1184,104 @@ export const ManageGameWindow = ({ game }) => {
             {/* BYPASSES & FIXES TAB */}
             {section === 'bypass' && (
               <div className="max-w-[680px]">
-                {/* 1. Community DRM Bypass (Singleplayer) */}
-                <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Offline DRM bypass</h3>
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                  <ManageOptionRow
-                    title={
-                      <div className="flex items-center gap-2">
-                        {checkingBypass ? (
-                          <>
-                            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
-                            <span>Checking local files…</span>
-                          </>
-                        ) : isBypassApplied ? (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-                            <span className="text-emerald-400">Bypass deployed</span>
-                          </>
-                        ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                            <span className="text-sky-400">Bypass package available</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
-                            <span className="text-gray-400">No bypass required</span>
-                          </>
-                        )}
-                      </div>
-                    }
-                    description={
-                      isBypassApplied
-                        ? 'Singleplayer DRM bypass files are deployed in the game directory.'
-                        : bypassInfo?.success && bypassInfo?.files?.length > 0
-                        ? `A community DRM bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available.`
-                        : `No standalone offline bypass package is registered for App ID ${game.appId}.`
-                    }
-                  >
-                    <button
-                      type="button"
-                      onClick={() => checkBypassState(false, false)}
-                      disabled={checkingBypass || isBusy}
-                      title="Refresh bypass status"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
-                    >
-                      <RefreshCw size={12} className={checkingBypass ? 'animate-spin' : ''} />
-                      <span>Refresh</span>
-                    </button>
-                  </ManageOptionRow>
-
-                  <ManageOptionRow
-                    title="Deploy offline bypass"
-                    description="Install emulator hooks (steam_api DLLs) into the game folder for singleplayer DRM bypass."
-                    last
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleApplyBypass}
-                        disabled={isBusy || checkingBypass}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                {/* 1. Community DRM Bypass (Singleplayer) - Disabled/greyed for 3rd-party games */}
+                <div className={isThirdPartyGame ? 'cursor-not-allowed' : ''} aria-disabled={isThirdPartyGame}>
+                  <div className={isThirdPartyGame ? 'pointer-events-none select-none opacity-45 transition-opacity' : ''}>
+                    <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Offline DRM bypass</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title={
+                          <div className="flex items-center gap-2">
+                            {isThirdPartyGame ? (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                                <span className="text-gray-400">Unavailable for 3rd-party games</span>
+                              </>
+                            ) : checkingBypass ? (
+                              <>
+                                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gray-400" />
+                                <span>Checking local files…</span>
+                              </>
+                            ) : isBypassApplied ? (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                                <span className="text-emerald-400">Bypass deployed</span>
+                              </>
+                            ) : bypassInfo?.success && bypassInfo?.files?.length > 0 ? (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+                                <span className="text-sky-400">Bypass package available</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                                <span className="text-gray-400">No bypass required</span>
+                              </>
+                            )}
+                          </div>
+                        }
+                        description={
+                          isThirdPartyGame
+                            ? 'Offline DRM bypasses only apply to Steam library installs. Only Online-Fix can be deployed on 3rd-party games.'
+                            : isBypassApplied
+                            ? 'Singleplayer DRM bypass files are deployed in the game directory.'
+                            : bypassInfo?.success && bypassInfo?.files?.length > 0
+                            ? `A community DRM bypass package (${bypassInfo.files.length} file${bypassInfo.files.length === 1 ? '' : 's'}) is available.`
+                            : `No standalone offline bypass package is registered for App ID ${game.appId}.`
+                        }
                       >
-                        {actionLoading ? (
-                          <>
-                            <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
-                            <span>Applying…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Download size={13} />
-                            <span>{isBypassApplied ? 'Re-apply bypass' : 'Apply bypass'}</span>
-                          </>
-                        )}
-                      </button>
-
-                      {isBypassApplied && (
                         <button
                           type="button"
-                          onClick={handleRemoveBypass}
-                          disabled={isBusy || checkingBypass}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                          onClick={() => checkBypassState(false, false)}
+                          disabled={isThirdPartyGame || checkingBypass || isBusy}
+                          title="Refresh bypass status"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <Trash2 size={13} />
-                          <span>Remove</span>
+                          <RefreshCw size={12} className={!isThirdPartyGame && checkingBypass ? 'animate-spin' : ''} />
+                          <span>Refresh</span>
                         </button>
-                      )}
+                      </ManageOptionRow>
+
+                      <ManageOptionRow
+                        title="Deploy offline bypass"
+                        description="Install emulator hooks (steam_api DLLs) into the game folder for singleplayer DRM bypass."
+                        last
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleApplyBypass}
+                            disabled={isThirdPartyGame || isBusy || checkingBypass}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-white/[0.15] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            {actionLoading ? (
+                              <>
+                                <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-r-transparent" />
+                                <span>Applying…</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download size={13} />
+                                <span>{isBypassApplied ? 'Re-apply bypass' : 'Apply bypass'}</span>
+                              </>
+                            )}
+                          </button>
+
+                          {!isThirdPartyGame && isBypassApplied && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveBypass}
+                              disabled={isBusy || checkingBypass}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 hover:border-red-400/30 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Trash2 size={13} />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+                      </ManageOptionRow>
                     </div>
-                  </ManageOptionRow>
+                  </div>
                 </div>
 
                 {/* 2. Online-Fix Multiplayer */}
@@ -1403,8 +1434,28 @@ export const ManageGameWindow = ({ game }) => {
 
             {/* GOLDBERG STEAM EMULATOR TAB */}
             {section === 'goldberg' && (
-              <div className="max-w-[700px]">
-                {checkingGoldberg && !drmStatus.checked ? (
+              <div
+                className={`max-w-[700px] ${isThirdPartyGame ? 'cursor-not-allowed' : ''}`}
+                aria-disabled={isThirdPartyGame}
+              >
+                <div className={isThirdPartyGame ? 'pointer-events-none select-none opacity-45 transition-opacity' : ''}>
+                {isThirdPartyGame ? (
+                  <>
+                    <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator status</h3>
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                      <ManageOptionRow
+                        title={
+                          <div className="flex items-center gap-2">
+                            <span className="inline-block h-2 w-2 rounded-full bg-gray-500" />
+                            <span className="text-gray-400">Unavailable for 3rd-party games</span>
+                          </div>
+                        }
+                        description="Goldberg Steam Emulator only applies to Steam library installs. Only Online-Fix can be deployed on 3rd-party games."
+                        last
+                      />
+                    </div>
+                  </>
+                ) : checkingGoldberg && !drmStatus.checked ? (
                   <>
                     <h3 className="mb-2 px-0.5 text-xs font-semibold text-gray-400">Emulator status</h3>
                     <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
@@ -1672,6 +1723,7 @@ export const ManageGameWindow = ({ game }) => {
                     <span>{goldbergMessage.text}</span>
                   </div>
                 )}
+                </div>
               </div>
             )}
           </div>
