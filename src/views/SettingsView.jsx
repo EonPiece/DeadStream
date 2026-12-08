@@ -1284,21 +1284,6 @@ export const SettingsView = ({
                 </div>
               </SettingRow>
 
-              {((driveBusy === 'sync' && driveProgressText) || driveMessage) && (
-                <div className="border-b border-white/[0.06] bg-[#1b1c1d] px-4 py-2.5">
-                  {driveBusy === 'sync' && driveProgressText && (
-                    <p role="status" className="text-xs text-gray-300">
-                      {driveProgressText}
-                    </p>
-                  )}
-                  {driveMessage && (
-                    <p role={driveMessage.isError ? 'alert' : 'status'} className={`text-xs ${driveMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
-                      {driveMessage.text}
-                    </p>
-                  )}
-                </div>
-              )}
-
               {showOAuthSetup && !driveStatus?.linked && (
                 <SettingRow
                   title="Google Desktop OAuth credentials"
@@ -1575,6 +1560,16 @@ export const SettingsView = ({
                 </div>
               </SettingRow>
             </div>
+            {driveBusy === 'sync' && driveProgressText && (
+              <p role="status" className="mt-2 text-xs text-gray-300">
+                {driveProgressText}
+              </p>
+            )}
+            {driveMessage && (
+              <p role={driveMessage.isError ? 'alert' : 'status'} className={`mt-2 text-xs ${driveMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                {driveMessage.text}
+              </p>
+            )}
             {backupStatus && (
               <p role="status" className={`mt-2 text-xs ${backupStatus.isError ? 'text-red-400' : 'text-emerald-400'}`}>
                 {backupStatus.text}

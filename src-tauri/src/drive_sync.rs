@@ -660,15 +660,23 @@ fn parse_query_params(query: &str) -> HashMap<String, String> {
 }
 
 fn respond_oauth_html(stream: &mut TcpStream, title: &str, subtitle: &str, is_error: bool) {
-    let accent = if is_error { "#f87171" } else { "#4ade80" };
+    let icon_color = if is_error { "#f87171" } else { "#e5e7eb" };
+    let icon = if is_error {
+        "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><line x1='12' y1='8' x2='12' y2='12'/><line x1='12' y1='16' x2='12.01' y2='16'/></svg>"
+    } else {
+        "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>"
+    };
     let body = format!(
-        "<!doctype html><html><head><meta charset='utf-8'><title>DeadStream</title>\
-        <style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
-        background:#141516;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;}}\
-        .card{{max-width:420px;padding:28px 32px;border-radius:12px;background:#222324;\
-        border:1px solid rgba(255,255,255,.08);text-align:center;}}\
-        h1{{margin:0 0 10px;font-size:20px;color:{accent};}}p{{margin:0;font-size:14px;color:#9ca3af;line-height:1.5;}}</style>\
-        </head><body><div class='card'><h1>{title}</h1><p>{subtitle}</p></div></body></html>"
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='dark'><title>DeadStream</title>\
+        <style>*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;\
+        background:#161616;color:#fff;font-family:'Arimo',system-ui,-apple-system,Segoe UI,sans-serif;}}\
+        .card{{width:100%;max-width:360px;padding:24px 26px;border-radius:8px;background:#222324;\
+        border:1px solid rgba(255,255,255,.07);text-align:center;}}\
+        .badge{{width:34px;height:34px;margin:0 auto 14px;border-radius:999px;display:flex;align-items:center;justify-content:center;\
+        background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);color:{icon_color};}}\
+        h1{{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:-0.01em;color:#fff;}}\
+        p{{margin:0;font-size:12px;color:#9ca3af;line-height:1.5;}}</style>\
+        </head><body><div class='card'><div class='badge'>{icon}</div><h1>{title}</h1><p>{subtitle}</p></div></body></html>"
     );
     let resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
