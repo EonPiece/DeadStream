@@ -26,9 +26,11 @@ export function useGameRuntime({
   const [applyingBypass, setApplyingBypass] = useState(false);
   const [bypassError, setBypassError] = useState('');
   const [launchError, setLaunchError] = useState('');
-  const [pendingSyncConflict, setPendingSyncConflict] = useState(null);
+  const [pendingSyncConflictQueue, setPendingSyncConflictQueue] = useState([]);
   const [resolvingSyncConflict, setResolvingSyncConflict] = useState(false);
+  const [syncConflictAction, setSyncConflictAction] = useState('');
   const [syncConflictError, setSyncConflictError] = useState('');
+  const pendingSyncConflict = pendingSyncConflictQueue[0] || null;
 
   const libraryCatalogGamesRef = useRef(libraryCatalogGames);
   libraryCatalogGamesRef.current = libraryCatalogGames;
@@ -37,6 +39,7 @@ export function useGameRuntime({
   const isCheckingExecutablesRef = useRef(false);
   const exeCheckRunIdRef = useRef(0);
   const prevNumericRunningRef = useRef(new Set());
+  const recentlyStoppedUntilRef = useRef(new Map());
   const exitSyncTimersRef = useRef(new Map());
 
   const resolveGameTitle = useCallback((appId) => {
@@ -56,19 +59,28 @@ export function useGameRuntime({
       invoke('sync_game_on_exit', {
         appId: numId,
         title: resolveGameTitle(numId),
-      }).catch(() => {});
+      }).catch((err) => {
+        console.warn(`Background exit sync skipped for App ${numId}:`, err);
+      });
     }, 1500);
     exitSyncTimersRef.current.set(numId, timer);
   }, [resolveGameTitle]);
 
   useEffect(() => {
+    const timers = exitSyncTimersRef.current;
     return () => {
-      for (const timer of exitSyncTimersRef.current.values()) {
+      for (const [appId, timer] of timers.entries()) {
         window.clearTimeout(timer);
+        if (window.__TAURI_INTERNALS__) {
+          invoke('sync_game_on_exit', {
+            appId,
+            title: resolveGameTitle(appId),
+          }).catch(() => {});
+        }
       }
-      exitSyncTimersRef.current.clear();
+      timers.clear();
     };
-  }, []);
+  }, [resolveGameTitle]);
 
   const askToInstallBypass = !preferAutoBypass;
 
@@ -112,6 +124,7 @@ export function useGameRuntime({
       customPath: customPath || null,
     });
 
+    recentlyStoppedUntilRef.current.delete(Number(appId));
     prevNumericRunningRef.current.add(Number(appId));
     setRunningGameIds((current) => {
       const next = new Set(current);
@@ -121,7 +134,7 @@ export function useGameRuntime({
       return next;
     });
     setLastPlayedAt?.((current) => ({ ...current, [appId]: Date.now() }));
-  }, [directGames, libraryCatalogGames, customSteamFolder, steamSnapshot, setLastPlayedAt]);
+  }, [libraryCatalogGames, customSteamFolder, steamSnapshot, setLastPlayedAt]);
 
   const launchAfterSyncCheck = useCallback(async (appId) => {
     if (!window.__TAURI_INTERNALS__) {
@@ -135,7 +148,10 @@ export function useGameRuntime({
       });
       if (check?.outcome === 'cloud_newer' || check?.outcome === 'conflict') {
         setSyncConflictError('');
-        setPendingSyncConflict(check);
+        setPendingSyncConflictQueue((prev) => {
+          const withoutDup = prev.filter((item) => Number(item.appId) !== Number(check.appId));
+          return [...withoutDup, check];
+        });
         return false;
       }
     } catch {
@@ -147,7 +163,8 @@ export function useGameRuntime({
 
   const handleCancelSyncConflict = useCallback(() => {
     if (resolvingSyncConflict) return;
-    setPendingSyncConflict(null);
+    setPendingSyncConflictQueue((prev) => prev.slice(1));
+    setSyncConflictAction('');
     setSyncConflictError('');
   }, [resolvingSyncConflict]);
 
@@ -155,6 +172,7 @@ export function useGameRuntime({
     if (!pendingSyncConflict || resolvingSyncConflict) return;
     const { appId, title } = pendingSyncConflict;
     setResolvingSyncConflict(true);
+    setSyncConflictAction(resolution);
     setSyncConflictError('');
     try {
       await invoke('resolve_game_launch_conflict', {
@@ -162,26 +180,54 @@ export function useGameRuntime({
         title: title || resolveGameTitle(appId),
         resolution,
       });
-      setPendingSyncConflict(null);
-      await executeLaunch(Number(appId));
+      setPendingSyncConflictQueue((prev) => prev.slice(1));
     } catch (err) {
       setSyncConflictError(String(err?.message || err || 'Could not apply cloud save decision.'));
+      setResolvingSyncConflict(false);
+      setSyncConflictAction('');
+      return;
+    }
+
+    try {
+      await executeLaunch(Number(appId));
+    } catch (err) {
+      setLaunchError(String(err?.message || err || 'Could not launch game.'));
     } finally {
       setResolvingSyncConflict(false);
+      setSyncConflictAction('');
     }
   }, [pendingSyncConflict, resolvingSyncConflict, resolveGameTitle, executeLaunch]);
 
   const handleLaunchWithoutBypass = useCallback(async () => {
     if (!pendingBypassGame) return;
     const { appId } = pendingBypassGame;
+    const numId = Number(appId);
+    if (gameActionIdsRef.current.has(numId)) return;
+    gameActionIdsRef.current.add(numId);
+    setGameActionIds((current) => new Set(current).add(numId));
     setPendingBypassGame(null);
     setBypassError('');
-    await launchAfterSyncCheck(appId);
+    try {
+      await launchAfterSyncCheck(numId);
+    } catch (err) {
+      setLaunchError(String(err?.message || err || 'The game action failed.'));
+    } finally {
+      gameActionIdsRef.current.delete(numId);
+      setGameActionIds((current) => {
+        const next = new Set(current);
+        next.delete(numId);
+        return next;
+      });
+    }
   }, [pendingBypassGame, launchAfterSyncCheck]);
 
   const handleApplyBypass = useCallback(async (preferByDefault, customNickname = null) => {
-    if (!pendingBypassGame) return;
+    if (!pendingBypassGame || applyingBypass) return;
     const { appId, customPath, bypassType } = pendingBypassGame;
+    const numId = Number(appId);
+    if (gameActionIdsRef.current.has(numId)) return;
+    gameActionIdsRef.current.add(numId);
+    setGameActionIds((current) => new Set(current).add(numId));
     setApplyingBypass(true);
     setBypassError('');
     try {
@@ -191,26 +237,32 @@ export function useGameRuntime({
       const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
       if (bypassType === 'goldberg') {
         await invoke('install_goldberg_bypass', {
-          appId,
+          appId: numId,
           steamFolder,
           customTargetFolder: customPath || null,
           nickname: customNickname || null,
         });
       } else {
         await invoke('install_game_bypass', {
-          appId,
+          appId: numId,
           steamFolder,
           customTargetFolder: customPath || null,
         });
       }
       setPendingBypassGame(null);
-      await launchAfterSyncCheck(appId);
+      await launchAfterSyncCheck(numId);
     } catch (err) {
       setBypassError(String(err?.message || err || 'Failed to apply game bypass.'));
     } finally {
       setApplyingBypass(false);
+      gameActionIdsRef.current.delete(numId);
+      setGameActionIds((current) => {
+        const next = new Set(current);
+        next.delete(numId);
+        return next;
+      });
     }
-  }, [pendingBypassGame, customSteamFolder, steamSnapshot, launchAfterSyncCheck, handlePreferAutoBypassChange]);
+  }, [pendingBypassGame, applyingBypass, customSteamFolder, steamSnapshot, launchAfterSyncCheck, handlePreferAutoBypassChange]);
 
   const toggleRunning = useCallback(async (appIdValue) => {
     const appId = Number(appIdValue);
@@ -230,6 +282,7 @@ export function useGameRuntime({
             steamFolder: customSteamFolder || steamSnapshot?.steamRoot || null,
             customPath: customPath || null,
           });
+          recentlyStoppedUntilRef.current.set(Number(appId), Date.now() + 6500);
           prevNumericRunningRef.current.delete(Number(appId));
           setRunningGameIds((current) => {
             const next = new Set(current);
@@ -446,9 +499,11 @@ export function useGameRuntime({
           if (!active || !Array.isArray(appIds)) return;
           const next = new Set();
           const nextNumeric = new Set();
+          const now = Date.now();
           for (const id of appIds) {
             const num = Number(id);
-            if (isValidGameId(num)) {
+            const blockedUntil = recentlyStoppedUntilRef.current.get(num) || 0;
+            if (isValidGameId(num) && now >= blockedUntil) {
               next.add(num);
               next.add(String(num));
               nextNumeric.add(num);
@@ -495,7 +550,7 @@ export function useGameRuntime({
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [allInstalledGameIds, customSteamFolder, steamSnapshot?.steamRoot]);
+  }, [allInstalledGameIds, customSteamFolder, steamSnapshot?.steamRoot, scheduleExitSync]);
 
   // Polling executable status with equality guard to prevent re-renders
   useEffect(() => {
@@ -582,7 +637,7 @@ export function useGameRuntime({
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [allInstalledGameIds, customSteamFolder, steamSnapshot?.steamRoot]);
+  }, [allInstalledGameIds, customSteamFolder, steamSnapshot?.steamRoot, scheduleExitSync]);
 
   // Sync with Aria2 downloads
   useEffect(() => {
@@ -636,6 +691,7 @@ export function useGameRuntime({
     handleLaunchWithoutBypass,
     pendingSyncConflict,
     resolvingSyncConflict,
+    syncConflictAction,
     syncConflictError,
     handleResolveSyncConflict,
     handleCancelSyncConflict,

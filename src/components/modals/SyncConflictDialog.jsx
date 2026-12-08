@@ -15,12 +15,15 @@ const formatTimestamp = (unixSecs) => {
 
 export const SyncConflictDialog = ({
   conflict,
+  context = 'launch',
   resolving = false,
+  resolvingAction = '',
   error = '',
   onResolve,
   onCancel,
 }) => {
   const isConflict = conflict?.outcome === 'conflict';
+  const isSyncContext = context === 'sync';
   const title = conflict?.title || `Game ${conflict?.appId || ''}`;
 
   return (
@@ -37,8 +40,12 @@ export const SyncConflictDialog = ({
       </h2>
       <p id="sync-conflict-description" className="mt-2.5 text-sm leading-relaxed text-gray-300">
         {isConflict
-          ? 'Both your local saves and Google Drive have changes since the last sync. Choose which saves to launch with.'
-          : 'Google Drive has newer saves for this game. Restore them before launching?'}
+          ? isSyncContext
+            ? 'Both your local saves and Google Drive have changes since the last sync. Choose which saves to keep.'
+            : 'Both your local saves and Google Drive have changes since the last sync. Choose which saves to launch with.'
+          : isSyncContext
+            ? 'Google Drive has newer saves for this game. Download and apply them now?'
+            : 'Google Drive has newer saves for this game. Restore them before launching?'}
       </p>
 
       <div className={`mt-4 grid gap-3 ${isConflict ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
@@ -78,6 +85,7 @@ export const SyncConflictDialog = ({
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         <button
           type="button"
+          autoFocus
           disabled={resolving}
           onClick={onCancel}
           className="h-8 rounded-lg px-3 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
@@ -89,9 +97,10 @@ export const SyncConflictDialog = ({
           type="button"
           disabled={resolving}
           onClick={() => onResolve?.('keep_local')}
-          className="h-8 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
         >
-          {isConflict ? 'Keep Local' : 'Launch Anyway'}
+          {resolving && resolvingAction === 'keep_local' && <LoaderCircle size={13} className="animate-spin" />}
+          <span>{isConflict ? 'Keep Local' : (isSyncContext ? 'Skip' : 'Launch Anyway')}</span>
         </button>
 
         {isConflict && (
@@ -99,21 +108,21 @@ export const SyncConflictDialog = ({
             type="button"
             disabled={resolving}
             onClick={() => onResolve?.('keep_both')}
-            className="h-8 rounded-lg border border-white/10 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.14] disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.14] disabled:opacity-50"
           >
-            Keep Both
+            {resolving && resolvingAction === 'keep_both' && <LoaderCircle size={13} className="animate-spin" />}
+            <span>Keep Both</span>
           </button>
         )}
 
         <button
           type="button"
-          autoFocus
           disabled={resolving}
           onClick={() => onResolve?.('keep_cloud')}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-[#18191a] transition-colors hover:bg-gray-200 disabled:cursor-wait disabled:opacity-60"
         >
-          {resolving && <LoaderCircle size={13} className="animate-spin" />}
-          <span>{isConflict ? 'Keep Cloud' : 'Restore & Launch'}</span>
+          {resolving && (!resolvingAction || resolvingAction === 'keep_cloud') && <LoaderCircle size={13} className="animate-spin" />}
+          <span>{isConflict ? 'Keep Cloud' : (isSyncContext ? 'Restore Cloud' : 'Restore & Launch')}</span>
         </button>
       </div>
     </DialogShell>

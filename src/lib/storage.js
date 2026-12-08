@@ -28,6 +28,25 @@ export function getLocalDeadStreamEntries() {
 
 let pendingStorageTimer = null;
 const pendingStorageQueue = new Map();
+let storageHydrated = false;
+let storageHydrationPromise = null;
+
+export function isStorageHydrated() {
+  return storageHydrated;
+}
+
+export function setLocalStorageMirrorOnly(key, value) {
+  const keyStr = String(key);
+  try {
+    if (value === null || value === undefined || value === '') {
+      window.localStorage.removeItem(keyStr);
+    } else {
+      window.localStorage.setItem(keyStr, String(value));
+    }
+  } catch {}
+  pendingStorageQueue.delete(keyStr);
+  emitPortableSyncChange([keyStr]);
+}
 
 /**
  * Asynchronously save a single key-value pair to the Rust file store (<app_data>/storage.json)
@@ -98,8 +117,13 @@ export function removeStorageItem(key) {
  * Hydrate localStorage from Rust persistent file store if localStorage is empty or on startup
  */
 export async function initStorageSync() {
-  if (!window.__TAURI_INTERNALS__) return;
-  try {
+  if (!window.__TAURI_INTERNALS__) {
+    storageHydrated = true;
+    return;
+  }
+  if (storageHydrationPromise) return storageHydrationPromise;
+  storageHydrationPromise = (async () => {
+    try {
     const persisted = await invoke('load_persistent_storage');
     if (persisted && typeof persisted === 'object') {
       for (const [key, rawVal] of Object.entries(persisted)) {
@@ -145,9 +169,13 @@ export async function initStorageSync() {
         await invoke('save_persistent_storage', { entries: { ...persisted, ...current } });
       }
     }
-  } catch (err) {
-    console.warn('Could not sync persistent storage:', err);
-  }
+    } catch (err) {
+      console.warn('Could not sync persistent storage:', err);
+    } finally {
+      storageHydrated = true;
+    }
+  })();
+  return storageHydrationPromise;
 }
 
 /**
@@ -156,7 +184,13 @@ export async function initStorageSync() {
 export async function flushToPersistentStorage() {
   if (!window.__TAURI_INTERNALS__) return;
   try {
-    const entries = getLocalDeadStreamEntries();
+    if (pendingStorageTimer) {
+      clearTimeout(pendingStorageTimer);
+      pendingStorageTimer = null;
+    }
+    const queuedEntries = Object.fromEntries(pendingStorageQueue.entries());
+    pendingStorageQueue.clear();
+    const entries = { ...getLocalDeadStreamEntries(), ...queuedEntries };
     await invoke('save_persistent_storage', { entries });
   } catch (err) {
     console.error('Failed to flush storage to disk:', err);

@@ -89,6 +89,7 @@ export default function AppShell({
   onCancelBypass,
   pendingSyncConflict = null,
   resolvingSyncConflict = false,
+  syncConflictAction = '',
   syncConflictError = '',
   onResolveSyncConflict,
   onCancelSyncConflict,
@@ -536,7 +537,9 @@ export default function AppShell({
 
         <SyncConflictDialog
           conflict={pendingSyncConflict}
+          context="launch"
           resolving={resolvingSyncConflict}
+          resolvingAction={syncConflictAction}
           error={syncConflictError}
           onResolve={onResolveSyncConflict}
           onCancel={onCancelSyncConflict}

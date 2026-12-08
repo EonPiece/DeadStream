@@ -369,8 +369,11 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String
     if path.exists() {
         let _ = fs::remove_file(path);
     }
-    fs::rename(&tmp_path, path)
-        .map_err(|e| format!("Failed to finalize '{}': {e}", path.display()))
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to finalize '{}': {e}", path.display()));
+    }
+    Ok(())
 }
 
 pub(crate) fn get_or_create_device_identity(root_dir: &Path) -> DeviceIdentity {
@@ -654,49 +657,51 @@ fn path_lowercase_norm(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn tokenize_custom_path(custom: &Path, game_dir: Option<&Path>) -> String {
-    let custom_norm = path_lowercase_norm(custom);
-
-    if let Some(gdir) = game_dir {
-        let g_norm = path_lowercase_norm(gdir);
-        if custom_norm == g_norm {
-            return "@GAMEROOT@".to_string();
+fn strip_path_prefix_ci(full: &Path, prefix: &Path) -> Option<String> {
+    let full_norm = clean_path_str(full).replace('/', "\\");
+    let prefix_norm = clean_path_str(prefix).replace('/', "\\");
+    let full_parts: Vec<&str> = full_norm.split('\\').filter(|s| !s.is_empty()).collect();
+    let prefix_parts: Vec<&str> = prefix_norm.split('\\').filter(|s| !s.is_empty()).collect();
+    if prefix_parts.is_empty() || full_parts.len() < prefix_parts.len() {
+        return None;
+    }
+    for (a, b) in full_parts.iter().zip(prefix_parts.iter()) {
+        if !a.eq_ignore_ascii_case(b) {
+            return None;
         }
-        if let Some(rest) = custom_norm.strip_prefix(&(g_norm.clone() + "\\")) {
-            let suffix = &clean_path_str(custom)[g_norm.len() + 1..];
-            let _ = rest;
-            return format!("@GAMEROOT@/{}", suffix.replace('\\', "/"));
+    }
+    Some(full_parts[prefix_parts.len()..].join("/"))
+}
+
+fn tokenize_custom_path(custom: &Path, game_dir: Option<&Path>) -> String {
+    if let Some(gdir) = game_dir {
+        if let Some(rest) = strip_path_prefix_ci(custom, gdir) {
+            return if rest.is_empty() {
+                "@GAMEROOT@".to_string()
+            } else {
+                format!("@GAMEROOT@/{rest}")
+            };
         }
     }
 
     for (token, root_path) in known_windows_roots() {
-        let r_norm = path_lowercase_norm(&root_path);
-        if custom_norm == r_norm {
-            return token.to_string();
-        }
-        if custom_norm.starts_with(&(r_norm.clone() + "\\")) {
-            let full = clean_path_str(custom);
-            let suffix = full[r_norm.len() + 1..].replace('\\', "/");
-            return format!("{token}/{suffix}");
+        if let Some(rest) = strip_path_prefix_ci(custom, &root_path) {
+            return if rest.is_empty() {
+                token.to_string()
+            } else {
+                format!("{token}/{rest}")
+            };
         }
     }
 
     "@CUSTOM@".to_string()
 }
 
-fn find_steam_userdata_remote_dirs(
-    app_id: u32,
-    steam_root: Option<&Path>,
-) -> Vec<(String, PathBuf)> {
-    let Some(root) = steam_root else {
+fn collect_userdata_accounts(userdata: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(userdata) else {
         return Vec::new();
     };
-    let userdata = root.join("userdata");
-    let Ok(entries) = fs::read_dir(&userdata) else {
-        return Vec::new();
-    };
-
-    let mut account_dirs: Vec<PathBuf> = entries
+    let mut accounts: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir())
@@ -707,26 +712,65 @@ fn find_steam_userdata_remote_dirs(
                 .unwrap_or(false)
         })
         .collect();
+    accounts.sort();
+    accounts
+}
 
-    account_dirs.sort();
-    let mut found = Vec::new();
-    let single_account = account_dirs.len() <= 1;
-    for acct_dir in account_dirs {
-        let remote = acct_dir.join(app_id.to_string()).join("remote");
-        if remote.is_dir() {
-            let acct_id = acct_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("default");
-            let token = if single_account {
-                format!("@STEAM_USERDATA@/{app_id}/remote")
-            } else {
-                format!("@STEAM_USERDATA@/{acct_id}/{app_id}/remote")
-            };
-            found.push((token, remote));
+fn find_steam_userdata_remote_dirs(
+    app_id: u32,
+    steam_root: Option<&Path>,
+) -> Vec<(String, PathBuf)> {
+    let Some(root) = steam_root else {
+        return Vec::new();
+    };
+    let userdata = root.join("userdata");
+    let account_dirs = collect_userdata_accounts(&userdata);
+    let active_acct = crate::active_steam_account_id(root).map(|id| id.to_string());
+    let mut matching_dirs: Vec<PathBuf> = account_dirs
+        .into_iter()
+        .filter(|acct| acct.join(app_id.to_string()).join("remote").is_dir())
+        .collect();
+
+    if matching_dirs.len() > 1 {
+        if let Some(ref active) = active_acct {
+            matching_dirs.sort_by_key(|p| {
+                let is_active = p.file_name().and_then(|n| n.to_str()) == Some(active.as_str());
+                !is_active
+            });
         }
     }
+
+    let single_or_primary = matching_dirs.len() <= 1;
+    let mut found = Vec::new();
+    for acct_dir in matching_dirs {
+        let remote = acct_dir.join(app_id.to_string()).join("remote");
+        let acct_id = acct_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("default");
+        let is_active = active_acct.as_deref() == Some(acct_id);
+        let token = if single_or_primary || is_active {
+            format!("@STEAM_USERDATA@/{app_id}/remote")
+        } else {
+            format!("@STEAM_USERDATA@/{acct_id}/{app_id}/remote")
+        };
+        found.push((token, remote));
+    }
     found
+}
+
+fn resolve_custom_save_path(
+    app_id: u32,
+    raw_value: &str,
+    storage: &HashMap<String, String>,
+) -> PathBuf {
+    let trimmed = raw_value.trim();
+    if trimmed.starts_with('@') {
+        if let Some(resolved) = resolve_token_root_or_path(trimmed, app_id, storage, None) {
+            return resolved;
+        }
+    }
+    PathBuf::from(trimmed)
 }
 
 pub(crate) fn resolve_save_roots(
@@ -740,11 +784,20 @@ pub(crate) fn resolve_save_roots(
 
     let custom_key = format!("deadstream:save-path:{app_id}");
     if let Some(custom_str) = storage.get(&custom_key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let custom_path = PathBuf::from(custom_str);
-        let token = tokenize_custom_path(&custom_path, game_dir.as_deref());
-        let key = path_lowercase_norm(&custom_path);
-        if seen_paths.insert(key) {
-            roots.push((token, "custom", custom_path));
+        if custom_str.starts_with('@') {
+            if let Some(resolved) = resolve_token_root_or_path(custom_str, app_id, storage, None) {
+                let key = path_lowercase_norm(&resolved);
+                if seen_paths.insert(key) {
+                    roots.push((custom_str.replace('\\', "/"), "custom", resolved));
+                }
+            }
+        } else {
+            let custom_path = PathBuf::from(custom_str);
+            let token = tokenize_custom_path(&custom_path, game_dir.as_deref());
+            let key = path_lowercase_norm(&custom_path);
+            if seen_paths.insert(key) {
+                roots.push((token, "custom", custom_path));
+            }
         }
     }
 
@@ -847,7 +900,7 @@ pub(crate) fn scan_save_roots(
     Ok((infos, collected, files_hash))
 }
 
-fn resolve_token_target(
+fn resolve_token_root_or_path(
     entry_path: &str,
     app_id: u32,
     storage: &HashMap<String, String>,
@@ -855,12 +908,15 @@ fn resolve_token_target(
 ) -> Option<PathBuf> {
     let normalized = entry_path.replace('\\', "/");
     let (token_head, tail) = if let Some(pos) = normalized.find('/') {
-        (&normalized[..pos], &normalized[pos + 1..])
+        (&normalized[..pos], Some(&normalized[pos + 1..]))
     } else {
-        return None;
+        (normalized.as_str(), None)
     };
 
-    let safe_tail = is_safe_archive_rel_path(tail)?;
+    let safe_tail = match tail {
+        Some(t) if !t.trim_start_matches('/').is_empty() => is_safe_archive_rel_path(t)?,
+        _ => PathBuf::new(),
+    };
 
     match token_head {
         "@GOLDBERG@" => Some(game_bypasses::get_goldberg_saves_dir().join(safe_tail)),
@@ -894,26 +950,36 @@ fn resolve_token_target(
             if !userdata.is_dir() {
                 return None;
             }
-            let first_seg = safe_tail.components().next()?.as_os_str().to_string_lossy().into_owned();
-            if first_seg == app_id.to_string() {
-                let mut accounts: Vec<PathBuf> = fs::read_dir(&userdata)
-                    .ok()?
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .filter(|p| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .map(|s| s != "0" && s.chars().all(|c| c.is_ascii_digit()))
-                            .unwrap_or(false)
-                    })
-                    .collect();
-                accounts.sort();
-                let acct = accounts
+            let tail_str = safe_tail.to_string_lossy().replace('\\', "/");
+            let mut segs = tail_str.splitn(2, '/');
+            let first_seg = segs.next().unwrap_or("");
+            let rest_after_first = segs.next().unwrap_or("");
+            let accounts = collect_userdata_accounts(&userdata);
+            let active_acct_dir = crate::active_steam_account_id(&steam_root)
+                .map(|id| userdata.join(id.to_string()))
+                .filter(|p| p.is_dir());
+
+            let pick_account_dir = || {
+                accounts
                     .iter()
                     .find(|a| a.join(app_id.to_string()).is_dir())
-                    .or_else(|| accounts.first())?;
+                    .cloned()
+                    .or_else(|| active_acct_dir.clone())
+                    .or_else(|| accounts.first().cloned())
+            };
+
+            if first_seg == app_id.to_string() {
+                let acct = pick_account_dir()?;
                 Some(acct.join(safe_tail))
+            } else if !first_seg.is_empty() && first_seg.chars().all(|c| c.is_ascii_digit()) {
+                let direct_acct = userdata.join(first_seg);
+                if direct_acct.is_dir() {
+                    Some(userdata.join(safe_tail))
+                } else {
+                    let acct = pick_account_dir()?;
+                    let mapped_tail = is_safe_archive_rel_path(rest_after_first).unwrap_or_default();
+                    Some(acct.join(mapped_tail))
+                }
             } else {
                 Some(userdata.join(safe_tail))
             }
@@ -921,7 +987,9 @@ fn resolve_token_target(
         "@CUSTOM@" => {
             let custom_key = format!("deadstream:save-path:{app_id}");
             if let Some(p) = storage.get(&custom_key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                return Some(PathBuf::from(p).join(safe_tail));
+                if !p.starts_with('@') {
+                    return Some(PathBuf::from(p).join(safe_tail));
+                }
             }
             if let Some(m) = manifest {
                 if let Some(rec) = m.roots.iter().find(|r| r.token == "@CUSTOM@") {
@@ -935,6 +1003,18 @@ fn resolve_token_target(
         }
         _ => None,
     }
+}
+
+fn resolve_token_target(
+    entry_path: &str,
+    app_id: u32,
+    storage: &HashMap<String, String>,
+    manifest: Option<&SnapshotManifest>,
+) -> Option<PathBuf> {
+    if !entry_path.contains('/') && !entry_path.contains('\\') {
+        return None;
+    }
+    resolve_token_root_or_path(entry_path, app_id, storage, manifest)
 }
 
 pub(crate) fn game_snapshots_dir(app: &AppHandle, app_id: u32) -> Result<PathBuf, String> {
@@ -1019,10 +1099,12 @@ pub(crate) fn write_save_payload_zip(
             .map_err(|e| format!("Failed writing snapshot manifest bytes: {e}"))?;
 
         for (archive_entry, _, src_path, _) in files {
-            let mut src = match File::open(src_path) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
+            let mut src = File::open(src_path).map_err(|e| {
+                format!(
+                    "Failed opening '{}' while creating save snapshot (close the game if it is still locking save files): {e}",
+                    src_path.display()
+                )
+            })?;
             writer
                 .start_file(archive_entry, options)
                 .map_err(|e| format!("Failed adding '{archive_entry}' to zip: {e}"))?;
@@ -1037,7 +1119,11 @@ pub(crate) fn write_save_payload_zip(
     if out_zip.exists() {
         let _ = fs::remove_file(out_zip);
     }
-    fs::rename(&tmp_zip, out_zip).map_err(|e| format!("Failed storing snapshot zip: {e}"))
+    if let Err(e) = fs::rename(&tmp_zip, out_zip) {
+        let _ = fs::remove_file(&tmp_zip);
+        return Err(format!("Failed storing snapshot zip: {e}"));
+    }
+    Ok(())
 }
 
 pub(crate) fn create_game_snapshot_internal(
@@ -1104,8 +1190,7 @@ pub(crate) fn create_game_snapshot_internal(
 
 fn read_snapshot_manifest_from_archive(archive: &mut ZipArchive<File>) -> Option<SnapshotManifest> {
     let mut entry = archive.by_name("snapshot-manifest.json").ok()?;
-    let mut buf = Vec::new();
-    entry.read_to_end(&mut buf).ok()?;
+    let buf = read_zip_entry_bounded(&mut entry, MAX_CONFIG_FILE_BYTES, "snapshot-manifest.json").ok()?;
     serde_json::from_slice::<SnapshotManifest>(&buf).ok()
 }
 
@@ -1117,6 +1202,18 @@ pub(crate) fn extract_save_payload_zip(
     storage: &HashMap<String, String>,
     pending_dir: &Path,
 ) -> Result<(usize, Option<PendingSaveInfo>), String> {
+    extract_save_payload_zip_filtered(zip_path, app_id, fallback_title, reason, storage, pending_dir, None)
+}
+
+pub(crate) fn extract_save_payload_zip_filtered(
+    zip_path: &Path,
+    app_id: u32,
+    fallback_title: &str,
+    reason: &str,
+    storage: &HashMap<String, String>,
+    pending_dir: &Path,
+    only_tokens: Option<&BTreeSet<String>>,
+) -> Result<(usize, Option<PendingSaveInfo>), String> {
     let file = File::open(zip_path)
         .map_err(|e| format!("Failed opening snapshot '{}': {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file)
@@ -1126,7 +1223,17 @@ pub(crate) fn extract_save_payload_zip(
     }
 
     let manifest = read_snapshot_manifest_from_archive(&mut archive);
-    let mut applied = 0usize;
+    let stage_dir = std::env::temp_dir().join(format!(
+        "ds_save_extract_{}_{}_{}",
+        app_id,
+        std::process::id(),
+        now_unix_millis()
+    ));
+    let _stage_guard = TempCleanupGuard::dir(stage_dir.clone());
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed creating save extract staging directory: {e}"))?;
+
+    let mut staged_writes: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut unresolved_tokens: BTreeSet<String> = BTreeSet::new();
     let mut unresolved_bytes: u64 = 0;
     let mut unresolved_files: usize = 0;
@@ -1145,43 +1252,58 @@ pub(crate) fn extract_save_payload_zip(
         if name == "snapshot-manifest.json" {
             continue;
         }
+        let head = name.split('/').next().unwrap_or("@CUSTOM@").to_string();
+        if let Some(allowed) = only_tokens {
+            if !allowed.contains(&head) {
+                continue;
+            }
+        }
 
         if let Some(target) = resolve_token_target(&name, app_id, storage, manifest.as_ref()) {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed creating save directory '{}': {e}", parent.display()))?;
-            }
-            let tmp_target = target.with_file_name(format!(
-                "{}.tmp.{}",
+            let staged_file = stage_dir.join(format!("item_{i}.bin"));
+            let mut out = File::create(&staged_file)
+                .map_err(|e| format!("Failed creating staged save file '{}': {e}", staged_file.display()))?;
+            copy_zip_entry_bounded(
+                &mut entry,
+                &mut out,
+                MAX_SINGLE_SAVE_FILE_BYTES,
+                &target.display().to_string(),
+            )?;
+            staged_writes.push((staged_file, target));
+        } else {
+            unresolved_tokens.insert(head);
+            unresolved_files += 1;
+            unresolved_bytes = unresolved_bytes.saturating_add(entry.size());
+        }
+    }
+
+    let mut applied = 0usize;
+    for (idx, (staged_file, target)) in staged_writes.into_iter().enumerate() {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating save directory '{}': {e}", parent.display()))?;
+        }
+        if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        if fs::rename(&staged_file, &target).is_err() {
+            let tmp_name = format!(
+                "{}.tmp.{}.{idx}",
                 target.file_name().and_then(|n| n.to_str()).unwrap_or("save"),
                 std::process::id()
-            ));
-            {
-                let mut out = File::create(&tmp_target)
-                    .map_err(|e| format!("Failed creating save file '{}': {e}", tmp_target.display()))?;
-                if let Err(err) = copy_zip_entry_bounded(
-                    &mut entry,
-                    &mut out,
-                    MAX_SINGLE_SAVE_FILE_BYTES,
-                    &target.display().to_string(),
-                ) {
-                    drop(out);
-                    let _ = fs::remove_file(&tmp_target);
-                    return Err(err);
-                }
-            }
+            );
+            let tmp_target = target.with_file_name(tmp_name);
+            let mut copy_guard = TempCleanupGuard::file(tmp_target.clone());
+            fs::copy(&staged_file, &tmp_target)
+                .map_err(|e| format!("Failed writing save file '{}': {e}", target.display()))?;
             if target.exists() {
                 let _ = fs::remove_file(&target);
             }
             fs::rename(&tmp_target, &target)
                 .map_err(|e| format!("Failed finalizing save file '{}': {e}", target.display()))?;
-            applied += 1;
-        } else {
-            let head = name.split('/').next().unwrap_or("@CUSTOM@").to_string();
-            unresolved_tokens.insert(head);
-            unresolved_files += 1;
-            unresolved_bytes = unresolved_bytes.saturating_add(entry.size());
+            copy_guard.disarm();
         }
+        applied += 1;
     }
 
     let game_pending_dir = pending_dir.join(app_id.to_string());
@@ -1189,8 +1311,10 @@ pub(crate) fn extract_save_payload_zip(
         fs::create_dir_all(&game_pending_dir)
             .map_err(|e| format!("Failed creating pending directory: {e}"))?;
         let pending_zip = game_pending_dir.join("latest.zip");
-        fs::copy(zip_path, &pending_zip)
-            .map_err(|e| format!("Failed staging pending saves: {e}"))?;
+        if pending_zip != zip_path {
+            fs::copy(zip_path, &pending_zip)
+                .map_err(|e| format!("Failed staging pending saves: {e}"))?;
+        }
         let title = manifest
             .as_ref()
             .map(|m| m.title.clone())
@@ -1210,29 +1334,99 @@ pub(crate) fn extract_save_payload_zip(
         atomic_write_bytes(&game_pending_dir.join("pending.json"), &meta_bytes)?;
         Ok((applied, Some(pending_info)))
     } else {
-        let _ = fs::remove_dir_all(&game_pending_dir);
+        let _ = fs::remove_file(game_pending_dir.join("latest.zip"));
+        let _ = fs::remove_file(game_pending_dir.join("pending.json"));
+        let _ = fs::remove_dir(&game_pending_dir);
         Ok((applied, None))
     }
 }
 
-fn extract_goldberg_settings_if_installed(
+pub(crate) fn extract_goldberg_settings_bytes_to_targets(
+    gb_bytes: &[u8],
+    app_id: u32,
+    pending_dir: &Path,
+    storage: &HashMap<String, String>,
+) -> Result<usize, String> {
+    let mut cursor = io::Cursor::new(gb_bytes);
+    let mut archive = ZipArchive::new(&mut cursor)
+        .map_err(|e| format!("Invalid Goldberg settings archive: {e}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("Goldberg settings archive exceeds entry limit.".to_string());
+    }
+    let game_dir = resolve_game_dir_from_storage(app_id, storage).filter(|p| p.is_dir());
+    let appdata_base = game_bypasses::get_goldberg_saves_dir()
+        .join(app_id.to_string())
+        .join("settings");
+    let pending_base = pending_dir.join(app_id.to_string()).join("goldberg-settings");
+    let mut extracted = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Failed reading Goldberg archive entry: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let raw_name = entry
+            .name()
+            .map_err(|e| format!("Invalid Goldberg entry name: {e}"))?
+            .replace('\\', "/");
+        let dst = if let Some(rel) = raw_name.strip_prefix("appdata/") {
+            let Some(safe_rel) = is_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            appdata_base.join(safe_rel)
+        } else if let Some(rel) = raw_name.strip_prefix("game/") {
+            let Some(safe_rel) = is_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            match &game_dir {
+                Some(gd) => gd.join("steam_settings").join(safe_rel),
+                None => pending_base.join("game").join(safe_rel),
+            }
+        } else {
+            let Some(safe_rel) = is_safe_archive_rel_path(&raw_name) else {
+                continue;
+            };
+            match &game_dir {
+                Some(gd) => gd.join("steam_settings").join(safe_rel),
+                None => pending_base.join(safe_rel),
+            }
+        };
+
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating Goldberg directory '{}': {e}", parent.display()))?;
+        }
+        let bytes = read_zip_entry_bounded(&mut entry, MAX_CONFIG_FILE_BYTES, &dst.display().to_string())?;
+        atomic_write_bytes(&dst, &bytes)?;
+        extracted += 1;
+    }
+    Ok(extracted)
+}
+
+pub(crate) fn extract_goldberg_settings_if_installed(
     app_id: u32,
     pending_dir: &Path,
     storage: &HashMap<String, String>,
 ) {
-    let staged_dir = pending_dir.join(app_id.to_string()).join("goldberg-settings");
+    let game_pending_dir = pending_dir.join(app_id.to_string());
+    let staged_dir = game_pending_dir.join("goldberg-settings");
     if !staged_dir.is_dir() {
         return;
     }
-    let Some(game_dir) = resolve_game_dir_from_storage(app_id, storage) else {
+    let Some(game_dir) = resolve_game_dir_from_storage(app_id, storage).filter(|p| p.is_dir()) else {
         return;
     };
-    if !game_dir.is_dir() {
-        return;
-    }
+    let staged_game_dir = staged_dir.join("game");
+    let source_root = if staged_game_dir.is_dir() {
+        staged_game_dir
+    } else {
+        staged_dir.clone()
+    };
     let target = game_dir.join("steam_settings");
     let mut files = Vec::new();
-    if collect_files_recursive(&staged_dir, &staged_dir, MAX_CONFIG_FILE_BYTES, &mut files).is_ok() {
+    if collect_files_recursive(&source_root, &source_root, MAX_CONFIG_FILE_BYTES, &mut files).is_ok() {
         for (rel, src, _) in files {
             let Some(safe_rel) = is_safe_archive_rel_path(&rel) else {
                 continue;
@@ -1243,8 +1437,50 @@ fn extract_goldberg_settings_if_installed(
             }
             let _ = fs::copy(src, dst);
         }
-        let _ = fs::remove_dir_all(staged_dir);
+        let _ = fs::remove_dir_all(&staged_dir);
+        let _ = fs::remove_dir(&game_pending_dir);
     }
+}
+
+pub(crate) fn apply_pending_steam_lua_if_available(
+    app: &AppHandle,
+    storage: &HashMap<String, String>,
+) -> usize {
+    let Some(steam_root) = steam_root_from_storage(storage) else {
+        return 0;
+    };
+    let Ok(root_dir) = sync_root_dir(app) else {
+        return 0;
+    };
+    let staged = root_dir.join("pending_steam_lua");
+    if !staged.is_dir() {
+        return 0;
+    }
+    let mut files = Vec::new();
+    if collect_files_recursive(&staged, &staged, MAX_CONFIG_FILE_BYTES, &mut files).is_err() {
+        return 0;
+    }
+    let target_base = steam_root.join("config");
+    let mut moved = 0usize;
+    for (rel, src, _) in files {
+        let Some(safe_rel) = is_safe_archive_rel_path(&rel) else {
+            continue;
+        };
+        let dst = target_base.join(safe_rel);
+        if let Some(parent) = dst.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                continue;
+            }
+        }
+        if fs::copy(&src, &dst).is_ok() {
+            let _ = fs::remove_file(&src);
+            moved += 1;
+        }
+    }
+    if moved > 0 {
+        let _ = fs::remove_dir_all(&staged);
+    }
+    moved
 }
 
 fn load_pending_save_info(pending_dir: &Path, app_id: u32) -> Option<PendingSaveInfo> {
@@ -1465,6 +1701,24 @@ pub(crate) fn build_portable_storage_map(
         }
         let val = if k == "deadstream:direct-games" {
             sanitize_direct_games_for_export(v)
+        } else if k.starts_with("deadstream:save-path:") {
+            let Some(app_id) = k.strip_prefix("deadstream:save-path:").and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('@') {
+                trimmed.to_string()
+            } else {
+                let gdir = resolve_game_dir_from_storage(app_id, storage);
+                let tok = tokenize_custom_path(Path::new(trimmed), gdir.as_deref());
+                if tok == "@CUSTOM@" {
+                    continue;
+                }
+                tok
+            }
         } else {
             v.clone()
         };
@@ -1580,6 +1834,20 @@ pub(crate) fn apply_portable_storage_on_restore(
             let (sanitized, relinks) = sanitize_direct_games_on_restore(&raw_val);
             relink_required_games = relinks;
             sanitized
+        } else if let Some(app_id) = key.strip_prefix("deadstream:save-path:").and_then(|s| s.parse::<u32>().ok()) {
+            let trimmed = raw_val.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.starts_with('@') {
+                if let Some(resolved) = resolve_token_root_or_path(trimmed, app_id, &current_storage, None) {
+                    clean_path_str(&resolved)
+                } else {
+                    trimmed.to_string()
+                }
+            } else {
+                raw_val
+            }
         } else {
             raw_val
         };
@@ -1820,23 +2088,46 @@ pub(crate) fn collect_goldberg_game_settings_files(
     app_id: u32,
     storage: &HashMap<String, String>,
 ) -> Vec<(String, PathBuf, u64)> {
-    let mut candidates = Vec::new();
+    let mut roots: Vec<(&'static str, PathBuf)> = Vec::new();
+    let mut seen_dirs = BTreeSet::new();
     if let Some(game_dir) = resolve_game_dir_from_storage(app_id, storage) {
-        candidates.push(game_dir.join("steam_settings"));
+        let primary = game_dir.join("steam_settings");
+        if primary.is_dir() && seen_dirs.insert(path_lowercase_norm(&primary)) {
+            roots.push(("game", primary));
+        }
+        if let Ok(raw_marker) = fs::read_to_string(game_dir.join(game_bypasses::GOLDBERG_MARKER_JSON)) {
+            if let Ok(marker) = serde_json::from_str::<serde_json::Value>(&raw_marker) {
+                if let Some(deployed) = marker.get("deployedPaths").and_then(|v| v.as_array()) {
+                    for entry in deployed.iter().filter_map(|v| v.as_str()) {
+                        let Some(safe_rel) = is_safe_archive_rel_path(entry) else {
+                            continue;
+                        };
+                        let dll_path = game_dir.join(safe_rel);
+                        if let Some(parent) = dll_path.parent() {
+                            let sub_settings = parent.join("steam_settings");
+                            if sub_settings.is_dir() && seen_dirs.insert(path_lowercase_norm(&sub_settings)) {
+                                roots.push(("game", sub_settings));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
-    candidates.push(game_bypasses::get_goldberg_saves_dir().join(app_id.to_string()).join("settings"));
+    let appdata_settings = game_bypasses::get_goldberg_saves_dir().join(app_id.to_string()).join("settings");
+    if appdata_settings.is_dir() && seen_dirs.insert(path_lowercase_norm(&appdata_settings)) {
+        roots.push(("appdata", appdata_settings));
+    }
 
     let mut out = Vec::new();
     let mut seen_rel = BTreeSet::new();
-    for dir in candidates {
-        if !dir.is_dir() {
-            continue;
-        }
+    for (prefix, dir) in roots {
         let mut files = Vec::new();
         if collect_files_recursive(&dir, &dir, MAX_CONFIG_FILE_BYTES, &mut files).is_ok() {
             for (rel, full, len) in files {
-                if seen_rel.insert(rel.clone()) {
-                    out.push((rel, full, len));
+                let archive_rel = format!("{prefix}/{rel}");
+                if seen_rel.insert(archive_rel.clone()) {
+                    out.push((archive_rel, full, len));
                 }
             }
         }
@@ -1919,24 +2210,24 @@ pub fn export_full_backup_zip_sync(
             let mut gb_files = Vec::new();
             collect_files_recursive(&global_gb_dir, &global_gb_dir, MAX_CONFIG_FILE_BYTES, &mut gb_files)?;
             for (rel, full, _) in gb_files {
-                if let Ok(mut src) = File::open(&full) {
-                    writer
-                        .start_file(format!("profile/goldberg-global/{rel}"), options)
-                        .map_err(|e| format!("Failed adding Goldberg global config: {e}"))?;
-                    io::copy(&mut src, &mut writer)
-                        .map_err(|e| format!("Failed writing Goldberg global config: {e}"))?;
-                }
+                let mut src = File::open(&full)
+                    .map_err(|e| format!("Failed opening Goldberg global config '{}': {e}", full.display()))?;
+                writer
+                    .start_file(format!("profile/goldberg-global/{rel}"), options)
+                    .map_err(|e| format!("Failed adding Goldberg global config: {e}"))?;
+                io::copy(&mut src, &mut writer)
+                    .map_err(|e| format!("Failed writing Goldberg global config: {e}"))?;
             }
         }
 
         for (rel, full, _) in &lua_files {
-            if let Ok(mut src) = File::open(full) {
-                writer
-                    .start_file(format!("profile/steam-lua/{rel}"), options)
-                    .map_err(|e| format!("Failed adding Steam Lua file: {e}"))?;
-                io::copy(&mut src, &mut writer)
-                    .map_err(|e| format!("Failed copying Steam Lua file: {e}"))?;
-            }
+            let mut src = File::open(full)
+                .map_err(|e| format!("Failed opening Steam Lua file '{}': {e}", full.display()))?;
+            writer
+                .start_file(format!("profile/steam-lua/{rel}"), options)
+                .map_err(|e| format!("Failed adding Steam Lua file: {e}"))?;
+            io::copy(&mut src, &mut writer)
+                .map_err(|e| format!("Failed copying Steam Lua file: {e}"))?;
         }
 
         let staging_dir = std::env::temp_dir().join(format!(
@@ -2233,25 +2524,44 @@ pub fn restore_full_backup_zip_sync(
                 continue;
             };
             if let Some(gb_rel) = sub.strip_prefix("goldberg-settings/") {
-                if let Some(safe_rel) = is_safe_archive_rel_path(gb_rel) {
+                let dst = if let Some(rel) = gb_rel.strip_prefix("appdata/") {
+                    let Some(safe_rel) = is_safe_archive_rel_path(rel) else {
+                        continue;
+                    };
+                    game_bypasses::get_goldberg_saves_dir()
+                        .join(app_id.to_string())
+                        .join("settings")
+                        .join(safe_rel)
+                } else {
+                    let inner_rel = gb_rel.strip_prefix("game/").unwrap_or(gb_rel);
+                    let Some(safe_rel) = is_safe_archive_rel_path(inner_rel) else {
+                        continue;
+                    };
                     let dst_base = resolve_game_dir_from_storage(app_id, &current_storage)
                         .filter(|p| p.is_dir())
                         .map(|p| p.join("steam_settings"))
-                        .unwrap_or_else(|| pending_dir.join(app_id.to_string()).join("goldberg-settings"));
-                    let dst = dst_base.join(safe_rel);
-                    if let Some(parent) = dst.parent() {
-                        fs::create_dir_all(parent)
-                            .map_err(|e| format!("Failed creating Goldberg settings dir '{}': {e}", parent.display()))?;
-                    }
-                    let mut out = File::create(&dst)
-                        .map_err(|e| format!("Failed creating Goldberg settings file '{}': {e}", dst.display()))?;
-                    copy_zip_entry_bounded(&mut entry, &mut out, MAX_CONFIG_FILE_BYTES, &dst.display().to_string())?;
+                        .unwrap_or_else(|| {
+                            let staged = pending_dir.join(app_id.to_string()).join("goldberg-settings");
+                            if gb_rel.starts_with("game/") {
+                                staged.join("game")
+                            } else {
+                                staged
+                            }
+                        });
+                    dst_base.join(safe_rel)
+                };
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Failed creating Goldberg settings dir '{}': {e}", parent.display()))?;
                 }
+                let mut out = File::create(&dst)
+                    .map_err(|e| format!("Failed creating Goldberg settings file '{}': {e}", dst.display()))?;
+                copy_zip_entry_bounded(&mut entry, &mut out, MAX_CONFIG_FILE_BYTES, &dst.display().to_string())?;
             } else if sub == "snapshots/latest.zip" && restore_saves {
                 let staged_snap = stage_dir.join(format!("{app_id}.zip"));
                 let mut out = File::create(&staged_snap)
                     .map_err(|e| format!("Failed staging snapshot '{}': {e}", staged_snap.display()))?;
-                copy_zip_entry_bounded(&mut entry, &mut out, MAX_SINGLE_SAVE_FILE_BYTES * 2, &staged_snap.display().to_string())?;
+                copy_zip_entry_bounded(&mut entry, &mut out, MAX_SINGLE_SAVE_FILE_BYTES * 8, &staged_snap.display().to_string())?;
                 extracted_snapshots.insert(app_id, staged_snap);
             }
         }
@@ -2300,6 +2610,7 @@ pub fn restore_full_backup_zip_sync(
         }
     }
 
+    let _ = apply_pending_steam_lua_if_available(app, &current_storage);
     let _ = fs::remove_dir_all(&stage_dir);
 
     Ok(RestoreBackupResult {
@@ -2317,10 +2628,8 @@ pub(crate) fn zip_file_list_to_bytes(files: &[(String, PathBuf, u64)]) -> Result
         let mut writer = ZipWriter::new(&mut cursor);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for (rel, full, _) in files {
-            let mut src = match File::open(full) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
+            let mut src = File::open(full)
+                .map_err(|e| format!("Failed opening '{}' while creating archive: {e}", full.display()))?;
             writer
                 .start_file(rel, options)
                 .map_err(|e| format!("Failed writing archive entry '{rel}': {e}"))?;
@@ -2406,7 +2715,16 @@ pub fn get_game_save_status_sync(app: &AppHandle, app_id: u32) -> Result<GameSav
     let settings = load_sync_settings_from_root(&root_dir);
     let storage = load_all_storage_sync(app)?;
     let custom_key = format!("deadstream:save-path:{app_id}");
-    let custom_save_path = storage.get(&custom_key).cloned().unwrap_or_default();
+    let custom_save_path = storage
+        .get(&custom_key)
+        .map(|s| {
+            if s.trim().starts_with('@') {
+                clean_path_str(&resolve_custom_save_path(app_id, s, &storage))
+            } else {
+                s.clone()
+            }
+        })
+        .unwrap_or_default();
 
     let roots = resolve_save_roots(app_id, &storage);
     let (detected_roots, files, current_files_hash) = scan_save_roots(&roots)?;
@@ -2623,40 +2941,67 @@ pub async fn apply_pending_game_save(
     app_id: u32,
     title: String,
 ) -> Result<ApplyPendingResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let app_handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = BACKUP_SYNC_LOCK
             .lock()
             .map_err(|_| "Backup engine is busy.".to_string())?;
         let storage = load_all_storage_sync(&app)?;
+        let _ = apply_pending_steam_lua_if_available(&app, &storage);
         let pending_dir = pending_saves_dir(&app)?;
         let game_pending_zip = pending_dir.join(app_id.to_string()).join("latest.zip");
 
         extract_goldberg_settings_if_installed(app_id, &pending_dir, &storage);
 
         if !game_pending_zip.is_file() {
-            return Ok(ApplyPendingResult {
-                applied_files: 0,
-                remaining_pending: false,
-            });
+            return Ok::<_, String>((
+                ApplyPendingResult {
+                    applied_files: 0,
+                    remaining_pending: false,
+                },
+                String::new(),
+                String::new(),
+            ));
         }
 
         let _ = create_game_snapshot_internal(&app, app_id, &title, "pre-restore", true, &storage);
 
-        let (applied, pending) = extract_save_payload_zip(
+        let filter_tokens: Option<BTreeSet<String>> = load_pending_save_info(&pending_dir, app_id)
+            .map(|info| info.unresolved_tokens.into_iter().collect())
+            .filter(|set: &BTreeSet<String>| !set.is_empty());
+
+        let (applied, pending) = extract_save_payload_zip_filtered(
             &game_pending_zip,
             app_id,
             &title,
             "pending-relink",
             &storage,
             &pending_dir,
+            filter_tokens.as_ref(),
         )?;
-        Ok(ApplyPendingResult {
-            applied_files: applied,
-            remaining_pending: pending.is_some(),
-        })
+        let (_, _, files_hash) = scan_save_roots(&resolve_save_roots(app_id, &storage))?;
+        let gb_files = collect_goldberg_game_settings_files(app_id, &storage);
+        let gb_hash = compute_goldberg_settings_hash(&gb_files).unwrap_or_default();
+        Ok((
+            ApplyPendingResult {
+                applied_files: applied,
+                remaining_pending: pending.is_some(),
+            },
+            files_hash,
+            gb_hash,
+        ))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    crate::drive_sync::record_pending_apply_in_ledger(
+        &app_handle,
+        app_id,
+        &result.1,
+        &result.2,
+        !result.0.remaining_pending && result.0.applied_files > 0,
+    );
+    Ok(result.0)
 }
 
 #[tauri::command]
@@ -3003,5 +3348,55 @@ mod tests {
         assert!(load_snapshot_index(&base).snapshots.is_empty());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_staged_goldberg_survives_resolved_save_extract() {
+        const TEST_APP_ID: u32 = 999_999_992;
+        let base = std::env::temp_dir().join(format!("ds_sync_gb_stage_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src_dir = base.join("custom_src");
+        let dst_dir = base.join("custom_dst");
+        let pending_dir = base.join("pending");
+        let gb_staged = pending_dir.join(TEST_APP_ID.to_string()).join("goldberg-settings");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&dst_dir).unwrap();
+        fs::create_dir_all(&gb_staged).unwrap();
+        fs::write(src_dir.join("slot.sav"), b"save-bytes").unwrap();
+        fs::write(gb_staged.join("account_name.txt"), b"Player1").unwrap();
+
+        let mut old_storage = HashMap::new();
+        old_storage.insert(
+            format!("deadstream:save-path:{TEST_APP_ID}"),
+            src_dir.to_string_lossy().into_owned(),
+        );
+        let (infos, files, hash) = scan_save_roots(&resolve_save_roots(TEST_APP_ID, &old_storage)).unwrap();
+        let snap_zip = base.join("snap.zip");
+        let device = DeviceIdentity {
+            device_id: "d1".to_string(),
+            device_name: "PC".to_string(),
+        };
+        write_save_payload_zip(&snap_zip, TEST_APP_ID, "Test", &device, &infos, &files, &hash).unwrap();
+
+        let mut new_storage = HashMap::new();
+        new_storage.insert(
+            format!("deadstream:save-path:{TEST_APP_ID}"),
+            dst_dir.to_string_lossy().into_owned(),
+        );
+        let (applied, pending) =
+            extract_save_payload_zip(&snap_zip, TEST_APP_ID, "Test", "restore", &new_storage, &pending_dir).unwrap();
+        assert_eq!(applied, 1);
+        assert!(pending.is_none());
+        assert!(gb_staged.join("account_name.txt").is_file());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_strip_path_prefix_ci_and_tokenize() {
+        let gdir = Path::new("D:\\Games\\Bodycam");
+        let sub = Path::new("d:/games/bodycam/Saved/SaveGames");
+        assert_eq!(tokenize_custom_path(sub, Some(gdir)), "@GAMEROOT@/Saved/SaveGames");
+        assert_eq!(tokenize_custom_path(gdir, Some(gdir)), "@GAMEROOT@");
     }
 }

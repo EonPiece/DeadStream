@@ -512,11 +512,9 @@ fn libraryfolder_app_ids(steam_root: &Path) -> Vec<u32> {
     app_ids.into_iter().collect()
 }
 
-fn account_details(steam_root: &Path) -> (Option<String>, Option<PathBuf>) {
+fn active_steam_account_summary(steam_root: &Path) -> Option<(u32, Option<String>)> {
     let login_users = steam_root.join("config").join("loginusers.vdf");
-    let Some(contents) = read_text(&login_users) else {
-        return (None, None);
-    };
+    let contents = read_text(&login_users)?;
     let parsed = parse_vdf(&contents);
     let users = child_object(&parsed, "users").unwrap_or(&parsed);
     let mut accounts: Vec<(bool, u64, u32, Option<String>)> = users
@@ -537,7 +535,17 @@ fn account_details(steam_root: &Path) -> (Option<String>, Option<PathBuf>) {
         })
         .collect::<Vec<_>>();
     accounts.sort_by_key(|(most_recent, timestamp, _, _)| (*most_recent, *timestamp));
-    let Some((_, _, account_id, persona)) = accounts.pop() else {
+    accounts
+        .pop()
+        .map(|(_, _, account_id, persona)| (account_id, persona))
+}
+
+pub(crate) fn active_steam_account_id(steam_root: &Path) -> Option<u32> {
+    active_steam_account_summary(steam_root).map(|(account_id, _)| account_id)
+}
+
+fn account_details(steam_root: &Path) -> (Option<String>, Option<PathBuf>) {
+    let Some((account_id, persona)) = active_steam_account_summary(steam_root) else {
         return (None, None);
     };
     let local_config = steam_root

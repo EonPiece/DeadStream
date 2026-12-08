@@ -586,6 +586,44 @@ pub fn write_bypass_marker(destination: &Path, app_id: u32, files_count: usize, 
     }
 }
 
+const BYPASS_MARKER_NAMES: [&str; 4] = [
+    GAME_BYPASS_MARKER_FILE,
+    ".deadstream_bypass.json",
+    ".deadsteam_bypass",
+    ".deadsteam_bypass.json",
+];
+
+fn read_marker_json(path: &Path) -> Option<serde_json::Value> {
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn is_goldberg_typed_marker(path: &Path) -> bool {
+    read_marker_json(path)
+        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|s| s.eq_ignore_ascii_case("goldberg")))
+        .unwrap_or(false)
+}
+
+fn is_active_game_bypass_marker(path: &Path, app_id: u32) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Some(parsed) = read_marker_json(path) else {
+        return true;
+    };
+    if parsed
+        .get("type")
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| t.eq_ignore_ascii_case("goldberg"))
+    {
+        return false;
+    }
+    if let Some(marker_app_id) = parsed.get("appId").and_then(|v| v.as_u64()) {
+        return marker_app_id == u64::from(app_id);
+    }
+    true
+}
+
 pub fn is_game_bypass_applied_sync(
     app_id: u32,
     steam_folder: Option<String>,
@@ -613,11 +651,9 @@ pub fn is_game_bypass_applied_sync(
 
     let target = fs::canonicalize(&target).unwrap_or(target);
 
-    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadstream_bypass.json");
-    let legacy_marker = target.join(".deadsteam_bypass");
-    let legacy_alt_marker = target.join(".deadsteam_bypass.json");
-    Ok(marker_file.is_file() || alt_marker_file.is_file() || legacy_marker.is_file() || legacy_alt_marker.is_file())
+    Ok(BYPASS_MARKER_NAMES
+        .iter()
+        .any(|name| is_active_game_bypass_marker(&target.join(name), app_id)))
 }
 
 /// Removes game bypass files, restores any vanilla files saved in `.deadstream_backup`,
@@ -663,10 +699,9 @@ pub fn remove_game_bypass_sync(
         let _ = fs::remove_dir_all(&backup_dir);
     }
 
-    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadstream_bypass.json");
-    let _ = fs::remove_file(marker_file);
-    let _ = fs::remove_file(alt_marker_file);
+    for marker_name in BYPASS_MARKER_NAMES {
+        let _ = fs::remove_file(target.join(marker_name));
+    }
 
     Ok(format!(
         "Bypass removed for App ID {app_id} (restored {restored} original file(s))."
@@ -2504,8 +2539,6 @@ pub async fn install_goldberg_bypass_impl(
     let serialized = marker_data.to_string();
     let _ = fs::write(destination.join(GOLDBERG_MARKER_FILE), &serialized);
     let _ = fs::write(destination.join(GOLDBERG_MARKER_JSON), &serialized);
-    let _ = fs::write(destination.join(".deadstream_bypass.json"), &serialized);
-    let _ = fs::write(destination.join(GAME_BYPASS_MARKER_FILE), &serialized);
 
     Ok(GameBypassInstallReceipt {
         app_id,
@@ -2640,8 +2673,12 @@ pub fn remove_goldberg_bypass_sync(
         let _ = fs::remove_dir_all(dir.join("steam_settings"));
         let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_FILE));
         let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_JSON));
-        let _ = fs::remove_file(dir.join(".deadstream_bypass.json"));
-        let _ = fs::remove_file(dir.join(GAME_BYPASS_MARKER_FILE));
+        for legacy_name in [GAME_BYPASS_MARKER_FILE, ".deadstream_bypass.json"] {
+            let legacy_path = dir.join(legacy_name);
+            if is_goldberg_typed_marker(&legacy_path) {
+                let _ = fs::remove_file(&legacy_path);
+            }
+        }
     }
 
     Ok(format!(
@@ -3315,7 +3352,19 @@ mod tests {
         assert_eq!(content["appId"], 620);
         assert_eq!(content["filesCount"], 1);
 
-        // 5. Test removal
+        // 5. Legacy Goldberg marker masquerading as bypass must NOT count as community bypass
+        let goldberg_bypass_payload = serde_json::json!({
+            "appId": 620,
+            "type": "goldberg"
+        }).to_string();
+        fs::write(&marker_file, &goldberg_bypass_payload).unwrap();
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 6. Mismatched appId marker must NOT count for a different game
+        write_bypass_marker(&temp_dir, 999, 1, &archives);
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 7. Test removal cleans up markers cleanly
         let remove_res = remove_game_bypass_sync(620, None, Some(folder_str.clone()));
         assert!(remove_res.is_ok());
         assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str)).unwrap(), false);

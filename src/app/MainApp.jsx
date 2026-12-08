@@ -21,8 +21,17 @@ export default function MainApp() {
 
   // Sync persistent storage and cloud profile auto-sync on initial load
   useEffect(() => {
-    initStorageSync();
-    return initCloudProfileAutoSync();
+    let mounted = true;
+    const stopAutoSync = initCloudProfileAutoSync();
+    initStorageSync().then(() => {
+      if (!mounted) return;
+      const storedUrl = loadBackendApiUrl();
+      setBackendApiUrl((prev) => (prev === storedUrl ? prev : storedUrl));
+    });
+    return () => {
+      mounted = false;
+      stopAutoSync();
+    };
   }, []);
 
   // Profile management
@@ -219,6 +228,7 @@ export default function MainApp() {
     handleLaunchWithoutBypass,
     pendingSyncConflict,
     resolvingSyncConflict,
+    syncConflictAction,
     syncConflictError,
     handleResolveSyncConflict,
     handleCancelSyncConflict,
@@ -418,6 +428,7 @@ export default function MainApp() {
         onLaunchWithoutBypass: handleLaunchWithoutBypass,
         pendingSyncConflict,
         resolvingSyncConflict,
+        syncConflictAction,
         syncConflictError,
         onResolveSyncConflict: handleResolveSyncConflict,
         onCancelSyncConflict: handleCancelSyncConflict,

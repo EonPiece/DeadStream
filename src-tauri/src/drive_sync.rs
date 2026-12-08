@@ -17,17 +17,18 @@ use tauri::{AppHandle, Emitter};
 
 use crate::{
     backup_sync::{
-        apply_portable_storage_on_restore, archive_conflict_copy, atomic_write_bytes,
-        build_portable_storage_map, collect_all_tracked_app_ids,
-        collect_goldberg_game_settings_files, collect_steam_lua_files,
-        compute_goldberg_settings_hash, create_game_snapshot_internal, extract_save_payload_zip,
+        apply_pending_steam_lua_if_available, apply_portable_storage_on_restore,
+        archive_conflict_copy, atomic_write_bytes, build_portable_storage_map,
+        collect_all_tracked_app_ids, collect_goldberg_game_settings_files, collect_steam_lua_files,
+        compute_goldberg_settings_hash, create_game_snapshot_internal,
+        extract_goldberg_settings_bytes_to_targets, extract_save_payload_zip,
         extract_steam_lua_target_dir, extract_zip_bytes_to_dir, game_snapshots_dir,
         get_game_policy_for_app, get_or_create_device_identity, load_all_game_policies,
         load_snapshot_index, load_sync_settings_from_root, merge_game_policies_from_bytes,
         now_unix_millis, now_unix_secs, parse_profiles_summary, pending_saves_dir,
-        resolve_game_dir_from_storage, resolve_save_roots, scan_save_roots, sync_backups_dir,
-        sync_root_dir, write_save_payload_zip, zip_dir_to_bytes, zip_file_list_to_bytes,
-        BACKUP_SYNC_LOCK, MAX_CONFIG_FILE_BYTES,
+        resolve_save_roots, scan_save_roots, sync_backups_dir, sync_root_dir,
+        write_save_payload_zip, zip_dir_to_bytes, zip_file_list_to_bytes, BACKUP_SYNC_LOCK,
+        MAX_CONFIG_FILE_BYTES,
     },
     game_bypasses,
     storage::load_all_storage_sync,
@@ -68,9 +69,21 @@ static DRIVE_FOLDER_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::
 static DRIVE_FAST_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static DRIVE_TRANSFER_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static SYNC_LEDGER_LOCK: Mutex<()> = Mutex::new(());
+static SYNC_OP_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+static FOLDER_CREATE_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+const DRIVE_RESUMABLE_THRESHOLD_BYTES: usize = 4 * 1024 * 1024;
+const DRIVE_RESUMABLE_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 
 fn refresh_lock() -> &'static tauri::async_runtime::Mutex<()> {
     TOKEN_REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+fn sync_op_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    SYNC_OP_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+fn folder_create_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    FOLDER_CREATE_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
 }
 
 fn folder_cache() -> &'static Mutex<HashMap<String, String>> {
@@ -154,6 +167,8 @@ struct GameSyncRecord {
 struct SyncStateLedger {
     profile_last_hash: String,
     profile_last_synced_at: u64,
+    #[serde(default)]
+    needs_reauth: bool,
     games: HashMap<u32, GameSyncRecord>,
 }
 
@@ -506,10 +521,12 @@ fn save_oauth_client_config(
         return Ok(());
     }
     let existing = load_oauth_client_config(root_dir);
+    let same_client_id = existing.client_id.eq_ignore_ascii_case(trimmed_id);
     let next_secret = match client_secret.map(str::trim) {
         Some(s) if !s.is_empty() => s.to_string(),
         Some("") => String::new(),
-        _ => existing.client_secret,
+        None if same_client_id => existing.client_secret,
+        _ => String::new(),
     };
     let payload = serde_json::to_vec(&StoredOAuthClientConfig {
         client_id: trimmed_id.to_string(),
@@ -558,13 +575,6 @@ fn save_sync_ledger_unlocked(root_dir: &Path, ledger: &SyncStateLedger) -> Resul
     let json = serde_json::to_vec_pretty(ledger)
         .map_err(|e| format!("Failed serializing sync ledger: {e}"))?;
     atomic_write_bytes(&path, &json)
-}
-
-fn save_sync_ledger(root_dir: &Path, ledger: &SyncStateLedger) -> Result<(), String> {
-    let _guard = SYNC_LEDGER_LOCK
-        .lock()
-        .map_err(|_| "Sync ledger lock poisoned.".to_string())?;
-    save_sync_ledger_unlocked(root_dir, ledger)
 }
 
 fn update_sync_ledger<F>(root_dir: &Path, mutate: F) -> Result<(), String>
@@ -702,17 +712,21 @@ fn open_system_browser(url: &str) -> Result<(), String> {
 }
 
 async fn ensure_valid_access_token(root_dir: &Path) -> Result<DriveAuthTokens, String> {
-    ensure_valid_access_token_inner(root_dir, false).await
+    ensure_valid_access_token_inner(root_dir, None).await
 }
 
-async fn force_refresh_access_token(root_dir: &Path) -> Result<DriveAuthTokens, String> {
-    ensure_valid_access_token_inner(root_dir, true).await
+async fn force_refresh_access_token(
+    root_dir: &Path,
+    failed_token: Option<&str>,
+) -> Result<DriveAuthTokens, String> {
+    ensure_valid_access_token_inner(root_dir, Some(failed_token.unwrap_or(""))).await
 }
 
 async fn ensure_valid_access_token_inner(
     root_dir: &Path,
-    force_refresh: bool,
+    failed_access_token: Option<&str>,
 ) -> Result<DriveAuthTokens, String> {
+    let force_refresh = failed_access_token.is_some();
     let mut tokens = load_drive_tokens(root_dir)
         .ok_or_else(|| "Google Drive is not linked.".to_string())?;
     if !force_refresh
@@ -725,7 +739,10 @@ async fn ensure_valid_access_token_inner(
     let _guard = refresh_lock().lock().await;
 
     if let Some(reloaded) = load_drive_tokens(root_dir) {
-        if !force_refresh
+        let already_refreshed_by_peer = failed_access_token
+            .map(|bad| !bad.is_empty() && reloaded.access_token != bad)
+            .unwrap_or(!force_refresh);
+        if already_refreshed_by_peer
             && reloaded.expires_at > now_unix_secs().saturating_add(60)
             && !reloaded.access_token.is_empty()
         {
@@ -759,7 +776,13 @@ async fn ensure_valid_access_token_inner(
         .map_err(|e| format!("Invalid Google token refresh response: {e}"))?;
 
     if !status.is_success() {
-        if payload.error.as_deref() == Some("invalid_grant") {
+        if matches!(
+            payload.error.as_deref(),
+            Some("invalid_grant") | Some("unauthorized_client")
+        ) {
+            let _ = update_sync_ledger(root_dir, |ledger| {
+                ledger.needs_reauth = true;
+            });
             return Err("Google Drive authorization expired or was revoked. Please re-link in Settings.".to_string());
         }
         return Err(
@@ -779,7 +802,77 @@ async fn ensure_valid_access_token_inner(
         tokens.refresh_token = new_refresh;
     }
     save_drive_tokens(root_dir, &tokens)?;
+    let _ = update_sync_ledger(root_dir, |ledger| {
+        ledger.needs_reauth = false;
+    });
     Ok(tokens)
+}
+
+async fn drive_send_with_retry<F, Fut>(mut send_fn: F) -> Result<reqwest::Response, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+{
+    let delays_ms = [300u64, 900, 2100];
+    let mut attempt = 0usize;
+    loop {
+        match send_fn().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                if (code == 429 || (500..=599).contains(&code)) && attempt < delays_ms.len() {
+                    let retry_after_secs = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|s| s.clamp(1, 5));
+                    let wait_ms = retry_after_secs
+                        .map(|s| s * 1000)
+                        .unwrap_or(delays_ms[attempt]);
+                    drop(resp);
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        thread::sleep(Duration::from_millis(wait_ms));
+                    })
+                    .await;
+                    attempt += 1;
+                    continue;
+                }
+                return Ok(resp);
+            }
+            Err(err) => {
+                if attempt < delays_ms.len() && (err.is_timeout() || err.is_connect() || err.is_request()) {
+                    let wait_ms = delays_ms[attempt];
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        thread::sleep(Duration::from_millis(wait_ms));
+                    })
+                    .await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(format!("Google Drive network error: {err}"));
+            }
+        }
+    }
+}
+
+async fn run_authed_drive<T, F, Fut>(
+    root_dir: &Path,
+    initial_tokens: &mut DriveAuthTokens,
+    mut op: F,
+) -> Result<T, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    match op(initial_tokens.access_token.clone()).await {
+        Ok(val) => Ok(val),
+        Err(err) if err.contains("(401") => {
+            clear_drive_folder_cache();
+            *initial_tokens = force_refresh_access_token(root_dir, Some(&initial_tokens.access_token)).await?;
+            op(initial_tokens.access_token.clone()).await
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn escape_drive_query_literal(value: &str) -> String {
@@ -807,19 +900,20 @@ async fn drive_find_file_in_folder(
     }
 
     let q = query_parts.join(" and ");
-    let resp = client
-        .get(DRIVE_FILES_API)
-        .bearer_auth(token)
-        .query(&[
-            ("q", q.as_str()),
-            ("spaces", "drive"),
-            ("fields", "files(id,name,createdTime,size)"),
-            ("orderBy", "modifiedTime desc"),
-            ("pageSize", "10"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("Google Drive request failed: {e}"))?;
+    let resp = drive_send_with_retry(|| {
+        client
+            .get(DRIVE_FILES_API)
+            .bearer_auth(token)
+            .query(&[
+                ("q", q.as_str()),
+                ("spaces", "drive"),
+                ("fields", "files(id,name,createdTime,size)"),
+                ("orderBy", "modifiedTime desc"),
+                ("pageSize", "10"),
+            ])
+            .send()
+    })
+    .await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -843,31 +937,15 @@ async fn drive_list_folder_files(
         "'{}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'",
         escape_drive_query_literal(parent_id)
     );
-    let resp = client
-        .get(DRIVE_FILES_API)
-        .bearer_auth(token)
-        .query(&[
-            ("q", q.as_str()),
-            ("spaces", "drive"),
-            ("fields", "files(id,name,createdTime,size)"),
-            ("orderBy", "createdTime desc"),
-            ("pageSize", "50"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("Google Drive list failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format!("Google Drive list failed ({status}): {text}"));
-    }
-
-    let list: DriveFileList = resp
-        .json()
-        .await
-        .map_err(|e| format!("Invalid Google Drive list JSON: {e}"))?;
-    Ok(list.files)
+    drive_query_all_ordered(
+        client,
+        token,
+        &q,
+        "nextPageToken,files(id,name,createdTime,size)",
+        "100",
+        Some("createdTime desc"),
+    )
+    .await
 }
 
 async fn drive_create_folder(
@@ -884,13 +962,14 @@ async fn drive_create_folder(
         meta["parents"] = serde_json::json!([pid]);
     }
 
-    let resp = client
-        .post(DRIVE_FILES_API)
-        .bearer_auth(token)
-        .json(&meta)
-        .send()
-        .await
-        .map_err(|e| format!("Failed creating Drive folder '{name}': {e}"))?;
+    let resp = drive_send_with_retry(|| {
+        client
+            .post(DRIVE_FILES_API)
+            .bearer_auth(token)
+            .json(&meta)
+            .send()
+    })
+    .await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -911,6 +990,13 @@ async fn ensure_drive_folder_path(
     segments: &[&str],
 ) -> Result<String, String> {
     let cache_key = segments.join("/");
+    if let Ok(guard) = folder_cache().lock() {
+        if let Some(cached) = guard.get(&cache_key) {
+            return Ok(cached.clone());
+        }
+    }
+
+    let _folder_guard = folder_create_lock().lock().await;
     if let Ok(guard) = folder_cache().lock() {
         if let Some(cached) = guard.get(&cache_key) {
             return Ok(cached.clone());
@@ -1001,12 +1087,13 @@ async fn drive_download_file_bytes(
     token: &str,
     file_id: &str,
 ) -> Result<Vec<u8>, String> {
-    let resp = client
-        .get(format!("{DRIVE_FILES_API}/{file_id}?alt=media"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| format!("Failed downloading Drive file: {e}"))?;
+    let resp = drive_send_with_retry(|| {
+        client
+            .get(format!("{DRIVE_FILES_API}/{file_id}?alt=media"))
+            .bearer_auth(token)
+            .send()
+    })
+    .await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -1029,6 +1116,10 @@ async fn drive_upload_multipart(
     content_type: &str,
     data: &[u8],
 ) -> Result<DriveFileItem, String> {
+    if data.len() > DRIVE_RESUMABLE_THRESHOLD_BYTES {
+        return drive_upload_resumable(client, token, parent_id, existing_file_id, name, content_type, data).await;
+    }
+
     let boundary = format!("----DeadStreamDrive{}", now_unix_millis());
     let meta = if existing_file_id.is_some() {
         serde_json::json!({ "name": name })
@@ -1047,22 +1138,27 @@ async fn drive_upload_multipart(
     body.extend_from_slice(data);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-    let req = if let Some(fid) = existing_file_id {
-        client.patch(format!("{DRIVE_UPLOAD_API}/{fid}?uploadType=multipart&fields=id,name,createdTime,size"))
+    let url = if let Some(fid) = existing_file_id {
+        format!("{DRIVE_UPLOAD_API}/{fid}?uploadType=multipart&fields=id,name,createdTime,size")
     } else {
-        client.post(format!("{DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,createdTime,size"))
+        format!("{DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,createdTime,size")
     };
 
-    let resp = req
-        .bearer_auth(token)
-        .header(
-            "Content-Type",
-            format!("multipart/related; boundary={boundary}"),
-        )
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| format!("Drive upload failed for '{name}': {e}"))?;
+    let resp = drive_send_with_retry(|| {
+        let req = if existing_file_id.is_some() {
+            client.patch(&url)
+        } else {
+            client.post(&url)
+        };
+        req.bearer_auth(token)
+            .header(
+                "Content-Type",
+                format!("multipart/related; boundary={boundary}"),
+            )
+            .body(body.clone())
+            .send()
+    })
+    .await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -1073,6 +1169,91 @@ async fn drive_upload_multipart(
     resp.json::<DriveFileItem>()
         .await
         .map_err(|e| format!("Invalid upload response for '{name}': {e}"))
+}
+
+async fn drive_upload_resumable(
+    client: &reqwest::Client,
+    token: &str,
+    parent_id: &str,
+    existing_file_id: Option<&str>,
+    name: &str,
+    content_type: &str,
+    data: &[u8],
+) -> Result<DriveFileItem, String> {
+    let meta = if existing_file_id.is_some() {
+        serde_json::json!({ "name": name })
+    } else {
+        serde_json::json!({ "name": name, "parents": [parent_id] })
+    };
+    let init_url = if let Some(fid) = existing_file_id {
+        format!("{DRIVE_UPLOAD_API}/{fid}?uploadType=resumable&fields=id,name,createdTime,size")
+    } else {
+        format!("{DRIVE_UPLOAD_API}?uploadType=resumable&fields=id,name,createdTime,size")
+    };
+    let total_len_str = data.len().to_string();
+
+    let init_resp = drive_send_with_retry(|| {
+        let req = if existing_file_id.is_some() {
+            client.patch(&init_url)
+        } else {
+            client.post(&init_url)
+        };
+        req.bearer_auth(token)
+            .header("X-Upload-Content-Type", content_type)
+            .header("X-Upload-Content-Length", &total_len_str)
+            .json(&meta)
+            .send()
+    })
+    .await?;
+
+    if !init_resp.status().is_success() {
+        let status = init_resp.status();
+        let text = init_resp.text().await.unwrap_or_default();
+        return Err(format!("Drive resumable upload init '{name}' failed ({status}): {text}"));
+    }
+
+    let session_uri = init_resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Missing Drive upload session Location for '{name}'."))?
+        .to_string();
+
+    let total = data.len();
+    let mut offset = 0usize;
+    while offset < total {
+        let end = (offset + DRIVE_RESUMABLE_CHUNK_BYTES).min(total);
+        let chunk = data[offset..end].to_vec();
+        let range_header = format!("bytes {offset}-{}/{total}", end - 1);
+        let resp = drive_send_with_retry(|| {
+            client
+                .put(&session_uri)
+                .header("Content-Type", content_type)
+                .header("Content-Range", &range_header)
+                .body(chunk.clone())
+                .send()
+        })
+        .await?;
+
+        let code = resp.status().as_u16();
+        if code == 308 {
+            offset = end;
+            continue;
+        }
+        if resp.status().is_success() {
+            return resp
+                .json::<DriveFileItem>()
+                .await
+                .map_err(|e| format!("Invalid resumable upload response for '{name}': {e}"));
+        }
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!("Drive resumable chunk '{name}' failed ({status}): {text}"));
+    }
+
+    Err(format!("Drive resumable upload ended unexpectedly for '{name}'."))
 }
 
 async fn drive_upsert_file(
@@ -1088,10 +1269,11 @@ async fn drive_upsert_file(
         Some(item) => {
             match drive_upload_multipart(client, token, parent_id, Some(&item.id), name, content_type, data).await {
                 Ok(updated) => Ok(updated),
-                Err(_) => {
+                Err(err) if err.contains("(404") => {
                     clear_drive_folder_cache();
                     drive_upload_multipart(client, token, parent_id, None, name, content_type, data).await
                 }
+                Err(err) => Err(err),
             }
         }
         None => drive_upload_multipart(client, token, parent_id, None, name, content_type, data).await,
@@ -1099,12 +1281,13 @@ async fn drive_upsert_file(
 }
 
 async fn drive_delete_file(client: &reqwest::Client, token: &str, file_id: &str) -> Result<(), String> {
-    let resp = client
-        .delete(format!("{DRIVE_FILES_API}/{file_id}"))
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| format!("Failed deleting Drive file: {e}"))?;
+    let resp = drive_send_with_retry(|| {
+        client
+            .delete(format!("{DRIVE_FILES_API}/{file_id}"))
+            .bearer_auth(token)
+            .send()
+    })
+    .await?;
     if !resp.status().is_success() && resp.status().as_u16() != 404 {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -1114,13 +1297,15 @@ async fn drive_delete_file(client: &reqwest::Client, token: &str, file_id: &str)
 }
 
 async fn drive_trash_file(client: &reqwest::Client, token: &str, file_id: &str) -> Result<(), String> {
-    let resp = client
-        .patch(format!("{DRIVE_FILES_API}/{file_id}"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({ "trashed": true }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed trashing Drive file: {e}"))?;
+    let payload = serde_json::json!({ "trashed": true });
+    let resp = drive_send_with_retry(|| {
+        client
+            .patch(format!("{DRIVE_FILES_API}/{file_id}"))
+            .bearer_auth(token)
+            .json(&payload)
+            .send()
+    })
+    .await?;
     if !resp.status().is_success() && resp.status().as_u16() != 404 {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -1136,6 +1321,17 @@ async fn drive_query_all(
     fields: &str,
     page_size: &str,
 ) -> Result<Vec<DriveFileItem>, String> {
+    drive_query_all_ordered(client, token, q, fields, page_size, None).await
+}
+
+async fn drive_query_all_ordered(
+    client: &reqwest::Client,
+    token: &str,
+    q: &str,
+    fields: &str,
+    page_size: &str,
+    order_by: Option<&str>,
+) -> Result<Vec<DriveFileItem>, String> {
     let mut items = Vec::new();
     let mut page_token: Option<String> = None;
     loop {
@@ -1145,16 +1341,20 @@ async fn drive_query_all(
             ("fields", fields),
             ("pageSize", page_size),
         ];
+        if let Some(order) = order_by {
+            params.push(("orderBy", order));
+        }
         if let Some(ref pt) = page_token {
             params.push(("pageToken", pt.as_str()));
         }
-        let resp = client
-            .get(DRIVE_FILES_API)
-            .bearer_auth(token)
-            .query(&params)
-            .send()
-            .await
-            .map_err(|e| format!("Google Drive list failed: {e}"))?;
+        let resp = drive_send_with_retry(|| {
+            client
+                .get(DRIVE_FILES_API)
+                .bearer_auth(token)
+                .query(&params)
+                .send()
+        })
+        .await?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -1532,74 +1732,103 @@ async fn upload_game_payload_selective(
     let mut tokens = tokens;
     let app_str = app_id.to_string();
     let client = transfer_client();
-    let game_folder_id = match ensure_drive_folder_path(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str],
-    )
-    .await
-    {
-        Ok(id) => id,
-        Err(err) if err.contains("(401") => {
-            tokens = force_refresh_access_token(&root_dir).await?;
+    let snap_bytes_opt = snapshot_zip_bytes;
+    let gb_bytes_opt = gb_bytes;
+    let snap_file_name_c = snap_file_name.clone();
+    let game_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let app_str = app_str.clone();
+        async move {
             ensure_drive_folder_path(
                 client,
-                &tokens.access_token,
+                &tok,
                 &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str],
             )
-            .await?
+            .await
         }
-        Err(err) => return Err(err),
-    };
+    })
+    .await?;
 
-    if let Some(ref snap_bytes) = snapshot_zip_bytes {
-        drive_upsert_file(
-            client,
-            &tokens.access_token,
-            &game_folder_id,
-            "latest.zip",
-            "application/zip",
-            snap_bytes,
-        )
+    if let Some(ref snap_bytes) = snap_bytes_opt {
+        run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let game_folder_id = game_folder_id.clone();
+            async move {
+                drive_upsert_file(
+                    client,
+                    &tok,
+                    &game_folder_id,
+                    "latest.zip",
+                    "application/zip",
+                    snap_bytes,
+                )
+                .await
+            }
+        })
         .await?;
 
-        let history_folder_id = ensure_drive_folder_path(
-            client,
-            &tokens.access_token,
-            &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str, "history"],
-        )
+        let history_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let app_str = app_str.clone();
+            async move {
+                ensure_drive_folder_path(
+                    client,
+                    &tok,
+                    &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str, "history"],
+                )
+                .await
+            }
+        })
         .await?;
-        drive_upload_multipart(
-            client,
-            &tokens.access_token,
-            &history_folder_id,
-            None,
-            &snap_file_name,
-            "application/zip",
-            snap_bytes,
-        )
+        run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let history_folder_id = history_folder_id.clone();
+            let snap_file_name_c = snap_file_name_c.clone();
+            async move {
+                drive_upload_multipart(
+                    client,
+                    &tok,
+                    &history_folder_id,
+                    None,
+                    &snap_file_name_c,
+                    "application/zip",
+                    snap_bytes,
+                )
+                .await
+            }
+        })
         .await?;
 
-        if let Ok(mut remote_history) =
-            drive_list_folder_files(client, &tokens.access_token, &history_folder_id).await
+        if let Ok(mut remote_history) = run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let history_folder_id = history_folder_id.clone();
+            async move { drive_list_folder_files(client, &tok, &history_folder_id).await }
+        })
+        .await
         {
             while remote_history.len() > settings.max_snapshots {
                 if let Some(oldest) = remote_history.pop() {
-                    let _ = drive_delete_file(client, &tokens.access_token, &oldest.id).await;
+                    let oid = oldest.id;
+                    let _ = run_authed_drive(&root_dir, &mut tokens, |tok| {
+                        let oid = oid.clone();
+                        async move { drive_delete_file(client, &tok, &oid).await }
+                    })
+                    .await;
                 }
             }
         }
     }
 
-    if let Some(ref gb) = gb_bytes {
-        drive_upsert_file(
-            client,
-            &tokens.access_token,
-            &game_folder_id,
-            "goldberg-settings.zip",
-            "application/zip",
-            gb,
-        )
+    if let Some(ref gb) = gb_bytes_opt {
+        run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let game_folder_id = game_folder_id.clone();
+            async move {
+                drive_upsert_file(
+                    client,
+                    &tok,
+                    &game_folder_id,
+                    "goldberg-settings.zip",
+                    "application/zip",
+                    gb,
+                )
+                .await
+            }
+        })
         .await?;
     }
 
@@ -1625,7 +1854,7 @@ async fn upload_game_payload_selective(
     };
 
     let (meta_has_gb, meta_gb_hash) = if include_gb {
-        (gb_bytes.is_some(), gb_hash.clone())
+        (gb_bytes_opt.is_some(), gb_hash.clone())
     } else if let Some(prev) = existing_remote {
         (prev.has_goldberg_settings, prev.goldberg_hash.clone())
     } else {
@@ -1656,14 +1885,21 @@ async fn upload_game_payload_selective(
     };
     let meta_bytes = serde_json::to_vec_pretty(&remote_meta)
         .map_err(|e| format!("Failed serializing game-meta.json: {e}"))?;
-    drive_upsert_file(
-        client,
-        &tokens.access_token,
-        &game_folder_id,
-        "game-meta.json",
-        "application/json",
-        &meta_bytes,
-    )
+    run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let game_folder_id = game_folder_id.clone();
+        let meta_bytes = meta_bytes.clone();
+        async move {
+            drive_upsert_file(
+                client,
+                &tok,
+                &game_folder_id,
+                "game-meta.json",
+                "application/json",
+                &meta_bytes,
+            )
+            .await
+        }
+    })
     .await?;
 
     let meta_hash_saved = meta_hash.clone();
@@ -1711,40 +1947,42 @@ async fn download_and_apply_game_selective(
     let client = transfer_client();
     let app_str = app_id.to_string();
 
-    let game_folder_id = match resolve_drive_folder_readonly(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str],
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(err) if err.contains("(401") => {
-            tokens = force_refresh_access_token(&root_dir).await?;
+    let game_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let app_str = app_str.clone();
+        async move {
             resolve_drive_folder_readonly(
                 client,
-                &tokens.access_token,
+                &tok,
                 &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str],
             )
-            .await?
+            .await
         }
-        Err(err) => return Err(err),
-    }
+    })
+    .await?
     .ok_or_else(|| format!("No cloud backup folder found on Google Drive for game {app_id}."))?;
 
-    let remote_meta = fetch_remote_game_meta(client, &tokens.access_token, app_id)
-        .await?
-        .map(|(_, m)| m);
+    let remote_meta = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let game_folder_id = game_folder_id.clone();
+        async move { fetch_remote_game_meta_in_folder(client, &tok, &game_folder_id, app_id).await }
+    })
+    .await?
+    .map(|(_, m)| m);
 
     let target_zip_id = match specific_file_id {
         Some(id) if !id.trim().is_empty() => Some(id.to_string()),
-        _ if apply_saves => drive_find_file_in_folder(
-            client,
-            &tokens.access_token,
-            "latest.zip",
-            Some(&game_folder_id),
-            Some(false),
-        )
+        _ if apply_saves => run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let game_folder_id = game_folder_id.clone();
+            async move {
+                drive_find_file_in_folder(
+                    client,
+                    &tok,
+                    "latest.zip",
+                    Some(&game_folder_id),
+                    Some(false),
+                )
+                .await
+            }
+        })
         .await?
         .map(|f| f.id),
         _ => None,
@@ -1757,21 +1995,42 @@ async fn download_and_apply_game_selective(
     }
 
     let snap_bytes = match target_zip_id {
-        Some(ref fid) => Some(drive_download_file_bytes(client, &tokens.access_token, fid).await?),
+        Some(ref fid) => Some(
+            run_authed_drive(&root_dir, &mut tokens, |tok| {
+                let fid = fid.clone();
+                async move { drive_download_file_bytes(client, &tok, &fid).await }
+            })
+            .await?,
+        ),
         None => None,
     };
 
     let gb_bytes = if apply_gb {
-        match drive_find_file_in_folder(
-            client,
-            &tokens.access_token,
-            "goldberg-settings.zip",
-            Some(&game_folder_id),
-            Some(false),
-        )
+        match run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let game_folder_id = game_folder_id.clone();
+            async move {
+                drive_find_file_in_folder(
+                    client,
+                    &tok,
+                    "goldberg-settings.zip",
+                    Some(&game_folder_id),
+                    Some(false),
+                )
+                .await
+            }
+        })
         .await?
         {
-            Some(f) => Some(drive_download_file_bytes(client, &tokens.access_token, &f.id).await?),
+            Some(f) => {
+                let fid = f.id;
+                Some(
+                    run_authed_drive(&root_dir, &mut tokens, |tok| {
+                        let fid = fid.clone();
+                        async move { drive_download_file_bytes(client, &tok, &fid).await }
+                    })
+                    .await?,
+                )
+            }
             None => None,
         }
     } else {
@@ -1787,7 +2046,6 @@ async fn download_and_apply_game_selective(
     let title_c = title.to_string();
     let snap_bytes_c = snap_bytes;
     let gb_bytes_c = gb_bytes;
-    let app_str_c = app_str.clone();
     let (applied_files, remaining_pending, new_local_hash, new_local_gb_hash) =
         tauri::async_runtime::spawn_blocking(move || -> Result<(usize, bool, String, String), String> {
             let _guard = BACKUP_SYNC_LOCK
@@ -1798,11 +2056,7 @@ async fn download_and_apply_game_selective(
             let mut applied_total = 0usize;
 
             if let Some(gb) = gb_bytes_c {
-                let gb_target = resolve_game_dir_from_storage(app_id, &storage)
-                    .filter(|p| p.is_dir())
-                    .map(|p| p.join("steam_settings"))
-                    .unwrap_or_else(|| pending_dir.join(&app_str_c).join("goldberg-settings"));
-                applied_total += extract_zip_bytes_to_dir(&gb, &gb_target)?;
+                applied_total += extract_goldberg_settings_bytes_to_targets(&gb, app_id, &pending_dir, &storage)?;
             }
 
             let remaining_pending = if let Some(ref sbytes) = snap_bytes_c {
@@ -1837,20 +2091,19 @@ async fn download_and_apply_game_selective(
         let _ = update_sync_ledger(&root_dir, move |ledger| {
             let existing = ledger.games.get(&app_id).cloned();
             let meta_hash = if has_snap_bytes {
-                remote_meta
-                    .as_ref()
-                    .map(|m| m.files_hash.clone())
-                    .filter(|h| !h.is_empty())
-                    .unwrap_or(new_local_hash)
+                new_local_hash.clone()
             } else {
                 existing.as_ref().map(|r| r.last_synced_hash.clone()).unwrap_or(new_local_hash)
             };
             let meta_gb_hash = if apply_gb {
-                remote_meta
-                    .as_ref()
-                    .map(|m| m.goldberg_hash.clone())
-                    .filter(|h| !h.is_empty())
-                    .unwrap_or(new_local_gb_hash)
+                if !new_local_gb_hash.is_empty() {
+                    new_local_gb_hash
+                } else {
+                    remote_meta
+                        .as_ref()
+                        .map(|m| m.goldberg_hash.clone())
+                        .unwrap_or_default()
+                }
             } else {
                 existing.as_ref().map(|r| r.last_synced_goldberg_hash.clone()).unwrap_or_default()
             };
@@ -1934,88 +2187,102 @@ async fn upload_profile_to_drive_internal(app: &AppHandle, force: bool) -> Resul
 
     let mut tokens = tokens;
     let client = transfer_client();
-    let root_folder_id = match ensure_drive_folder_path(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME],
-    )
-    .await
-    {
-        Ok(id) => id,
-        Err(err) if err.contains("(401") => {
-            tokens = force_refresh_access_token(&root_dir).await?;
-            ensure_drive_folder_path(client, &tokens.access_token, &[DRIVE_SYNC_FOLDER_NAME]).await?
-        }
-        Err(err) => return Err(err),
-    };
+    let root_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        ensure_drive_folder_path(client, &tok, &[DRIVE_SYNC_FOLDER_NAME]).await
+    })
+    .await?;
 
     let ledger = load_sync_ledger(&root_dir);
     if !force && ledger.profile_last_hash == profile_hash && !profile_hash.is_empty() {
-        let remote_profile_exists = match resolve_drive_folder_readonly(
-            fast_client(),
-            &tokens.access_token,
-            &[DRIVE_SYNC_FOLDER_NAME, "profile"],
-        )
-        .await
-        {
-            Ok(Some(_)) => true,
-            _ => {
-                clear_drive_folder_cache();
-                false
-            }
-        };
+        let remote_profile_exists = matches!(
+            run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+                resolve_drive_folder_readonly(
+                    fast_client(),
+                    &tok,
+                    &[DRIVE_SYNC_FOLDER_NAME, "profile"],
+                )
+                .await
+            })
+            .await,
+            Ok(Some(_))
+        );
         if remote_profile_exists {
             return Ok(false);
         }
+        clear_drive_folder_cache();
     }
-    let profile_folder_id = ensure_drive_folder_path(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME, "profile"],
-    )
+    let profile_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        ensure_drive_folder_path(client, &tok, &[DRIVE_SYNC_FOLDER_NAME, "profile"]).await
+    })
     .await?;
 
-    drive_upsert_file(
-        client,
-        &tokens.access_token,
-        &profile_folder_id,
-        "storage-portable.json",
-        "application/json",
-        &portable_bytes,
-    )
+    run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        let portable_bytes = portable_bytes.clone();
+        async move {
+            drive_upsert_file(
+                client,
+                &tok,
+                &profile_folder_id,
+                "storage-portable.json",
+                "application/json",
+                &portable_bytes,
+            )
+            .await
+        }
+    })
     .await?;
 
-    drive_upsert_file(
-        client,
-        &tokens.access_token,
-        &profile_folder_id,
-        "sync-policies.json",
-        "application/json",
-        &policies_bytes,
-    )
+    run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        let policies_bytes = policies_bytes.clone();
+        async move {
+            drive_upsert_file(
+                client,
+                &tok,
+                &profile_folder_id,
+                "sync-policies.json",
+                "application/json",
+                &policies_bytes,
+            )
+            .await
+        }
+    })
     .await?;
 
     if let Some(ref gb_bytes) = gb_global_bytes {
-        drive_upsert_file(
-            client,
-            &tokens.access_token,
-            &profile_folder_id,
-            "goldberg-global.zip",
-            "application/zip",
-            gb_bytes,
-        )
+        run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let profile_folder_id = profile_folder_id.clone();
+            async move {
+                drive_upsert_file(
+                    client,
+                    &tok,
+                    &profile_folder_id,
+                    "goldberg-global.zip",
+                    "application/zip",
+                    gb_bytes,
+                )
+                .await
+            }
+        })
         .await?;
     }
 
     if let Some(ref lua_bytes) = lua_zip_bytes {
-        drive_upsert_file(
-            client,
-            &tokens.access_token,
-            &profile_folder_id,
-            "steam-lua.zip",
-            "application/zip",
-            lua_bytes,
-        )
+        run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let profile_folder_id = profile_folder_id.clone();
+            async move {
+                drive_upsert_file(
+                    client,
+                    &tok,
+                    &profile_folder_id,
+                    "steam-lua.zip",
+                    "application/zip",
+                    lua_bytes,
+                )
+                .await
+            }
+        })
         .await?;
     }
 
@@ -2031,14 +2298,21 @@ async fn upload_profile_to_drive_internal(app: &AppHandle, force: bool) -> Resul
     };
     let meta_bytes = serde_json::to_vec_pretty(&sync_meta)
         .map_err(|e| format!("Failed serializing sync-meta.json: {e}"))?;
-    drive_upsert_file(
-        client,
-        &tokens.access_token,
-        &root_folder_id,
-        "sync-meta.json",
-        "application/json",
-        &meta_bytes,
-    )
+    run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let root_folder_id = root_folder_id.clone();
+        let meta_bytes = meta_bytes.clone();
+        async move {
+            drive_upsert_file(
+                client,
+                &tok,
+                &root_folder_id,
+                "sync-meta.json",
+                "application/json",
+                &meta_bytes,
+            )
+            .await
+        }
+    })
     .await?;
 
     let _ = update_sync_ledger(&root_dir, move |next_ledger| {
@@ -2093,7 +2367,7 @@ pub async fn get_google_drive_status(app: AppHandle) -> Result<DriveAccountStatu
                 linking,
                 email: t.email,
                 display_name: t.display_name,
-                needs_reauth: false,
+                needs_reauth: ledger.needs_reauth,
                 last_profile_sync_at: (ledger.profile_last_synced_at > 0)
                     .then_some(ledger.profile_last_synced_at),
                 configured_client_id: !oauth_cfg.client_id.is_empty() || !t.client_id.is_empty(),
@@ -2174,14 +2448,26 @@ pub async fn link_google_drive(app: AppHandle) -> Result<DriveAccountStatus, Str
             }
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-                    let mut buf = [0u8; 8192];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut raw_buf = Vec::with_capacity(2048);
+                    let mut tmp = [0u8; 2048];
+                    loop {
+                        match stream.read(&mut tmp) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw_buf.extend_from_slice(&tmp[..n]);
+                                if raw_buf.windows(4).any(|w| w == b"\r\n\r\n") || raw_buf.len() >= 16384 {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&raw_buf);
                     let first_line = req.lines().next().unwrap_or("");
                     let path_part = first_line.split_whitespace().nth(1).unwrap_or("");
                     if !path_part.starts_with("/callback") {
-                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
                         continue;
                     }
                     let query = path_part.split_once('?').map(|x| x.1).unwrap_or("");
@@ -2317,53 +2603,51 @@ pub async fn link_google_drive(app: AppHandle) -> Result<DriveAccountStatus, Str
 
 #[tauri::command]
 pub async fn unlink_google_drive(app: AppHandle, delete_cloud_folder: Option<bool>) -> Result<u32, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let mut deleted_count = 0u32;
+    let mut cloud_cleanup_err: Option<String> = None;
 
     if let Some(tokens) = load_drive_tokens(&root_dir) {
         if delete_cloud_folder.unwrap_or(false) {
             clear_drive_folder_cache();
             let client = transfer_client();
-            let mut active = ensure_valid_access_token(&root_dir).await?;
-            let folders = match drive_find_all_folders_by_name(
-                client,
-                &active.access_token,
-                DRIVE_SYNC_FOLDER_NAME,
-                None,
-            )
-            .await
-            {
-                Ok(f) => f,
-                Err(err) if err.contains("(401") => {
-                    active = force_refresh_access_token(&root_dir).await?;
-                    drive_find_all_folders_by_name(
-                        client,
-                        &active.access_token,
-                        DRIVE_SYNC_FOLDER_NAME,
-                        None,
-                    )
-                    .await?
+            match ensure_valid_access_token(&root_dir).await {
+                Ok(mut active) => {
+                    let res = async {
+                        let folders = run_authed_drive(&root_dir, &mut active, |tok| async move {
+                            drive_find_all_folders_by_name(client, &tok, DRIVE_SYNC_FOLDER_NAME, None).await
+                        })
+                        .await?;
+                        for folder in folders {
+                            let fid = folder.id;
+                            run_authed_drive(&root_dir, &mut active, |tok| {
+                                let fid = fid.clone();
+                                async move { drive_delete_folder_tree(client, &tok, &fid).await }
+                            })
+                            .await?;
+                            deleted_count += 1;
+                        }
+                        let remaining = run_authed_drive(&root_dir, &mut active, |tok| async move {
+                            drive_find_all_folders_by_name(client, &tok, DRIVE_SYNC_FOLDER_NAME, None).await
+                        })
+                        .await?;
+                        if !remaining.is_empty() {
+                            return Err(format!(
+                                "Could not remove {} DeadStreamSync folder(s) from Google Drive.",
+                                remaining.len()
+                            ));
+                        }
+                        Ok::<(), String>(())
+                    }
+                    .await;
+                    if let Err(err) = res {
+                        cloud_cleanup_err = Some(err);
+                    }
                 }
-                Err(err) => return Err(err),
-            };
-
-            for folder in folders {
-                drive_delete_folder_tree(client, &active.access_token, &folder.id).await?;
-                deleted_count += 1;
-            }
-
-            let remaining = drive_find_all_folders_by_name(
-                client,
-                &active.access_token,
-                DRIVE_SYNC_FOLDER_NAME,
-                None,
-            )
-            .await?;
-            if !remaining.is_empty() {
-                return Err(format!(
-                    "Could not remove {} DeadStreamSync folder(s) from Google Drive.",
-                    remaining.len()
-                ));
+                Err(err) => {
+                    cloud_cleanup_err = Some(err);
+                }
             }
         }
 
@@ -2385,6 +2669,9 @@ pub async fn unlink_google_drive(app: AppHandle, delete_cloud_folder: Option<boo
         let _ = fs::remove_file(ledger_path);
     }
     clear_drive_folder_cache();
+    if let Some(err) = cloud_cleanup_err {
+        return Err(format!("Google Drive unlinked locally, but cloud folder cleanup failed: {err}"));
+    }
     Ok(deleted_count)
 }
 
@@ -2425,7 +2712,7 @@ pub async fn check_game_cloud_sync_before_launch(
         });
     }
 
-    let tokens = match ensure_valid_access_token(&root_dir).await {
+    let mut tokens = match ensure_valid_access_token(&root_dir).await {
         Ok(t) => t,
         Err(err) => {
             return Ok(LaunchSyncCheckResult {
@@ -2446,7 +2733,11 @@ pub async fn check_game_cloud_sync_before_launch(
         }
     };
 
-    let remote_meta = match fetch_remote_game_meta(fast_client(), &tokens.access_token, app_id).await {
+    let remote_meta = match run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        fetch_remote_game_meta(fast_client(), &tok, app_id).await
+    })
+    .await
+    {
         Ok(Some((_, m))) => m,
         Ok(None) | Err(_) => {
             return Ok(LaunchSyncCheckResult {
@@ -2523,6 +2814,7 @@ pub async fn resolve_game_launch_conflict(
     title: String,
     resolution: String,
 ) -> Result<CloudApplyResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     match resolution.as_str() {
         "keep_cloud" => download_and_apply_game_from_drive(&app, app_id, &title, None).await,
         "keep_both" => {
@@ -2554,6 +2846,7 @@ pub async fn sync_game_on_exit(
     app_id: u32,
     title: String,
 ) -> Result<CloudGameSyncResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let settings = load_sync_settings_from_root(&root_dir);
     let policy = get_game_policy_for_app(&root_dir, app_id);
@@ -2591,7 +2884,65 @@ pub async fn sync_game_on_exit(
         });
     }
 
-    let result = upload_game_payload_internal(&app, app_id, &title, "auto-exit", false).await?;
+    let app_c = app.clone();
+    let local_hash = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let storage = load_all_storage_sync(&app_c)?;
+        let (h, _, _, _) = local_game_save_summary(&app_c, app_id, &storage)?;
+        Ok(h)
+    })
+    .await
+    .map_err(|e| format!("Exit hash scan failed: {e}"))??;
+
+    let mut existing_remote_meta: Option<RemoteGameMeta> = None;
+    if let Ok(mut tokens) = ensure_valid_access_token(&root_dir).await {
+        if let Ok(Some((_, rmeta))) = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+            fetch_remote_game_meta(fast_client(), &tok, app_id).await
+        })
+        .await
+        {
+            let ledger = load_sync_ledger(&root_dir);
+            let last_synced = ledger
+                .games
+                .get(&app_id)
+                .map(|g| g.last_synced_hash.as_str())
+                .unwrap_or("");
+            if !rmeta.files_hash.is_empty()
+                && !local_hash.is_empty()
+                && rmeta.files_hash != local_hash
+                && rmeta.files_hash != last_synced
+            {
+                let app_s = app.clone();
+                let title_s = title.clone();
+                let snap = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+                    let _guard = BACKUP_SYNC_LOCK
+                        .lock()
+                        .map_err(|_| "Backup engine is busy.".to_string())?;
+                    let storage = load_all_storage_sync(&app_s)?;
+                    create_game_snapshot_internal(&app_s, app_id, &title_s, "auto-exit-conflict", false, &storage)
+                })
+                .await
+                .map_err(|e| format!("Exit conflict snapshot failed: {e}"))??;
+                return Err(format!(
+                    "Cloud save on '{}' changed remotely; local saves were preserved as snapshot '{}' instead of overwriting cloud.",
+                    title,
+                    snap.map(|s| s.snapshot_id).unwrap_or_else(|| "local".to_string())
+                ));
+            }
+            existing_remote_meta = Some(rmeta);
+        }
+    }
+
+    let result = upload_game_payload_selective(
+        &app,
+        app_id,
+        &title,
+        "auto-exit",
+        false,
+        true,
+        policy.sync_goldberg_settings && settings.sync_goldberg_game_settings,
+        existing_remote_meta.as_ref(),
+    )
+    .await?;
     let _ = app.emit("cloud-sync-status", &result);
     Ok(result)
 }
@@ -2603,6 +2954,7 @@ pub async fn upload_game_to_drive(
     title: String,
     force: Option<bool>,
 ) -> Result<CloudGameSyncResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     upload_game_payload_internal(&app, app_id, &title, "manual-cloud", force.unwrap_or(true)).await
 }
 
@@ -2613,6 +2965,7 @@ pub async fn download_game_from_drive(
     title: String,
     snapshot_file_id: Option<String>,
 ) -> Result<CloudApplyResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     download_and_apply_game_from_drive(&app, app_id, &title, snapshot_file_id.as_deref()).await
 }
 
@@ -2621,78 +2974,68 @@ pub async fn delete_game_cloud_snapshot(app: AppHandle, file_id: String) -> Resu
     if file_id.trim().is_empty() {
         return Err("Missing snapshot file ID.".to_string());
     }
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let client = transfer_client();
-    let tokens = ensure_valid_access_token(&root_dir).await?;
-    match drive_delete_file(client, &tokens.access_token, file_id.trim()).await {
-        Ok(()) => Ok(()),
-        Err(err) if err.contains("(401") => {
-            let refreshed = force_refresh_access_token(&root_dir).await?;
-            drive_delete_file(client, &refreshed.access_token, file_id.trim()).await
-        }
-        Err(err) => Err(err),
-    }
+    let mut tokens = ensure_valid_access_token(&root_dir).await?;
+    let fid = file_id.trim().to_string();
+    run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let fid = fid.clone();
+        async move { drive_delete_file(client, &tok, &fid).await }
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn delete_game_cloud_data(app: AppHandle, app_id: u32) -> Result<bool, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let app_str = app_id.to_string();
     let client = transfer_client();
 
     clear_drive_folder_cache();
     let mut active = ensure_valid_access_token(&root_dir).await?;
-    let root_folders = match drive_find_all_folders_by_name(
-        client,
-        &active.access_token,
-        DRIVE_SYNC_FOLDER_NAME,
-        None,
-    )
-    .await
-    {
-        Ok(f) => f,
-        Err(err) if err.contains("(401") => {
-            active = force_refresh_access_token(&root_dir).await?;
-            drive_find_all_folders_by_name(
-                client,
-                &active.access_token,
-                DRIVE_SYNC_FOLDER_NAME,
-                None,
-            )
-            .await?
-        }
-        Err(err) => return Err(err),
-    };
+    let root_folders = run_authed_drive(&root_dir, &mut active, |tok| async move {
+        drive_find_all_folders_by_name(client, &tok, DRIVE_SYNC_FOLDER_NAME, None).await
+    })
+    .await?;
 
     let mut deleted = false;
     for sync_root in root_folders {
-        let games_dirs = drive_find_all_folders_by_name(
-            client,
-            &active.access_token,
-            "games",
-            Some(&sync_root.id),
-        )
+        let sroot = sync_root.id;
+        let games_dirs = run_authed_drive(&root_dir, &mut active, |tok| {
+            let sroot = sroot.clone();
+            async move {
+                drive_find_all_folders_by_name(client, &tok, "games", Some(&sroot)).await
+            }
+        })
         .await?;
         for gdir in games_dirs {
-            let app_dirs = drive_find_all_folders_by_name(
-                client,
-                &active.access_token,
-                &app_str,
-                Some(&gdir.id),
-            )
+            let gid = gdir.id;
+            let app_dirs = run_authed_drive(&root_dir, &mut active, |tok| {
+                let gid = gid.clone();
+                let app_str = app_str.clone();
+                async move {
+                    drive_find_all_folders_by_name(client, &tok, &app_str, Some(&gid)).await
+                }
+            })
             .await?;
             for folder in app_dirs {
-                drive_delete_folder_tree(client, &active.access_token, &folder.id).await?;
+                let fid = folder.id;
+                run_authed_drive(&root_dir, &mut active, |tok| {
+                    let fid = fid.clone();
+                    async move { drive_delete_folder_tree(client, &tok, &fid).await }
+                })
+                .await?;
                 deleted = true;
             }
         }
     }
 
     clear_drive_folder_cache();
-    let mut ledger = load_sync_ledger(&root_dir);
-    if ledger.games.remove(&app_id).is_some() {
-        let _ = save_sync_ledger(&root_dir, &ledger);
-    }
+    let _ = update_sync_ledger(&root_dir, |ledger| {
+        ledger.games.remove(&app_id);
+    });
     Ok(deleted)
 }
 
@@ -2709,24 +3052,38 @@ pub async fn get_game_cloud_state(app: AppHandle, app_id: u32) -> Result<GameClo
         });
     }
 
-    let tokens = ensure_valid_access_token(&root_dir).await?;
+    let mut tokens = ensure_valid_access_token(&root_dir).await?;
     let ledger = load_sync_ledger(&root_dir);
     let game_rec = ledger.games.get(&app_id);
 
     let client = transfer_client();
     let app_str = app_id.to_string();
-    let remote = fetch_remote_game_meta(client, &tokens.access_token, app_id).await?;
+    let remote = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        fetch_remote_game_meta(client, &tok, app_id).await
+    })
+    .await?;
     let remote_meta = remote.as_ref().map(|(_, m)| m.clone());
 
     let mut remote_snapshots = Vec::new();
-    if let Some(history_id) = resolve_drive_folder_readonly(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str, "history"],
-    )
+    if let Some(history_id) = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let app_str = app_str.clone();
+        async move {
+            resolve_drive_folder_readonly(
+                client,
+                &tok,
+                &[DRIVE_SYNC_FOLDER_NAME, "games", &app_str, "history"],
+            )
+            .await
+        }
+    })
     .await?
     {
-        if let Ok(items) = drive_list_folder_files(client, &tokens.access_token, &history_id).await {
+        if let Ok(items) = run_authed_drive(&root_dir, &mut tokens, |tok| {
+            let history_id = history_id.clone();
+            async move { drive_list_folder_files(client, &tok, &history_id).await }
+        })
+        .await
+        {
             remote_snapshots = items
                 .into_iter()
                 .map(|f| RemoteSnapshotItem {
@@ -2748,8 +3105,33 @@ pub async fn get_game_cloud_state(app: AppHandle, app_id: u32) -> Result<GameClo
     })
 }
 
+pub(crate) fn record_pending_apply_in_ledger(
+    app: &AppHandle,
+    app_id: u32,
+    files_hash: &str,
+    gb_hash: &str,
+    clear_pending: bool,
+) {
+    if !clear_pending || files_hash.is_empty() {
+        return;
+    }
+    if let Ok(root_dir) = sync_root_dir(app) {
+        let fh = files_hash.to_string();
+        let gh = gb_hash.to_string();
+        let _ = update_sync_ledger(&root_dir, move |ledger| {
+            let entry = ledger.games.entry(app_id).or_default();
+            entry.last_synced_hash = fh;
+            entry.last_synced_at = now_unix_secs();
+            if !gh.is_empty() {
+                entry.last_synced_goldberg_hash = gh;
+            }
+        });
+    }
+}
+
 #[tauri::command]
 pub async fn sync_profile_to_drive(app: AppHandle, force: Option<bool>) -> Result<bool, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let settings = load_sync_settings_from_root(&root_dir);
     if load_drive_tokens(&root_dir).is_none() {
@@ -2763,8 +3145,9 @@ pub async fn sync_profile_to_drive(app: AppHandle, force: Option<bool>) -> Resul
 
 #[tauri::command]
 pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
-    let tokens = ensure_valid_access_token(&root_dir).await?;
+    let mut tokens = ensure_valid_access_token(&root_dir).await?;
     let settings = load_sync_settings_from_root(&root_dir);
     let policies = load_all_game_policies(&root_dir);
 
@@ -2782,10 +3165,16 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
     }
 
     let _ = app.emit("cloud-sync-progress", "Scanning library & Google Drive save index…");
+    let running_ids: std::collections::BTreeSet<u32> = crate::game_runtime::running_game_ids_sync(None, None)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+
     let (remote_folders, tracked, local_summaries) = {
         let app_clone = app.clone();
         let scan_task = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
             let storage = load_all_storage_sync(&app_clone)?;
+            let _ = apply_pending_steam_lua_if_available(&app_clone, &storage);
             let tracked = collect_all_tracked_app_ids(&app_clone, &storage);
             let mut summaries: HashMap<u32, (String, usize, u64, Option<u64>, String)> = HashMap::new();
             for &app_id in tracked.keys() {
@@ -2796,7 +3185,10 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
             }
             Ok((tracked, summaries))
         });
-        let folders = list_remote_game_folders(fast_client(), &tokens.access_token).await?;
+        let folders = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+            list_remote_game_folders(fast_client(), &tok).await
+        })
+        .await?;
         let (mut tracked, mut summaries) = scan_task.await.map_err(|e| e.to_string())??;
         let storage_for_extra = load_all_storage_sync(&app)?;
         for &remote_id in folders.keys() {
@@ -2821,7 +3213,7 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
             "cloud-sync-progress",
             format!("Checking {} backed-up game(s)…", remote_entries.len()),
         );
-        for chunk in remote_entries.chunks(8) {
+        for chunk in remote_entries.chunks(4) {
             let mut handles = Vec::with_capacity(chunk.len());
             for (app_id, folder_id) in chunk {
                 let id = *app_id;
@@ -2832,6 +3224,7 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
                     (id, meta)
                 }));
             }
+            let mut hit_401 = false;
             for handle in handles {
                 if let Ok((id, res)) = handle.await {
                     match res {
@@ -2839,8 +3232,31 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
                             remote_metas.insert(id, meta);
                         }
                         Ok(None) => {}
+                        Err(err) if err.contains("(401") => {
+                            hit_401 = true;
+                            fetch_errors.insert(id, err);
+                        }
                         Err(err) => {
                             fetch_errors.insert(id, err);
+                        }
+                    }
+                }
+            }
+            if hit_401 {
+                tokens = force_refresh_access_token(&root_dir, Some(&tokens.access_token)).await?;
+                for (app_id, folder_id) in chunk {
+                    if fetch_errors.get(app_id).is_some_and(|e| e.contains("(401")) {
+                        match fetch_remote_game_meta_in_folder(fast_client(), &tokens.access_token, folder_id, *app_id).await {
+                            Ok(Some(meta)) => {
+                                fetch_errors.remove(app_id);
+                                remote_metas.insert(*app_id, meta);
+                            }
+                            Ok(None) => {
+                                fetch_errors.remove(app_id);
+                            }
+                            Err(err) => {
+                                fetch_errors.insert(*app_id, err);
+                            }
                         }
                     }
                 }
@@ -2855,6 +3271,9 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
     let total_games = tracked.len();
 
     for (idx, (app_id, title)) in tracked.into_iter().enumerate() {
+        if running_ids.contains(&app_id) {
+            continue;
+        }
         if let Some(fetch_err) = fetch_errors.get(&app_id) {
             errors.push(format!("{title}: {fetch_err}"));
             continue;
@@ -2976,10 +3395,11 @@ pub async fn sync_all_with_drive(app: AppHandle) -> Result<CloudSyncAllResult, S
                             up_gb = true;
                         }
                     } else if !local_gb_hash.is_empty() && last_synced_gb != local_gb_hash {
-                        let mut disk_ledger = load_sync_ledger(&root_dir);
-                        let entry = disk_ledger.games.entry(app_id).or_default();
-                        entry.last_synced_goldberg_hash = local_gb_hash.clone();
-                        let _ = save_sync_ledger(&root_dir, &disk_ledger);
+                        let gb_saved = local_gb_hash.clone();
+                        let _ = update_sync_ledger(&root_dir, move |disk_ledger| {
+                            let entry = disk_ledger.games.entry(app_id).or_default();
+                            entry.last_synced_goldberg_hash = gb_saved;
+                        });
                     }
                 }
 
@@ -3042,81 +3462,125 @@ pub async fn restore_profile_from_drive(
     app: AppHandle,
     restore_saves: Option<bool>,
 ) -> Result<CloudProfileRestoreResult, String> {
+    let _op_guard = sync_op_lock().lock().await;
     let root_dir = sync_root_dir(&app)?;
     let mut tokens = ensure_valid_access_token(&root_dir).await?;
     let client = transfer_client();
 
-    let profile_folder_id = match resolve_drive_folder_readonly(
-        client,
-        &tokens.access_token,
-        &[DRIVE_SYNC_FOLDER_NAME, "profile"],
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(err) if err.contains("(401") => {
-            tokens = force_refresh_access_token(&root_dir).await?;
-            resolve_drive_folder_readonly(
-                client,
-                &tokens.access_token,
-                &[DRIVE_SYNC_FOLDER_NAME, "profile"],
-            )
-            .await?
-        }
-        Err(err) => return Err(err),
-    }
+    let profile_folder_id = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        resolve_drive_folder_readonly(
+            client,
+            &tok,
+            &[DRIVE_SYNC_FOLDER_NAME, "profile"],
+        )
+        .await
+    })
+    .await?
     .ok_or_else(|| "No DeadStreamSync/profile folder found on your Google Drive.".to_string())?;
 
-    let portable_file = drive_find_file_in_folder(
-        client,
-        &tokens.access_token,
-        "storage-portable.json",
-        Some(&profile_folder_id),
-        Some(false),
-    )
+    let portable_file = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        async move {
+            drive_find_file_in_folder(
+                client,
+                &tok,
+                "storage-portable.json",
+                Some(&profile_folder_id),
+                Some(false),
+            )
+            .await
+        }
+    })
     .await?
     .ok_or_else(|| "No cloud profile (storage-portable.json) found on your Google Drive.".to_string())?;
 
-    let portable_bytes = drive_download_file_bytes(client, &tokens.access_token, &portable_file.id).await?;
+    let pid = portable_file.id;
+    let portable_bytes = run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let pid = pid.clone();
+        async move { drive_download_file_bytes(client, &tok, &pid).await }
+    })
+    .await?;
     let portable_map: HashMap<String, String> = serde_json::from_slice(&portable_bytes)
         .map_err(|e| format!("Corrupt cloud storage-portable.json: {e}"))?;
 
-    let gb_global_bytes = match drive_find_file_in_folder(
-        client,
-        &tokens.access_token,
-        "goldberg-global.zip",
-        Some(&profile_folder_id),
-        Some(false),
-    )
+    let gb_global_bytes = match run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        async move {
+            drive_find_file_in_folder(
+                client,
+                &tok,
+                "goldberg-global.zip",
+                Some(&profile_folder_id),
+                Some(false),
+            )
+            .await
+        }
+    })
     .await?
     {
-        Some(f) => drive_download_file_bytes(client, &tokens.access_token, &f.id).await.ok(),
+        Some(f) => {
+            let fid = f.id;
+            run_authed_drive(&root_dir, &mut tokens, |tok| {
+                let fid = fid.clone();
+                async move { drive_download_file_bytes(client, &tok, &fid).await }
+            })
+            .await
+            .ok()
+        }
         None => None,
     };
 
-    let lua_zip_bytes = match drive_find_file_in_folder(
-        client,
-        &tokens.access_token,
-        "steam-lua.zip",
-        Some(&profile_folder_id),
-        Some(false),
-    )
+    let lua_zip_bytes = match run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        async move {
+            drive_find_file_in_folder(
+                client,
+                &tok,
+                "steam-lua.zip",
+                Some(&profile_folder_id),
+                Some(false),
+            )
+            .await
+        }
+    })
     .await?
     {
-        Some(f) => drive_download_file_bytes(client, &tokens.access_token, &f.id).await.ok(),
+        Some(f) => {
+            let fid = f.id;
+            run_authed_drive(&root_dir, &mut tokens, |tok| {
+                let fid = fid.clone();
+                async move { drive_download_file_bytes(client, &tok, &fid).await }
+            })
+            .await
+            .ok()
+        }
         None => None,
     };
 
-    let policies_bytes = match drive_find_file_in_folder(
-        client,
-        &tokens.access_token,
-        "sync-policies.json",
-        Some(&profile_folder_id),
-        Some(false),
-    )
+    let policies_bytes = match run_authed_drive(&root_dir, &mut tokens, |tok| {
+        let profile_folder_id = profile_folder_id.clone();
+        async move {
+            drive_find_file_in_folder(
+                client,
+                &tok,
+                "sync-policies.json",
+                Some(&profile_folder_id),
+                Some(false),
+            )
+            .await
+        }
+    })
     .await?
     {
-        Some(f) => drive_download_file_bytes(client, &tokens.access_token, &f.id).await.ok(),
+        Some(f) => {
+            let fid = f.id;
+            run_authed_drive(&root_dir, &mut tokens, |tok| {
+                let fid = fid.clone();
+                async move { drive_download_file_bytes(client, &tok, &fid).await }
+            })
+            .await
+            .ok()
+        }
         None => None,
     };
 
@@ -3153,7 +3617,11 @@ pub async fn restore_profile_from_drive(
     let mut pre_restore_backup_count = 0usize;
 
     if restore_saves.unwrap_or(true) {
-        if let Ok(remote_folders) = list_remote_game_folders(client, &tokens.access_token).await {
+        if let Ok(remote_folders) = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+            list_remote_game_folders(client, &tok).await
+        })
+        .await
+        {
             let tracked_titles = collect_all_tracked_app_ids(&app, &updated_storage);
             for (app_id, _) in remote_folders {
                 let title = tracked_titles
@@ -3243,5 +3711,27 @@ mod tests {
         let legacy_ledger = r#"{"profileLastHash":"p1","profileLastSyncedAt":10,"games":{"2406770":{"lastSyncedHash":"abc","lastSyncedAt":10,"remoteUpdatedAt":10,"lastSnapshotId":"s1"}}}"#;
         let ledger: SyncStateLedger = serde_json::from_str(legacy_ledger).unwrap();
         assert_eq!(ledger.games.get(&2406770).unwrap().last_synced_goldberg_hash, "");
+    }
+
+    #[test]
+    fn test_oauth_config_does_not_leak_secret_across_client_ids() {
+        let base = std::env::temp_dir().join(format!("ds_oauth_cfg_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        save_oauth_client_config(&base, "client-a", Some("secret-a")).unwrap();
+        let cfg_a = load_oauth_client_config(&base);
+        assert_eq!(cfg_a.client_id, "client-a");
+        assert_eq!(cfg_a.client_secret, "secret-a");
+
+        save_oauth_client_config(&base, "client-a", None).unwrap();
+        assert_eq!(load_oauth_client_config(&base).client_secret, "secret-a");
+
+        save_oauth_client_config(&base, "client-b", None).unwrap();
+        let cfg_b = load_oauth_client_config(&base);
+        assert_eq!(cfg_b.client_id, "client-b");
+        assert_eq!(cfg_b.client_secret, "");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -10,6 +10,7 @@ import { SyncBreadcrumbBar, SyncBranchNode, SyncCollapsibleBody } from '../compo
 import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
 import { imageFileToAvatarDataUrl } from '../lib/avatar';
 import { flushToPersistentStorage, reloadLocalStorageFromDisk } from '../lib/storage';
+import { cancelPendingProfileCloudSync } from '../lib/cloudSync';
 
 const DISCORD_RPC_INPUT_CLASS =
   'h-8 w-full min-w-0 rounded-lg border border-white/10 bg-[#1c1d1e] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40 placeholder:text-gray-500 disabled:cursor-not-allowed disabled:opacity-60';
@@ -145,8 +146,10 @@ export const SettingsView = ({
   const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [oauthHasSecret, setOauthHasSecret] = useState(false);
   const [oauthHasBuiltin, setOauthHasBuiltin] = useState(true);
+  const [oauthConfigLoaded, setOauthConfigLoaded] = useState(false);
   const [showOAuthSetup, setShowOAuthSetup] = useState(false);
   const [driveBusy, setDriveBusy] = useState('');
+  const [driveCancelling, setDriveCancelling] = useState(false);
   const [driveProgressText, setDriveProgressText] = useState('');
   const [driveMessage, setDriveMessage] = useState(null);
   const [confirmUnlinkDrive, setConfirmUnlinkDrive] = useState(false);
@@ -156,7 +159,9 @@ export const SettingsView = ({
   const [driveRestoreResult, setDriveRestoreResult] = useState(null);
   const [settingsSyncConflicts, setSettingsSyncConflicts] = useState([]);
   const [resolvingSettingsConflict, setResolvingSettingsConflict] = useState(false);
+  const [resolvingSettingsAction, setResolvingSettingsAction] = useState('');
   const [settingsConflictError, setSettingsConflictError] = useState('');
+  const syncSettingsQueueRef = useRef(Promise.resolve());
 
   const refreshDriveState = async () => {
     if (!window.__TAURI_INTERNALS__) return;
@@ -170,7 +175,11 @@ export const SettingsView = ({
         setOauthClientId(oauthCfg.clientId || '');
         setOauthHasSecret(Boolean(oauthCfg.hasClientSecret));
         setOauthHasBuiltin(Boolean(oauthCfg.hasBuiltinDefault));
+        if (!oauthCfg.hasBuiltinDefault && !oauthCfg.clientId) {
+          setShowOAuthSetup(true);
+        }
       }
+      setOauthConfigLoaded(true);
     } catch {}
   };
 
@@ -204,19 +213,29 @@ export const SettingsView = ({
     };
   }, []);
 
-  const handleSaveOAuthConfig = async () => {
+  const handleSaveOAuthConfig = async (clearSecret = false) => {
     if (!window.__TAURI_INTERNALS__ || driveBusy) return;
+    const trimmedId = oauthClientId.trim();
+    if (!trimmedId && !oauthHasBuiltin) {
+      setDriveMessage({ isError: true, text: 'Enter your Google Desktop OAuth Client ID before saving.' });
+      return;
+    }
     setDriveBusy('oauth');
     setDriveMessage(null);
     try {
       await invoke('set_drive_oauth_config', {
-        clientId: oauthClientId.trim(),
-        clientSecret: oauthClientSecret.trim() || null,
+        clientId: trimmedId,
+        clientSecret: clearSecret ? '' : (oauthClientSecret.trim() || null),
       });
       setOauthClientSecret('');
       await refreshDriveState();
-      setDriveMessage({ isError: false, text: 'Google OAuth client settings saved.' });
-      setShowOAuthSetup(false);
+      setDriveMessage({
+        isError: false,
+        text: clearSecret
+          ? 'Cleared saved OAuth Client Secret.'
+          : (trimmedId ? 'Google OAuth client settings saved.' : 'Custom OAuth settings cleared.'),
+      });
+      if (trimmedId) setShowOAuthSetup(false);
     } catch (err) {
       setDriveMessage({ isError: true, text: String(err?.message || err || 'Could not save OAuth settings.') });
     } finally {
@@ -227,6 +246,7 @@ export const SettingsView = ({
   const handleLinkGoogleDrive = async () => {
     if (!window.__TAURI_INTERNALS__ || driveBusy) return;
     setDriveMessage(null);
+    setDriveCancelling(false);
     setDriveBusy('link');
     try {
       const res = await invoke('link_google_drive');
@@ -234,15 +254,18 @@ export const SettingsView = ({
       setDriveMessage({ isError: false, text: `Linked Google Drive${res?.email ? ` (${res.email})` : ''}.` });
     } catch (err) {
       const msg = String(err?.message || err || 'Google Drive sign-in failed.');
-      setDriveMessage({ isError: true, text: msg });
+      const cancelled = msg.toLowerCase().includes('cancelled');
+      setDriveMessage({ isError: !cancelled, text: msg });
       if (msg.includes('Client ID')) setShowOAuthSetup(true);
     } finally {
       setDriveBusy('');
+      setDriveCancelling(false);
       refreshDriveState();
     }
   };
 
   const handleCancelDriveLink = () => {
+    setDriveCancelling(true);
     invoke('cancel_google_drive_link').catch(() => {});
   };
 
@@ -307,8 +330,10 @@ export const SettingsView = ({
     if (!window.__TAURI_INTERNALS__ || driveBusy) return;
     setDriveBusy('restore-drive');
     try {
+      cancelPendingProfileCloudSync();
       const res = await invoke('restore_profile_from_drive', { restoreSaves: driveRestoreSaves });
       await reloadLocalStorageFromDisk();
+      cancelPendingProfileCloudSync();
       setDriveRestoreResult(res);
     } catch (err) {
       setDriveMessage({ isError: true, text: String(err?.message || err || 'Could not restore from Google Drive.') });
@@ -322,6 +347,7 @@ export const SettingsView = ({
     const active = settingsSyncConflicts[0];
     if (!active || resolvingSettingsConflict) return;
     setResolvingSettingsConflict(true);
+    setResolvingSettingsAction(resolution);
     setSettingsConflictError('');
     try {
       await invoke('resolve_game_launch_conflict', {
@@ -329,24 +355,42 @@ export const SettingsView = ({
         title: active.title,
         resolution,
       });
-      setSettingsSyncConflicts((prev) => prev.slice(1));
+      const remaining = settingsSyncConflicts.slice(1);
+      setSettingsSyncConflicts(remaining);
+      if (remaining.length === 0) {
+        await refreshDriveState();
+        setDriveMessage({ isError: false, text: 'All Drive sync conflicts resolved.' });
+      }
     } catch (err) {
       setSettingsConflictError(String(err?.message || err || 'Conflict resolution failed.'));
     } finally {
       setResolvingSettingsConflict(false);
+      setResolvingSettingsAction('');
     }
   };
 
-  const updateSyncSettings = async (patch) => {
-    const next = { ...syncSettings, ...patch };
-    setSyncSettings(next);
+  const updateSyncSettings = (patch) => {
+    let previous = null;
+    let nextSnapshot = null;
+    setSyncSettings((curr) => {
+      previous = curr;
+      nextSnapshot = { ...curr, ...patch };
+      return nextSnapshot;
+    });
     if (!window.__TAURI_INTERNALS__) return;
-    try {
-      const saved = await invoke('set_sync_settings', { settings: next });
-      if (saved) setSyncSettings(saved);
-    } catch {
-      // Keep local selection on error
-    }
+    syncSettingsQueueRef.current = syncSettingsQueueRef.current.then(async () => {
+      if (!nextSnapshot) return;
+      try {
+        const saved = await invoke('set_sync_settings', { settings: nextSnapshot });
+        if (saved) setSyncSettings(saved);
+      } catch (err) {
+        if (previous) setSyncSettings(previous);
+        setBackupStatus({
+          isError: true,
+          text: String(err?.message || err || 'Could not save sync settings.'),
+        });
+      }
+    });
   };
 
   const handleExportBackupZip = async () => {
@@ -392,11 +436,13 @@ export const SettingsView = ({
     if (!restorePreview?.zipPath || backupBusy) return;
     setBackupBusy('restore');
     try {
+      cancelPendingProfileCloudSync();
       const res = await invoke('restore_full_backup_zip', {
         zipPath: restorePreview.zipPath,
         restoreSaves: restoreSavesChoice,
       });
       await reloadLocalStorageFromDisk();
+      cancelPendingProfileCloudSync();
       setRestoreResult(res);
     } catch (err) {
       setBackupStatus({ isError: true, text: String(err?.message || err || 'Backup restore failed.') });
@@ -1160,19 +1206,24 @@ export const SettingsView = ({
                 title={driveStatus?.linked ? `Google Drive (${driveStatus.email || driveStatus.displayName || 'Linked'})` : 'Google Drive sync'}
                 description={
                   driveStatus?.linked
-                    ? `Syncs to DeadStreamSync/ on your own Drive.${driveStatus.lastProfileSyncAt ? ` Last profile sync: ${new Date(driveStatus.lastProfileSyncAt * 1000).toLocaleString()}.` : ''}`
-                    : 'Link your own Google Drive with zero DeadStream account required. Only DeadStream’s DeadStreamSync folder is accessed.'
+                    ? driveStatus.needsReauth
+                      ? 'Authorization expired or was revoked. Unlink and re-link Google Drive to resume syncing.'
+                      : `Syncs to DeadStreamSync/ on your own Drive.${driveStatus.lastProfileSyncAt ? ` Last profile sync: ${new Date(driveStatus.lastProfileSyncAt * 1000).toLocaleString()}.` : ''}`
+                    : !oauthHasBuiltin && oauthConfigLoaded && !driveStatus?.configuredClientId
+                      ? 'Enter your own Google Cloud Desktop OAuth Client ID below to link Google Drive.'
+                      : 'Link your own Google Drive with zero DeadStream account required. Only DeadStream’s DeadStreamSync folder is accessed.'
                 }
               >
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   {driveBusy === 'link' || driveStatus?.linking ? (
                     <button
                       type="button"
+                      disabled={driveCancelling}
                       onClick={handleCancelDriveLink}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1]"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] disabled:opacity-50"
                     >
                       <LoaderCircle size={13} className="animate-spin" />
-                      <span>Cancel sign-in</span>
+                      <span>{driveCancelling ? 'Cancelling…' : 'Cancel sign-in'}</span>
                     </button>
                   ) : driveStatus?.linked ? (
                     <>
@@ -1210,7 +1261,7 @@ export const SettingsView = ({
                     </>
                   ) : (
                     <>
-                      {!oauthHasBuiltin && (
+                      {!oauthHasBuiltin && oauthConfigLoaded && (
                         <button
                           type="button"
                           onClick={() => setShowOAuthSetup((v) => !v)}
@@ -1221,9 +1272,9 @@ export const SettingsView = ({
                       )}
                       <button
                         type="button"
-                        disabled={Boolean(driveBusy)}
+                        disabled={Boolean(driveBusy) || (!oauthHasBuiltin && oauthConfigLoaded && !driveStatus?.configuredClientId)}
                         onClick={handleLinkGoogleDrive}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-[#18191a] transition-colors hover:bg-gray-200 disabled:opacity-50"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-[#18191a] transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Link2 size={13} />
                         <span>Link Google Drive</span>
@@ -1233,6 +1284,21 @@ export const SettingsView = ({
                 </div>
               </SettingRow>
 
+              {((driveBusy === 'sync' && driveProgressText) || driveMessage) && (
+                <div className="border-b border-white/[0.06] bg-[#1b1c1d] px-4 py-2.5">
+                  {driveBusy === 'sync' && driveProgressText && (
+                    <p role="status" className="text-xs text-gray-300">
+                      {driveProgressText}
+                    </p>
+                  )}
+                  {driveMessage && (
+                    <p role={driveMessage.isError ? 'alert' : 'status'} className={`text-xs ${driveMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
+                      {driveMessage.text}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {showOAuthSetup && !driveStatus?.linked && (
                 <SettingRow
                   title="Google Desktop OAuth credentials"
@@ -1241,28 +1307,50 @@ export const SettingsView = ({
                 >
                   <div className="flex w-full flex-col gap-2.5">
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <input
-                        type="text"
-                        value={oauthClientId}
-                        onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder="Google Desktop OAuth Client ID"
-                        spellCheck="false"
-                        className={DISCORD_RPC_INPUT_CLASS}
-                      />
-                      <input
-                        type="password"
-                        value={oauthClientSecret}
-                        onChange={(e) => setOauthClientSecret(e.target.value)}
-                        placeholder={oauthHasSecret ? 'Client Secret saved (leave blank to keep)' : 'Client Secret (optional)'}
-                        spellCheck="false"
-                        className={DISCORD_RPC_INPUT_CLASS}
-                      />
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor="oauth-client-id" className="text-[11px] font-medium text-gray-400">
+                          Google Desktop OAuth Client ID
+                        </label>
+                        <input
+                          id="oauth-client-id"
+                          type="text"
+                          value={oauthClientId}
+                          onChange={(e) => setOauthClientId(e.target.value)}
+                          placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                          spellCheck="false"
+                          className={DISCORD_RPC_INPUT_CLASS}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor="oauth-client-secret" className="text-[11px] font-medium text-gray-400">
+                          Client Secret (optional)
+                        </label>
+                        <input
+                          id="oauth-client-secret"
+                          type="password"
+                          value={oauthClientSecret}
+                          onChange={(e) => setOauthClientSecret(e.target.value)}
+                          placeholder={oauthHasSecret ? 'Client Secret saved (leave blank to keep)' : 'Client Secret (optional)'}
+                          spellCheck="false"
+                          className={DISCORD_RPC_INPUT_CLASS}
+                        />
+                      </div>
                     </div>
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {oauthHasSecret && (
+                        <button
+                          type="button"
+                          disabled={Boolean(driveBusy)}
+                          onClick={() => handleSaveOAuthConfig(true)}
+                          className="inline-flex h-8 items-center rounded-lg border border-red-400/20 bg-red-500/10 px-3 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+                        >
+                          Clear secret
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={Boolean(driveBusy)}
-                        onClick={handleSaveOAuthConfig}
+                        onClick={() => handleSaveOAuthConfig(false)}
                         className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
                       >
                         {driveBusy === 'oauth' ? 'Saving…' : 'Save OAuth settings'}
@@ -1317,6 +1405,7 @@ export const SettingsView = ({
                         active:
                           syncSettings.syncGameSaves &&
                           !syncSettings.syncLibrary &&
+                          !syncSettings.syncSteamLua &&
                           !syncSettings.syncAppSettings &&
                           !syncSettings.syncGoldbergGlobal &&
                           !syncSettings.syncGoldbergGameSettings,
@@ -1335,6 +1424,8 @@ export const SettingsView = ({
                         label: 'Library & configs',
                         active:
                           syncSettings.syncLibrary &&
+                          syncSettings.syncSteamLua &&
+                          syncSettings.syncAppSettings &&
                           syncSettings.syncGoldbergGlobal &&
                           syncSettings.syncGoldbergGameSettings &&
                           !syncSettings.syncGameSaves,
@@ -1489,16 +1580,6 @@ export const SettingsView = ({
                 {backupStatus.text}
               </p>
             )}
-            {driveBusy === 'sync' && driveProgressText && (
-              <p role="status" className="mt-2 text-xs text-gray-300">
-                {driveProgressText}
-              </p>
-            )}
-            {driveMessage && (
-              <p role="status" className={`mt-2 text-xs ${driveMessage.isError ? 'text-red-400' : 'text-emerald-400'}`}>
-                {driveMessage.text}
-              </p>
-            )}
           </section>
         </div>
       </div>
@@ -1641,7 +1722,10 @@ export const SettingsView = ({
       <DialogShell
         open={confirmUnlinkDrive}
         onDismiss={() => {
-          if (!driveBusy) setConfirmUnlinkDrive(false);
+          if (!driveBusy) {
+            setConfirmUnlinkDrive(false);
+            setDeleteDriveFolderOnUnlink(false);
+          }
         }}
         labelledBy="unlink-drive-title"
         describedBy="unlink-drive-description"
@@ -1669,7 +1753,10 @@ export const SettingsView = ({
           <button
             type="button"
             disabled={driveBusy === 'unlink'}
-            onClick={() => setConfirmUnlinkDrive(false)}
+            onClick={() => {
+              setConfirmUnlinkDrive(false);
+              setDeleteDriveFolderOnUnlink(false);
+            }}
             className="h-8 rounded-lg px-3 text-xs font-medium text-gray-300 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
           >
             Cancel
@@ -1762,13 +1849,15 @@ export const SettingsView = ({
 
       <SyncConflictDialog
         conflict={settingsSyncConflicts[0] || null}
+        context="sync"
         resolving={resolvingSettingsConflict}
+        resolvingAction={resolvingSettingsAction}
         error={settingsConflictError}
         onResolve={handleResolveSettingsConflict}
         onCancel={() => {
           if (!resolvingSettingsConflict) {
             setSettingsConflictError('');
-            setSettingsSyncConflicts((prev) => prev.slice(1));
+            setSettingsSyncConflicts([]);
           }
         }}
       />

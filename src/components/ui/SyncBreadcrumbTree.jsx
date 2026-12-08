@@ -37,6 +37,7 @@ export const SyncBreadcrumbBar = ({
         <button
           key={preset.label}
           type="button"
+          aria-pressed={Boolean(preset.active)}
           onClick={preset.onClick}
           className={`inline-flex h-6 items-center rounded border px-2 text-[10px] font-medium transition-colors ${
             preset.active
@@ -137,6 +138,7 @@ export const SyncBranchNode = ({
       {children && (
         <div
           aria-disabled={!checked || disabled}
+          ref={bindInert(!checked || disabled)}
           className={`overflow-hidden border transition-opacity duration-200 ${containerBg} ${
             !checked || disabled ? 'pointer-events-none select-none opacity-45' : ''
           }`}

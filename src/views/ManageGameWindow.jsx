@@ -19,8 +19,16 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { loadCustomSteamFolder } from '../lib/preferences';
-import { flushToPersistentStorage, setStorageItem } from '../lib/storage';
-import { scheduleProfileCloudSync } from '../lib/cloudSync';
+import {
+  flushToPersistentStorage,
+  setLocalStorageMirrorOnly,
+  setStorageItem,
+} from '../lib/storage';
+import {
+  flushProfileCloudSync,
+  initCloudProfileAutoSync,
+  scheduleProfileCloudSync,
+} from '../lib/cloudSync';
 import {
   getDirectGame,
   getDirectGamePath,
@@ -124,12 +132,16 @@ export const ManageGameWindow = ({ game }) => {
   const directGame = getDirectGame(game?.appId);
   const [saveStatus, setSaveStatus] = useState(null);
   const [cloudState, setCloudState] = useState(null);
+  const [cloudLoadError, setCloudLoadError] = useState('');
   const [saveLoading, setSaveLoading] = useState(false);
   const [saveActionBusy, setSaveActionBusy] = useState('');
   const [customSaveInput, setCustomSaveInput] = useState('');
   const [saveFeedback, setSaveFeedback] = useState({ type: '', text: '' });
   const [confirmClearSnapshots, setConfirmClearSnapshots] = useState(false);
   const [confirmDeleteCloudData, setConfirmDeleteCloudData] = useState(false);
+  const [confirmSnapshotAction, setConfirmSnapshotAction] = useState('');
+  const saveRefreshSeqRef = useRef(0);
+  const policySaveQueueRef = useRef(Promise.resolve());
   const [gamePolicy, setGamePolicy] = useState({
     syncGame: true,
     syncSaves: true,
@@ -140,38 +152,62 @@ export const ManageGameWindow = ({ game }) => {
 
   const refreshSaveStatus = useCallback(async () => {
     if (!window.__TAURI_INTERNALS__ || !game?.appId) return;
+    const seq = ++saveRefreshSeqRef.current;
     setSaveLoading(true);
+    setCloudLoadError('');
     try {
-      const [status, cloud] = await Promise.all([
+      const [status, cloudRes] = await Promise.all([
         invoke('get_game_save_status', { appId: Number(game.appId) }),
-        invoke('get_game_cloud_state', { appId: Number(game.appId) }).catch(() => null),
+        invoke('get_game_cloud_state', { appId: Number(game.appId) })
+          .then((data) => ({ ok: true, data }))
+          .catch((err) => ({ ok: false, err })),
       ]);
+      if (seq !== saveRefreshSeqRef.current) return;
       setSaveStatus(status);
       setCustomSaveInput(cleanPath(status?.customSavePath || ''));
       if (status?.gamePolicy) setGamePolicy(status.gamePolicy);
-      setCloudState(cloud);
+      if (cloudRes.ok) {
+        setCloudState(cloudRes.data);
+      } else {
+        setCloudLoadError(String(cloudRes.err?.message || cloudRes.err || 'Could not reach Google Drive right now.'));
+      }
     } catch (err) {
+      if (seq !== saveRefreshSeqRef.current) return;
       setSaveFeedback({ type: 'error', text: String(err?.message || err || 'Could not load save status.') });
     } finally {
-      setSaveLoading(false);
+      if (seq === saveRefreshSeqRef.current) {
+        setSaveLoading(false);
+      }
     }
   }, [game?.appId]);
 
-  const updateGamePolicy = async (patch) => {
+  const updateGamePolicy = (patch) => {
     if (!game?.appId) return;
-    const next = { ...gamePolicy, ...patch };
-    setGamePolicy(next);
+    let previous = null;
+    let nextSnapshot = null;
+    setGamePolicy((curr) => {
+      previous = curr;
+      nextSnapshot = { ...curr, ...patch };
+      return nextSnapshot;
+    });
     if (!window.__TAURI_INTERNALS__) return;
-    try {
-      const saved = await invoke('set_game_sync_policy', {
-        appId: Number(game.appId),
-        policy: next,
-      });
-      if (saved) setGamePolicy(saved);
-      scheduleProfileCloudSync();
-    } catch {
-      // Keep local selection on error
-    }
+    policySaveQueueRef.current = policySaveQueueRef.current.then(async () => {
+      if (!nextSnapshot) return;
+      try {
+        const saved = await invoke('set_game_sync_policy', {
+          appId: Number(game.appId),
+          policy: nextSnapshot,
+        });
+        if (saved) setGamePolicy(saved);
+        scheduleProfileCloudSync();
+      } catch (err) {
+        if (previous) setGamePolicy(previous);
+        setSaveFeedback({
+          type: 'error',
+          text: String(err?.message || err || 'Could not save sync policy setting.'),
+        });
+      }
+    });
   };
 
   useEffect(() => {
@@ -213,6 +249,7 @@ export const ManageGameWindow = ({ game }) => {
         appId: Number(game.appId),
         savePath: trimmed || null,
       });
+      setLocalStorageMirrorOnly(`deadstream:save-path:${game.appId}`, trimmed || null);
       setCustomSaveInput(trimmed);
       await refreshSaveStatus();
       setSaveFeedback({ type: 'ok', text: trimmed ? 'Custom save folder saved.' : 'Custom save folder cleared.' });
@@ -267,6 +304,7 @@ export const ManageGameWindow = ({ game }) => {
     setSaveActionBusy(snapshotId);
     setSaveFeedback({ type: '', text: '' });
     try {
+      setConfirmSnapshotAction('');
       const res = await invoke('restore_game_backup_snapshot', {
         appId: Number(game.appId),
         title: game.title || game.name || `App ${game.appId}`,
@@ -337,6 +375,7 @@ export const ManageGameWindow = ({ game }) => {
     setSaveActionBusy(snapshotFileId || 'cloud-down');
     setSaveFeedback({ type: '', text: '' });
     try {
+      setConfirmSnapshotAction('');
       const res = await invoke('download_game_from_drive', {
         appId: Number(game.appId),
         title: game.title || game.name || `App ${game.appId}`,
@@ -361,6 +400,7 @@ export const ManageGameWindow = ({ game }) => {
     setSaveActionBusy(`del:${snapshotId}`);
     setSaveFeedback({ type: '', text: '' });
     try {
+      setConfirmSnapshotAction('');
       await invoke('delete_game_backup_snapshot', {
         appId: Number(game.appId),
         snapshotId,
@@ -395,6 +435,7 @@ export const ManageGameWindow = ({ game }) => {
     setSaveActionBusy(`del-cloud:${fileId}`);
     setSaveFeedback({ type: '', text: '' });
     try {
+      setConfirmSnapshotAction('');
       await invoke('delete_game_cloud_snapshot', { fileId });
       await refreshSaveStatus();
       setSaveFeedback({ type: 'ok', text: 'Deleted snapshot from Google Drive.' });
@@ -612,7 +653,7 @@ export const ManageGameWindow = ({ game }) => {
     }
   };
 
-  const handleSavePaths = () => {
+  const handleSavePaths = async () => {
     if (!game?.appId) return;
     const trimmedFolder = cleanPath(customFolder.trim());
     const trimmedExe = cleanPath(customExe.trim());
@@ -626,9 +667,18 @@ export const ManageGameWindow = ({ game }) => {
         executablePath: trimmedExe,
         title: game.title || game.name,
       });
+      if (window.__TAURI_INTERNALS__) {
+        await flushToPersistentStorage();
+        await invoke('apply_pending_game_save', {
+          appId: Number(game.appId),
+          title: game.title || game.name || `App ${game.appId}`,
+        }).catch(() => null);
+      }
+      scheduleProfileCloudSync();
       setPathFeedback({ text: 'Path settings saved.', isError: false });
       setTimeout(() => setPathFeedback({ text: '', isError: false }), 3000);
       runExeCheck(trimmedFolder, trimmedExe);
+      if (section === 'saves') refreshSaveStatus();
     }
   };
 
@@ -639,6 +689,7 @@ export const ManageGameWindow = ({ game }) => {
     setCustomExe('');
     setDebouncedFolder('');
     setDebouncedExe('');
+    scheduleProfileCloudSync();
     setPathFeedback({ text: 'Paths reset to default Steam library directory.', isError: false });
     setTimeout(() => setPathFeedback({ text: '', isError: false }), 4000);
     runExeCheck('', '');
@@ -1038,6 +1089,7 @@ export const ManageGameWindow = ({ game }) => {
         customTargetFolder,
       });
       setIsGoldbergApplied(false);
+      scheduleProfileCloudSync();
       setGoldbergMessage({
         type: 'success',
         text: msg || 'Goldberg emulator removed and original files restored.',
@@ -1144,9 +1196,20 @@ export const ManageGameWindow = ({ game }) => {
     };
   }, []);
 
+  useEffect(() => {
+    return initCloudProfileAutoSync();
+  }, []);
+
+  const handleCloseWindow = useCallback(async () => {
+    await flushToPersistentStorage();
+    await flushProfileCloudSync();
+    getCurrentWindow().close();
+  }, []);
+
   const saveLaunchOptions = () => {
     try {
       setStorageItem(`deadstream:launch-options:${game.appId}`, launchOptions);
+      scheduleProfileCloudSync();
     } catch {}
   };
 
@@ -1208,7 +1271,7 @@ export const ManageGameWindow = ({ game }) => {
         </button>
         <button
           type="button"
-          onClick={() => getCurrentWindow().close()}
+          onClick={handleCloseWindow}
           aria-label="Close"
           className="flex h-10 w-11 items-center justify-center text-gray-400 transition-colors hover:bg-red-500 hover:text-white"
         >
@@ -2355,30 +2418,74 @@ export const ManageGameWindow = ({ game }) => {
                     saveStatus.snapshots.map((snap, idx) => (
                       <ManageOptionRow
                         key={snap.snapshotId}
-                        title={`${new Date(snap.createdAt * 1000).toLocaleString()} · ${snap.reason}`}
+                        title={`${snap.createdAt ? new Date(snap.createdAt * 1000).toLocaleString() : 'Unknown date'} · ${snap.reason}`}
                         description={`${snap.fileCount} files (${(snap.totalBytes / 1024).toFixed(1)} KB) · ${snap.deviceName}`}
                         last={idx === saveStatus.snapshots.length - 1}
                       >
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={Boolean(saveActionBusy)}
-                            onClick={() => handleRestoreSnapshot(snap.snapshotId)}
-                            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
-                          >
-                            <RefreshCw size={11} />
-                            <span>{saveActionBusy === snap.snapshotId ? 'Restoring…' : 'Restore'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete snapshot"
-                            aria-label="Delete snapshot"
-                            disabled={Boolean(saveActionBusy)}
-                            onClick={() => handleDeleteLocalSnapshot(snap.snapshotId)}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-400/20 bg-red-500/10 text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
-                          >
-                            <Trash2 size={12} />
-                          </button>
+                          {confirmSnapshotAction === `restore:${snap.snapshotId}` ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => setConfirmSnapshotAction('')}
+                                className="inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium text-gray-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => handleRestoreSnapshot(snap.snapshotId)}
+                                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-semibold text-[#18191a] hover:bg-gray-200 disabled:opacity-50"
+                              >
+                                <RefreshCw size={11} />
+                                <span>{saveActionBusy === snap.snapshotId ? 'Restoring…' : 'Confirm restore'}</span>
+                              </button>
+                            </>
+                          ) : confirmSnapshotAction === `del-local:${snap.snapshotId}` ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => setConfirmSnapshotAction('')}
+                                className="inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium text-gray-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => handleDeleteLocalSnapshot(snap.snapshotId)}
+                                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-red-400/30 bg-red-500/20 px-2.5 text-[11px] font-medium text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+                              >
+                                <Trash2 size={11} />
+                                <span>{saveActionBusy === `del:${snap.snapshotId}` ? 'Deleting…' : 'Confirm delete'}</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => setConfirmSnapshotAction(`restore:${snap.snapshotId}`)}
+                                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+                              >
+                                <RefreshCw size={11} />
+                                <span>Restore</span>
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete snapshot"
+                                aria-label="Delete snapshot"
+                                disabled={Boolean(saveActionBusy)}
+                                onClick={() => setConfirmSnapshotAction(`del-local:${snap.snapshotId}`)}
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-400/20 bg-red-500/10 text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </ManageOptionRow>
                     ))
@@ -2388,6 +2495,19 @@ export const ManageGameWindow = ({ game }) => {
                     </div>
                   )}
                 </div>
+
+                {cloudLoadError && !cloudState?.linked && (
+                  <div role="alert" className="mt-5 flex items-center justify-between gap-2 rounded-lg border border-red-400/20 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+                    <span>Google Drive status unavailable: {cloudLoadError}</span>
+                    <button
+                      type="button"
+                      onClick={refreshSaveStatus}
+                      className="rounded border border-red-400/30 px-2 py-0.5 text-[11px] font-medium text-red-100 hover:bg-red-500/20"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
 
                 {cloudState?.linked && (
                   <>
@@ -2427,15 +2547,37 @@ export const ManageGameWindow = ({ game }) => {
                             </button>
                           )
                         )}
-                        <button
-                          type="button"
-                          disabled={Boolean(saveActionBusy) || !cloudState?.remoteMeta}
-                          onClick={() => handleDownloadFromDrive(null)}
-                          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.06] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
-                        >
-                          <Cloud size={12} />
-                          <span>{saveActionBusy === 'cloud-down' ? 'Downloading…' : 'Restore latest'}</span>
-                        </button>
+                        {confirmSnapshotAction === 'cloud-latest' ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={Boolean(saveActionBusy)}
+                              onClick={() => setConfirmSnapshotAction('')}
+                              className="inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium text-gray-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(saveActionBusy)}
+                              onClick={() => handleDownloadFromDrive(null)}
+                              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-white px-2.5 text-[11px] font-semibold text-[#18191a] hover:bg-gray-200 disabled:opacity-50"
+                            >
+                              <Cloud size={12} />
+                              <span>{saveActionBusy === 'cloud-down' ? 'Downloading…' : 'Confirm restore'}</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(saveActionBusy) || !cloudState?.remoteMeta}
+                            onClick={() => setConfirmSnapshotAction('cloud-latest')}
+                            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.06] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Cloud size={12} />
+                            <span>{saveActionBusy === 'cloud-down' ? 'Downloading…' : 'Restore latest'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={Boolean(saveActionBusy)}
@@ -2470,25 +2612,69 @@ export const ManageGameWindow = ({ game }) => {
                           last={idx === cloudState.remoteSnapshots.length - 1}
                         >
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={Boolean(saveActionBusy)}
-                              onClick={() => handleDownloadFromDrive(item.fileId)}
-                              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
-                            >
-                              <Download size={11} />
-                              <span>{saveActionBusy === item.fileId ? 'Restoring…' : 'Restore'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete cloud snapshot"
-                              aria-label="Delete cloud snapshot"
-                              disabled={Boolean(saveActionBusy)}
-                              onClick={() => handleDeleteCloudSnapshot(item.fileId)}
-                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-400/20 bg-red-500/10 text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
-                            >
-                              <Trash2 size={12} />
-                            </button>
+                            {confirmSnapshotAction === `cloud-restore:${item.fileId}` ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => setConfirmSnapshotAction('')}
+                                  className="inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium text-gray-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => handleDownloadFromDrive(item.fileId)}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-semibold text-[#18191a] hover:bg-gray-200 disabled:opacity-50"
+                                >
+                                  <Download size={11} />
+                                  <span>{saveActionBusy === item.fileId ? 'Restoring…' : 'Confirm restore'}</span>
+                                </button>
+                              </>
+                            ) : confirmSnapshotAction === `del-cloud:${item.fileId}` ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => setConfirmSnapshotAction('')}
+                                  className="inline-flex h-7 items-center rounded-md px-2 text-[11px] font-medium text-gray-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => handleDeleteCloudSnapshot(item.fileId)}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-red-400/30 bg-red-500/20 px-2.5 text-[11px] font-medium text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+                                >
+                                  <Trash2 size={11} />
+                                  <span>{saveActionBusy === `del-cloud:${item.fileId}` ? 'Deleting…' : 'Confirm delete'}</span>
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => setConfirmSnapshotAction(`cloud-restore:${item.fileId}`)}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+                                >
+                                  <Download size={11} />
+                                  <span>Restore</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete cloud snapshot"
+                                  aria-label="Delete cloud snapshot"
+                                  disabled={Boolean(saveActionBusy)}
+                                  onClick={() => setConfirmSnapshotAction(`del-cloud:${item.fileId}`)}
+                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-red-400/20 bg-red-500/10 text-red-300 transition-colors hover:bg-red-500/20 disabled:opacity-50"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </ManageOptionRow>
                       ))}
@@ -2498,6 +2684,7 @@ export const ManageGameWindow = ({ game }) => {
 
                 {saveFeedback.text && (
                   <div
+                    role={saveFeedback.type === 'error' ? 'alert' : 'status'}
                     className={`mt-3 flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
                       saveFeedback.type === 'error'
                         ? 'border-red-400/20 bg-red-500/10 text-red-200'
