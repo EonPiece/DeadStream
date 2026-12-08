@@ -3,12 +3,21 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
 
+mod backup_sync;
 mod discord_rpc;
+mod drive_sync;
 mod game_bypasses;
 mod game_runtime;
 mod installer;
@@ -18,7 +27,48 @@ mod updater;
 
 static STEAM_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static ARTWORK_CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static ALLOW_APP_EXIT: AtomicBool = AtomicBool::new(false);
 const ARTWORK_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
+
+fn show_and_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+static SHUTDOWN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn shutdown_app_services(app_handle: &AppHandle) {
+    if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    app_handle
+        .state::<discord_rpc::DiscordRpcService>()
+        .clear();
+    app_handle
+        .state::<aria2_engine::Aria2Service>()
+        .graceful_shutdown();
+    for (win_label, window) in app_handle.webview_windows() {
+        if win_label != "main" {
+            let _ = window.close();
+        }
+    }
+}
+
+#[tauri::command]
+fn set_close_to_tray(enabled: bool) {
+    CLOSE_TO_TRAY.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn quit_deadstream(app: AppHandle) {
+    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+    shutdown_app_services(&app);
+    app.exit(0);
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +127,8 @@ struct ArtworkCacheMetadata {
 struct SteamSearchGame {
     app_id: u32,
     name: String,
+    header_url: Option<String>,
+    cover_url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -316,7 +368,7 @@ pub(crate) fn is_ignored_steam_app_id(app_id: u32) -> bool {
     app_id == 0 || app_id == SPACEWAR_APP_ID || app_id == STEAMWORKS_REDIST_APP_ID
 }
 
-fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>, BTreeMap<u32, String>) {
+pub(crate) fn lua_app_ids(steam_root: &Path) -> (bool, Vec<u32>, BTreeMap<u32, String>) {
     let config = steam_root.join("config");
     let folders = [config.join("lua"), config.join("stplug-in")];
     let mut folder_found = false;
@@ -382,7 +434,7 @@ pub(crate) fn library_roots(steam_root: &Path) -> Vec<PathBuf> {
     roots
 }
 
-fn collect_library_roots(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn collect_library_roots(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for steam_root in steam_roots {
         for library_root in library_roots(steam_root) {
@@ -392,7 +444,7 @@ fn collect_library_roots(steam_roots: &[PathBuf]) -> Vec<PathBuf> {
     roots
 }
 
-fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>, BTreeMap<u32, String>) {
+pub(crate) fn manifest_app_ids(roots: &[PathBuf]) -> (Vec<u32>, Vec<u32>, BTreeMap<u32, String>) {
     let mut app_ids = BTreeSet::new();
     let mut installed_app_ids = BTreeSet::new();
     let mut manifest_names = BTreeMap::new();
@@ -1295,24 +1347,42 @@ async fn cache_artwork_image(
     };
 
     let cache_dir = artwork_cache_dir(&app)?;
-    fs::create_dir_all(&cache_dir)
-        .map_err(|error| format!("Could not create the artwork cache: {error}"))?;
 
     if let Some(file_path) = local_file {
-        if file_path.is_file() {
+        let source_url_clone = source_url.clone();
+        let cache_dir_clone = cache_dir.clone();
+        let kind_clone = kind.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let meta = fs::symlink_metadata(&file_path)
+                .map_err(|e| format!("Artwork file could not be accessed: {e}"))?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err("Local artwork path must be a regular image file.".to_owned());
+            }
+            if meta.len() == 0 || meta.len() > 20 * 1024 * 1024 {
+                return Err("Artwork image is larger than the cache limit.".to_owned());
+            }
             let ext = file_path
                 .extension()
                 .and_then(|s| s.to_str())
-                .unwrap_or("jpg")
-                .to_ascii_lowercase();
-            let source_hash = artwork_source_hash(&source_url);
-            let cache_stem = format!("{app_id}-{kind}-{source_hash}");
-            let target_path = cache_dir.join(format!("{cache_stem}.{ext}"));
+                .map(|s| s.to_ascii_lowercase())
+                .filter(|s| matches!(s.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp" | "ico"))
+                .ok_or_else(|| "Only image files can be cached as artwork.".to_owned())?;
+            fs::create_dir_all(&cache_dir_clone)
+                .map_err(|error| format!("Could not create the artwork cache: {error}"))?;
+            let source_hash = artwork_source_hash(&source_url_clone);
+            let cache_stem = format!("{app_id}-{kind_clone}-{source_hash}");
+            let target_path = cache_dir_clone.join(format!("{cache_stem}.{ext}"));
+            let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+                .lock()
+                .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
             if !target_path.is_file() {
-                let _ = fs::copy(&file_path, &target_path);
+                fs::copy(&file_path, &target_path)
+                    .map_err(|error| format!("Could not copy local artwork file: {error}"))?;
             }
-            return Ok(target_path.to_string_lossy().into_owned());
-        }
+            Ok(target_path.to_string_lossy().into_owned())
+        })
+        .await
+        .map_err(|e| format!("Artwork caching task failed: {e}"))?;
     }
 
     let source = reqwest::Url::parse(&source_url)
@@ -1343,13 +1413,7 @@ async fn cache_artwork_image(
         }
     }
 
-    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .user_agent("DeadStream/0.1")
-            .build()
-            .expect("valid Steam HTTP client configuration")
-    });
+    let client = steam_http_client();
     let response = client
         .get(source)
         .send()
@@ -1390,40 +1454,50 @@ async fn cache_artwork_image(
         cached_at: now,
         content_type,
     };
-    let _write_guard = ARTWORK_CACHE_WRITE_LOCK
-        .lock()
-        .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
-    fs::write(&temp_path, &image_bytes)
-        .map_err(|error| format!("Could not write artwork cache: {error}"))?;
-    for old_extension in ["jpg", "png", "webp", "avif"] {
-        let old_path = cache_dir.join(format!("{cache_stem}.{old_extension}"));
-        if old_path != image_path && old_path.is_file() {
-            let _ = fs::remove_file(old_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        fs::create_dir_all(&cache_dir)
+            .map_err(|error| format!("Could not create the artwork cache: {error}"))?;
+        let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+            .lock()
+            .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
+        fs::write(&temp_path, &image_bytes)
+            .map_err(|error| format!("Could not write artwork cache: {error}"))?;
+        for old_extension in ["jpg", "png", "webp", "avif"] {
+            let old_path = cache_dir.join(format!("{cache_stem}.{old_extension}"));
+            if old_path != image_path && old_path.is_file() {
+                let _ = fs::remove_file(old_path);
+            }
         }
-    }
-    if image_path.is_file() {
-        let _ = fs::remove_file(&image_path);
-    }
-    fs::rename(&temp_path, &image_path)
-        .map_err(|error| format!("Could not finalize artwork cache: {error}"))?;
-    let metadata_json = serde_json::to_vec(&metadata)
-        .map_err(|error| format!("Could not encode artwork cache metadata: {error}"))?;
-    fs::write(&metadata_path, metadata_json)
-        .map_err(|error| format!("Could not save artwork cache metadata: {error}"))?;
+        if image_path.is_file() {
+            let _ = fs::remove_file(&image_path);
+        }
+        fs::rename(&temp_path, &image_path)
+            .map_err(|error| format!("Could not finalize artwork cache: {error}"))?;
+        let metadata_json = serde_json::to_vec(&metadata)
+            .map_err(|error| format!("Could not encode artwork cache metadata: {error}"))?;
+        fs::write(&metadata_path, metadata_json)
+            .map_err(|error| format!("Could not save artwork cache metadata: {error}"))?;
 
-    Ok(image_path.to_string_lossy().into_owned())
+        Ok(image_path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("Artwork cache write task failed: {e}"))?
 }
 
 #[tauri::command]
-fn remove_artwork_cache_for_game(app: AppHandle, app_id: u32) -> Result<usize, String> {
+async fn remove_artwork_cache_for_game(app: AppHandle, app_id: u32) -> Result<usize, String> {
     if app_id == 0 {
         return Err("A valid Steam App ID is required.".to_owned());
     }
     let cache_dir = artwork_cache_dir(&app)?;
-    let _write_guard = ARTWORK_CACHE_WRITE_LOCK
-        .lock()
-        .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
-    remove_cached_artwork_files(&cache_dir, app_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write_guard = ARTWORK_CACHE_WRITE_LOCK
+            .lock()
+            .map_err(|error| format!("Artwork cache lock failed: {error}"))?;
+        remove_cached_artwork_files(&cache_dir, app_id)
+    })
+    .await
+    .map_err(|e| format!("Artwork removal task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1457,13 +1531,7 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
     }
     let query = query.chars().take(100).collect::<String>();
 
-    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .user_agent("DeadStream/0.1")
-            .build()
-            .expect("valid Steam HTTP client configuration")
-    });
+    let client = steam_http_client();
     let response = client
         .get("https://store.steampowered.com/api/storesearch/")
         .query(&[
@@ -1481,7 +1549,7 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
         .map_err(|error| format!("Steam returned invalid search data: {error}"))?;
 
     let mut seen = BTreeSet::new();
-    let results = payload["items"]
+    let mut results: Vec<SteamSearchGame> = payload["items"]
         .as_array()
         .into_iter()
         .flatten()
@@ -1497,10 +1565,23 @@ async fn search_steam_games(query: String) -> Result<Vec<SteamSearchGame>, Strin
             Some(SteamSearchGame {
                 app_id,
                 name: name.chars().take(120).collect(),
+                header_url: None,
+                cover_url: None,
             })
         })
         .take(40)
         .collect();
+
+    if !results.is_empty() {
+        let app_ids: Vec<u32> = results.iter().map(|g| g.app_id).collect();
+        let browse_map = fetch_store_browse_artwork_map(&app_ids).await;
+        for game in &mut results {
+            if let Some((_, header_url, cover_url)) = browse_map.get(&game.app_id) {
+                game.header_url = header_url.clone();
+                game.cover_url = cover_url.clone();
+            }
+        }
+    }
 
     Ok(results)
 }
@@ -1522,13 +1603,7 @@ async fn resolve_steam_app_titles(
         return Ok(HashMap::new());
     }
 
-    let client = STEAM_HTTP_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            .build()
-            .expect("valid Steam HTTP client configuration")
-    });
+    let client = steam_http_client();
 
     let mut results = HashMap::new();
 
@@ -1587,7 +1662,7 @@ async fn resolve_steam_app_titles(
     Ok(results)
 }
 
-fn clean_path_str(path: &Path) -> String {
+pub(crate) fn clean_path_str(path: &Path) -> String {
     let s = path.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(r"\\?\") {
         stripped.to_owned()
@@ -1994,8 +2069,21 @@ async fn remove_steam_game(
                         ));
                     }
                 } else if p.is_file() {
-                    if aria2_engine::force_remove_file(&p)? {
-                        custom_removed += 1;
+                    let is_symlink = fs::symlink_metadata(&p)
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(true);
+                    let safe_parent = p
+                        .parent()
+                        .is_some_and(|parent| aria2_engine::is_safe_to_remove_directory(parent, &app_handle));
+                    if !is_symlink && safe_parent {
+                        if aria2_engine::force_remove_file(&p)? {
+                            custom_removed += 1;
+                        }
+                    } else {
+                        return Err(format!(
+                            "Refusing to remove unsafe file path: {}",
+                            p.display()
+                        ));
                     }
                 }
             }
@@ -2560,7 +2648,9 @@ async fn check_better_steam_tools_status(
 async fn clear_steam_download_cache(
     steam_folder: Option<String>,
 ) -> Result<installer::ClearSteamDownloadCacheReceipt, String> {
-    installer::clear_steam_download_cache_impl(steam_folder)
+    tauri::async_runtime::spawn_blocking(move || installer::clear_steam_download_cache_impl(steam_folder))
+        .await
+        .map_err(|e| format!("Clear Steam download cache task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2920,6 +3010,63 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
         .manage(discord_rpc::DiscordRpcService::default())
+        .setup(|app| {
+            let handle = app.handle();
+            if let Ok(stored) = storage::load_all_storage_sync(handle) {
+                let enabled = stored
+                    .get("deadstream:close-to-tray")
+                    .map(|s| s != "false")
+                    .unwrap_or(true);
+                CLOSE_TO_TRAY.store(enabled, Ordering::SeqCst);
+            }
+
+            let show_item = MenuItem::with_id(handle, "tray_show", "Open DeadStream", true, None::<&str>)?;
+            let sync_item = MenuItem::with_id(handle, "tray_sync", "Sync with Google Drive", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(handle)?;
+            let quit_item = MenuItem::with_id(handle, "tray_quit", "Quit DeadStream", true, None::<&str>)?;
+            let menu = Menu::with_items(handle, &[&show_item, &sync_item, &sep, &quit_item])?;
+
+            let mut builder = TrayIconBuilder::with_id("deadstream-tray")
+                .tooltip("DeadStream")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app_handle, event| match event.id().as_ref() {
+                    "tray_show" => show_and_focus_main_window(app_handle),
+                    "tray_sync" => {
+                        let sync_handle = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = drive_sync::sync_all_with_drive(sync_handle).await;
+                        });
+                    }
+                    "tray_quit" => {
+                        ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+                        shutdown_app_services(app_handle);
+                        app_handle.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } | TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        }
+                    ) {
+                        show_and_focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+            builder.build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             scan_steam_library,
             resolve_steam_app_titles,
@@ -3016,6 +3163,42 @@ pub fn run() {
             clear_discord_rpc,
             get_discord_rpc_status,
             resolve_discord_game_logo,
+            backup_sync::get_sync_settings,
+            backup_sync::set_sync_settings,
+            backup_sync::get_game_sync_policy,
+            backup_sync::set_game_sync_policy,
+            backup_sync::pick_export_backup_zip,
+            backup_sync::pick_restore_backup_zip,
+            backup_sync::pick_custom_save_folder,
+            backup_sync::export_full_backup_zip,
+            backup_sync::inspect_backup_zip,
+            backup_sync::restore_full_backup_zip,
+            backup_sync::get_game_save_status,
+            backup_sync::create_game_backup_snapshot,
+            backup_sync::restore_game_backup_snapshot,
+            backup_sync::apply_pending_game_save,
+            backup_sync::set_game_custom_save_path,
+            backup_sync::delete_game_backup_snapshot,
+            backup_sync::clear_game_backup_snapshots,
+            drive_sync::get_drive_oauth_config,
+            drive_sync::set_drive_oauth_config,
+            drive_sync::get_google_drive_status,
+            drive_sync::link_google_drive,
+            drive_sync::cancel_google_drive_link,
+            drive_sync::unlink_google_drive,
+            drive_sync::check_game_cloud_sync_before_launch,
+            drive_sync::resolve_game_launch_conflict,
+            drive_sync::sync_game_on_exit,
+            drive_sync::upload_game_to_drive,
+            drive_sync::download_game_from_drive,
+            drive_sync::delete_game_cloud_snapshot,
+            drive_sync::delete_game_cloud_data,
+            drive_sync::get_game_cloud_state,
+            drive_sync::sync_profile_to_drive,
+            drive_sync::sync_all_with_drive,
+            drive_sync::restore_profile_from_drive,
+            set_close_to_tray,
+            quit_deadstream,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadStream");
@@ -3023,29 +3206,21 @@ pub fn run() {
         match event {
             tauri::RunEvent::WindowEvent {
                 label,
-                event: tauri::WindowEvent::CloseRequested { .. },
+                event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } if label == "main" => {
-                app_handle
-                    .state::<discord_rpc::DiscordRpcService>()
-                    .clear();
-                app_handle
-                    .state::<aria2_engine::Aria2Service>()
-                    .graceful_shutdown();
-                for (win_label, window) in app_handle.webview_windows() {
-                    if win_label != "main" {
-                        let _ = window.close();
+                if !ALLOW_APP_EXIT.load(Ordering::SeqCst) && CLOSE_TO_TRAY.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.hide();
                     }
+                } else {
+                    shutdown_app_services(app_handle);
+                    app_handle.exit(0);
                 }
-                app_handle.exit(0);
             }
             tauri::RunEvent::Exit => {
-                app_handle
-                    .state::<discord_rpc::DiscordRpcService>()
-                    .clear();
-                app_handle
-                    .state::<aria2_engine::Aria2Service>()
-                    .graceful_shutdown();
+                shutdown_app_services(app_handle);
             }
             _ => {}
         }

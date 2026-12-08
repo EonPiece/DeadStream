@@ -6,6 +6,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 static UPDATER_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static UPDATER_DOWNLOAD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn updater_client() -> &'static reqwest::Client {
     UPDATER_HTTP_CLIENT.get_or_init(|| {
@@ -16,6 +17,31 @@ fn updater_client() -> &'static reqwest::Client {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
+}
+
+fn updater_download_client() -> &'static reqwest::Client {
+    UPDATER_DOWNLOAD_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(600))
+            .user_agent("DeadStream-Client/1.0 (Windows NT 10.0; Win64; x64)")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+fn is_allowed_update_url(url: &reqwest::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    host == "github.com"
+        || host.ends_with(".github.com")
+        || host == "githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -231,21 +257,19 @@ pub async fn download_and_apply_update(
     download_url: String,
     version: String,
 ) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .user_agent("DeadStream-Client/1.0 (Windows NT 10.0; Win64; x64)")
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let client = updater_download_client();
 
     let parsed_url = reqwest::Url::parse(&download_url)
         .map_err(|e| format!("Invalid download URL: {e}"))?;
-    if parsed_url.scheme() != "https" {
-        return Err("Insecure update URL protocol. HTTPS required.".to_string());
+    if !is_allowed_update_url(&parsed_url) {
+        return Err("Update URL host is not trusted. Only official GitHub release URLs over HTTPS are permitted.".to_string());
     }
 
+    let is_msi = parsed_url.path().to_ascii_lowercase().ends_with(".msi");
     let temp_dir = std::env::temp_dir();
     let clean_version = version.replace(|c: char| !c.is_alphanumeric() && c != '.', "_");
-    let target_filename = format!("deadstream_update_{clean_version}.exe");
+    let ext = if is_msi { "msi" } else { "exe" };
+    let target_filename = format!("deadstream_update_{clean_version}_{}.{ext}", std::process::id());
     let dest_path = temp_dir.join(&target_filename);
 
     let req = client
@@ -257,6 +281,10 @@ pub async fn download_and_apply_update(
         .await
         .map_err(|e| format!("Failed to initiate download: {e}"))?;
 
+    if !is_allowed_update_url(response.url()) {
+        return Err("Update download redirected to an untrusted host.".to_string());
+    }
+
     if !response.status().is_success() {
         return Err(format!("Download failed with HTTP {}", response.status()));
     }
@@ -264,63 +292,104 @@ pub async fn download_and_apply_update(
     let total_bytes = response.content_length().unwrap_or(0);
     let mut downloaded_bytes: u64 = 0;
 
-    let mut dest_file = fs::File::create(&dest_path)
-        .map_err(|e| format!("Failed to create update file at {}: {e}", dest_path.display()))?;
+    let (chunk_tx, chunk_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
+    let writer_path = dest_path.clone();
+    let writer_handle = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        use std::io::{BufWriter, Write};
+        let file = fs::File::create(&writer_path)
+            .map_err(|e| format!("Failed to create update file at {}: {e}", writer_path.display()))?;
+        let mut writer = BufWriter::new(file);
+        while let Ok(bytes) = chunk_rx.recv() {
+            writer
+                .write_all(&bytes)
+                .map_err(|e| format!("Failed to write update chunk: {e}"))?;
+        }
+        writer
+            .flush()
+            .map_err(|e| format!("Failed to flush update file: {e}"))?;
+        Ok(())
+    });
 
     let mut last_progress_emit = std::time::Instant::now();
+    let mut stream_err: Option<String> = None;
 
-    while let Some(chunk) = response
-        .chunk()
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
+                if chunk_tx.send(chunk.to_vec()).is_err() {
+                    stream_err = Some("Failed writing update file to disk.".to_string());
+                    break;
+                }
+                if last_progress_emit.elapsed().as_millis() >= 80 || downloaded_bytes == total_bytes {
+                    last_progress_emit = std::time::Instant::now();
+                    let percent = if total_bytes > 0 {
+                        (downloaded_bytes as f32 / total_bytes as f32) * 100.0
+                    } else {
+                        0.0
+                    };
+                    let _ = app.emit(
+                        "updater-progress",
+                        DownloadProgressPayload {
+                            downloaded_bytes,
+                            total_bytes,
+                            percent,
+                            status: "downloading".to_string(),
+                        },
+                    );
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                stream_err = Some(format!("Error streaming update chunk: {e}"));
+                break;
+            }
+        }
+    }
+
+    drop(chunk_tx);
+    let write_res = writer_handle
         .await
-        .map_err(|e| format!("Error streaming update chunk: {e}"))?
-    {
-        use std::io::Write;
-        dest_file
-            .write_all(&chunk)
-            .map_err(|e| format!("Failed to write chunk: {e}"))?;
-
-        downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
-
-        if last_progress_emit.elapsed().as_millis() >= 80 || downloaded_bytes == total_bytes {
-            last_progress_emit = std::time::Instant::now();
-            let percent = if total_bytes > 0 {
-                (downloaded_bytes as f32 / total_bytes as f32) * 100.0
-            } else {
-                0.0
-            };
-
-            let _ = app.emit(
-                "updater-progress",
-                DownloadProgressPayload {
-                    downloaded_bytes,
-                    total_bytes,
-                    percent,
-                    status: "downloading".to_string(),
-                },
-            );
-        }
-    }
-
-    use std::io::Write;
-    let _ = dest_file.flush();
-    drop(dest_file);
-
-    let metadata = fs::metadata(&dest_path)
-        .map_err(|e| format!("Failed to verify downloaded installer: {e}"))?;
-    if metadata.len() < 1_000_000 {
+        .map_err(|e| format!("Update writer task failed: {e}"))?;
+    if let Some(err) = stream_err {
         let _ = fs::remove_file(&dest_path);
-        return Err("Downloaded update file is corrupt or too small".to_string());
+        return Err(err);
+    }
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&dest_path);
+        return Err(err);
     }
 
-    // Verify it is a valid Windows executable (PE header starting with MZ)
-    let mut header = [0u8; 2];
-    use std::io::Read;
-    if let Ok(mut f) = fs::File::open(&dest_path) {
-        if f.read_exact(&mut header).is_err() || &header != b"MZ" {
-            let _ = fs::remove_file(&dest_path);
-            return Err("Downloaded update file is not a valid Windows installer".to_string());
+    let verify_path = dest_path.clone();
+    let app_for_flush = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let metadata = fs::metadata(&verify_path)
+            .map_err(|e| format!("Failed to verify downloaded installer: {e}"))?;
+        if metadata.len() < 1_000_000 {
+            let _ = fs::remove_file(&verify_path);
+            return Err("Downloaded update file is corrupt or too small".to_string());
         }
-    }
+
+        if !is_msi {
+            use std::io::Read;
+            let mut header = [0u8; 2];
+            let mut f = fs::File::open(&verify_path).map_err(|e| {
+                let _ = fs::remove_file(&verify_path);
+                format!("Failed to open downloaded installer for verification: {e}")
+            })?;
+            if f.read_exact(&mut header).is_err() || &header != b"MZ" {
+                let _ = fs::remove_file(&verify_path);
+                return Err("Downloaded update file is not a valid Windows installer".to_string());
+            }
+        }
+
+        if let Ok(storage_data) = crate::storage::load_all_storage_sync(&app_for_flush) {
+            let _ = crate::storage::save_all_storage_sync(&app_for_flush, storage_data);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Update verification task failed: {e}"))??;
 
     let _ = app.emit(
         "updater-progress",
@@ -332,23 +401,19 @@ pub async fn download_and_apply_update(
         },
     );
 
-    // Flush persistent storage so user state is completely up-to-date before updating
-    if let Ok(storage_data) = crate::storage::load_all_storage_sync(&app) {
-        let _ = crate::storage::save_all_storage_sync(&app, storage_data);
-    }
-
-    // Launch update installer and exit app cleanly.
-    // The installer is a native GUI executable, so it runs without any command prompt window.
-    // /UPDATE: Performs non-destructive update, preserving user data and existing shortcuts.
-    // /P: Passive mode (clean progress dialog, automatically closes on completion).
-    // /R: Automatically relaunches the updated DeadStream executable once installation completes.
-    // /ARGS "": Ensures the relaunched app receives clean empty launch arguments.
     #[cfg(windows)]
     {
-        std::process::Command::new(&dest_path)
-            .args(["/UPDATE", "/P", "/R", "/ARGS", ""])
-            .spawn()
-            .map_err(|e| format!("Failed to spawn updater process: {e}"))?;
+        if is_msi {
+            std::process::Command::new("msiexec")
+                .args(["/i", &dest_path.to_string_lossy(), "/passive"])
+                .spawn()
+                .map_err(|e| format!("Failed to spawn MSI updater process: {e}"))?;
+        } else {
+            std::process::Command::new(&dest_path)
+                .args(["/UPDATE", "/P", "/R", "/ARGS", ""])
+                .spawn()
+                .map_err(|e| format!("Failed to spawn updater process: {e}"))?;
+        }
 
         app.exit(0);
         Ok(())

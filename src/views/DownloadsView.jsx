@@ -173,6 +173,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const pendingOverridesRef = useRef(new Map());
   const consecutiveEmptyCountRef = useRef(0);
   const isFetchingDownloadsRef = useRef(false);
+  const downloadsCountRef = useRef(0);
+  downloadsCountRef.current = downloads.length;
 
   const promptDeleteDownload = (item) => {
     if (!item) return;
@@ -198,7 +200,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       setDirectGames(currentDirect);
 
       if (Array.isArray(list)) {
-        if (list.length === 0 && downloads.length > 0) {
+        if (list.length === 0 && downloadsCountRef.current > 0) {
           // If downloads were active and list suddenly returns empty without user cancellation,
           // require two consecutive empty polls before dropping downloads to avoid transient RPC query blips
           consecutiveEmptyCountRef.current += 1;
@@ -275,7 +277,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
     } finally {
       isFetchingDownloadsRef.current = false;
     }
-  }, [downloads.length]);
+  }, []);
 
   // Poll when active
   useEffect(() => {
@@ -426,14 +428,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const handleCancelOrRemove = async (item, deleteFiles = true) => {
     const gid = item.gid;
     const gidStr = String(gid);
-    setActionPending((prev) => new Map(prev).set(gidStr, 'canceling'));
-    pendingOverridesRef.current.set(gidStr, { status: 'removed' });
+    const overrideGids = [gidStr];
     if (Array.isArray(item.followedBy)) {
-      item.followedBy.forEach((f) => pendingOverridesRef.current.set(String(f), { status: 'removed' }));
+      item.followedBy.forEach((f) => overrideGids.push(String(f)));
     }
     if (item.following) {
-      pendingOverridesRef.current.set(String(item.following), { status: 'removed' });
+      overrideGids.push(String(item.following));
     }
+
+    setActionPending((prev) => new Map(prev).set(gidStr, 'canceling'));
+    overrideGids.forEach((id) => pendingOverridesRef.current.set(id, { status: 'removed' }));
 
     setDownloads((prev) =>
       prev.filter(
@@ -444,13 +448,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       )
     );
 
-    // Collect matching directGames metadata and purge all matching entries before/alongside backend cancel
+    let matches = [];
     let matchedDirect = null;
     try {
       const normalizeDir = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase().trim();
       const itemDirNorm = normalizeDir(item.dir);
       const games = getDirectGames();
-      const matches = games.filter((g) => {
+      matches = games.filter((g) => {
         if (item.appId && Number(g.appId) === Number(item.appId)) return true;
         if (g.gid && String(g.gid) === gidStr) return true;
         if (g.gid && item.following && String(g.gid) === String(item.following)) return true;
@@ -459,13 +463,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         return false;
       });
       matchedDirect = matches[0] || null;
-      for (const m of matches) {
-        if (m?.appId) {
-          removeDirectGame(m.appId);
-        }
-      }
     } catch (e) {
-      console.warn('Failed to clean directGames entry:', e);
+      console.warn('Failed to match directGames entry:', e);
     }
 
     try {
@@ -473,6 +472,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         extraDir: matchedDirect?.installPath || item.dir || null,
         downloadUrl: matchedDirect?.downloadUrl || item.downloadUrl || null,
       });
+      for (const m of matches) {
+        if (m?.appId) {
+          removeDirectGame(m.appId);
+        }
+      }
       if (!item.isDirectSync) {
         await aria2Engine.removeResult(gidStr);
       }
@@ -481,7 +485,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       console.error('Failed to cancel or remove download:', err);
       await fetchDownloads();
     } finally {
-      pendingOverridesRef.current.delete(gidStr);
+      overrideGids.forEach((id) => pendingOverridesRef.current.delete(id));
       setActionPending((prev) => {
         const next = new Map(prev);
         next.delete(gidStr);
@@ -496,15 +500,6 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       await fetchDownloads();
     } catch (err) {
       console.warn('Failed to pause all downloads:', err);
-    }
-  };
-
-  const handleResumeAll = async () => {
-    try {
-      await aria2Engine.resumeAll();
-      await fetchDownloads();
-    } catch (err) {
-      console.warn('Failed to resume all downloads:', err);
     }
   };
 
@@ -546,7 +541,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
   const { activeItem, queuedItems, completedItems, visibleDownloadsCount } = useMemo(() => {
     // 1. Filter out parent metadata tasks that spawned a child download,
     // and finished 0-byte or metadata placeholder downloads that are not real completed games
-    const visibleDownloads = downloads.filter((d) => {
+    const visibleDownloads = downloads.reduce((acc, item) => {
+      let d = item;
       // If this task spawned a followed child task, only hide the parent if the child download is ACTUALLY present in the list;
       // never hide prematurely or the entire download page will vanish!
       const hasFollowedBy = Array.isArray(d.followedBy) && d.followedBy.length > 0;
@@ -555,10 +551,10 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
           d.followedBy.map(String).includes(String(c.gid))
         );
         if (childExists) {
-          return false;
+          return acc;
         }
-        // If child doesn't exist yet, keep parent alive so the download page doesn't vanish
-        return true;
+        acc.push(d);
+        return acc;
       }
 
       // Detect if an HTTP direct download completed with an error HTML page or tiny invalid response
@@ -566,9 +562,12 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         const total = Number(d.totalLength || 0);
         const filePath = d.files?.[0]?.path ? d.files[0].path.toLowerCase() : '';
         if (total < 10 * 1024 * 1024 && (filePath.endsWith('/error') || filePath.endsWith('\\error') || filePath.endsWith('.html') || filePath.endsWith('.htm') || total < 100 * 1024)) {
-          d.status = 'error';
-          d.errorCode = d.errorCode || '28';
-          d.errorMessage = d.errorMessage || 'Mirror link expired or blocked (Referrer required). Try another mirror or torrent.';
+          d = {
+            ...d,
+            status: 'error',
+            errorCode: d.errorCode || '28',
+            errorMessage: d.errorMessage || 'Mirror link expired or blocked (Referrer required). Try another mirror or torrent.',
+          };
         }
       }
 
@@ -576,15 +575,16 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         const total = Number(d.totalLength || 0);
         const completed = Number(d.completedLength || 0);
         if (total === 0 || completed === 0) {
-          return false;
+          return acc;
         }
         const name = d.bittorrent?.info?.name || '';
         if (name.includes('[METADATA]') || name.includes('[MEMORY]') || isJunkName(name)) {
-          if (total < 50 * 1024 * 1024) return false;
+          if (total < 50 * 1024 * 1024) return acc;
         }
       }
-      return true;
-    });
+      acc.push(d);
+      return acc;
+    }, []);
 
     // 2. Prevent duplicate entries: Deduplicate by GID
     const uniqueDownloads = [];
@@ -663,18 +663,6 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
 
             {/* Quick Action Toolbar */}
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              {downloads.some((d) => d.status === 'paused' || d.status === 'waiting') && (
-                <button
-                  type="button"
-                  onClick={handleResumeAll}
-                  className="h-8 px-3 rounded-lg bg-white text-black hover:bg-gray-200 flex items-center gap-1.5 text-xs font-normal transition-all active:scale-95 shadow-sm"
-                  title="Resume all downloads"
-                >
-                  <Play size={13} fill="currentColor" />
-                  <span>Resume All</span>
-                </button>
-              )}
-
               {completedItems.length > 0 && (
                 <button
                   type="button"
@@ -1216,6 +1204,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                     {completedItems.map((item) => {
                       const name = getDownloadName(item, directGames);
                       const total = Number(item.totalLength || 0);
+                      const isItemPending = Boolean(actionPending.get(String(item.gid)));
 
                       return (
                         <div
@@ -1252,7 +1241,8 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                             <button
                               type="button"
                               onClick={() => promptDeleteDownload(item)}
-                              className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors"
+                              disabled={isItemPending}
+                              className="h-8 w-8 rounded-lg border border-white/10 text-gray-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/10 flex items-center justify-center transition-colors disabled:opacity-40"
                               title="Delete download"
                             >
                               <Trash2 size={13} />
@@ -1271,7 +1261,7 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
               <Download size={60} strokeWidth={1.25} className="text-gray-500 mb-4" />
               <h3 className="text-lg font-semibold text-white tracking-tight">No active downloads</h3>
               <p className="text-sm text-gray-400 mt-1.5 max-w-sm leading-relaxed">
-                Games you download directly or through repacks will appear here.
+                Games you download through the Direct &amp; Repacks option will show up here while downloading.
               </p>
             </div>
           )}

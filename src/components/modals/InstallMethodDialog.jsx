@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Calendar,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
 import { DialogShell } from './DialogShell';
 import { aria2Engine } from '../../lib/aria2';
 import { saveDirectGame } from '../../lib/directGames';
+import { DEFAULT_BACKEND_API_URL } from '../../lib/preferences';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import SteamIcon from '../../assets/steam-icon.svg';
 
@@ -272,6 +273,15 @@ export const InstallMethodDialog = ({
     }
   };
 
+  const sourcesRequestIdRef = useRef(0);
+  const sourcesAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      sourcesAbortRef.current?.abort();
+    };
+  }, []);
+
   const handleOpenOthers = async () => {
     setView('sources');
     await fetchSources(searchQuery || game?.title || '');
@@ -280,13 +290,18 @@ export const InstallMethodDialog = ({
   const fetchSources = async (query) => {
     const q = query.trim();
     if (!q) return;
+    sourcesAbortRef.current?.abort();
+    const controller = new AbortController();
+    sourcesAbortRef.current = controller;
+    const requestId = ++sourcesRequestIdRef.current;
+
     setLoadingSources(true);
     setError('');
     try {
       const baseUrl =
         String(backendApiUrl || '')
           .trim()
-          .replace(/\/$/, '') || 'http://127.0.0.1:3000';
+          .replace(/\/$/, '') || DEFAULT_BACKEND_API_URL;
 
       let results = [];
       let usedSearchEndpoint = false;
@@ -294,7 +309,8 @@ export const InstallMethodDialog = ({
       // 1. Try search endpoint (?title=...)
       try {
         const titleResp = await fetch(
-          `${baseUrl}/api/download?title=${encodeURIComponent(q)}`
+          `${baseUrl}/api/download?title=${encodeURIComponent(q)}`,
+          { signal: controller.signal }
         );
         if (titleResp.ok) {
           const data = await titleResp.json();
@@ -303,7 +319,8 @@ export const InstallMethodDialog = ({
             usedSearchEndpoint = true;
           }
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         // Fall back to source lookups below
       }
 
@@ -311,7 +328,7 @@ export const InstallMethodDialog = ({
       if (!usedSearchEndpoint) {
         const responses = await Promise.all(
           KNOWN_SOURCES.map((sourceId) =>
-            fetch(`${baseUrl}/api/download?source=${sourceId}`)
+            fetch(`${baseUrl}/api/download?source=${sourceId}`, { signal: controller.signal })
               .then((r) => (r.ok ? r.json() : null))
               .catch(() => null)
           )
@@ -332,11 +349,15 @@ export const InstallMethodDialog = ({
         }
       }
 
+      if (controller.signal.aborted || requestId !== sourcesRequestIdRef.current) return;
       setDownloads(results);
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || requestId !== sourcesRequestIdRef.current) return;
       setError(`Failed to retrieve download sources: ${err.message || err}`);
     } finally {
-      setLoadingSources(false);
+      if (requestId === sourcesRequestIdRef.current) {
+        setLoadingSources(false);
+      }
     }
   };
 
@@ -359,7 +380,6 @@ export const InstallMethodDialog = ({
   const mirrorsScrollRef = useScrollFade([view, selectedRelease?.uris]);
 
   const handleSelectRelease = (release) => {
-    setSelectedRelease(release);
     const rawUris = Array.isArray(release.uris) ? release.uris : [];
     const sortedUris = [...rawUris].sort((a, b) => {
       const typeA = getUriType(a);
@@ -367,7 +387,7 @@ export const InstallMethodDialog = ({
       const score = { torrent: 0, direct: 1, locker: 2 };
       return (score[typeA] ?? 2) - (score[typeB] ?? 2);
     });
-    release.uris = sortedUris;
+    setSelectedRelease({ ...release, uris: sortedUris });
     setSelectedUriIndex(0);
     setError('');
     setDestinationFolder((prev) => {

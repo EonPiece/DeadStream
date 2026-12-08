@@ -302,7 +302,12 @@ pub async fn install_game_bypass_impl(
     }
 
     // Stop any lingering game process to ensure DLLs are not locked by Windows
-    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+    let sf_stop = steam_folder.clone();
+    let cf_stop = custom_target_folder.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::game_runtime::stop_game_sync(app_id, sf_stop, cf_stop)
+    })
+    .await;
 
     // Prefer the standard per-file download endpoint (/api/bypass/download?file=...),
     // which issues an uncached 302 redirect directly to GitHub CDN just-in-time as each part starts.
@@ -318,15 +323,21 @@ pub async fn install_game_bypass_impl(
         }));
     }
 
-    let target_folder_path = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
-    };
+    let sf_dir = steam_folder;
+    let cf_dir = custom_target_folder;
+    let target_folder_path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        match cf_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+        {
+            Some(folder) => Ok(normalize_target_folder(&folder)),
+            None => crate::game_runtime::installed_game_directory(app_id, sf_dir),
+        }
+    })
+    .await
+    .map_err(|e| format!("Game directory lookup failed: {e}"))??;
 
     let target_folder_str = target_folder_path.to_string_lossy().into_owned();
     install_game_bypass_files_impl(app, app_id, bypass_info.files, target_folder_str).await
@@ -1747,15 +1758,21 @@ pub async fn install_online_fix_impl(
     let download_url = fix_info.direct_url.unwrap();
     let file_name = sanitize_online_fix_archive_name(fix_info.raw_file_name.as_deref(), &game_title)?;
 
-    let target_folder_path = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
-    };
+    let sf_dir = steam_folder;
+    let cf_dir = custom_target_folder;
+    let target_folder_path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        match cf_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+        {
+            Some(folder) => Ok(normalize_target_folder(&folder)),
+            None => crate::game_runtime::installed_game_directory(app_id, sf_dir),
+        }
+    })
+    .await
+    .map_err(|e| format!("Game directory lookup failed: {e}"))??;
 
     let destination = fs::canonicalize(&target_folder_path).map_err(|e| {
         format!("Could not resolve destination folder '{}': {e}", target_folder_path.display())
@@ -2589,7 +2606,10 @@ pub fn remove_goldberg_bypass_sync(
 
         // Remove any DLLs that were newly created (not backed up)
         for rel in &created_dlls {
-            let p = dir.join(rel);
+            let Some(safe_rel) = parse_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            let p = dir.join(safe_rel);
             if p.is_file() {
                 let _ = fs::remove_file(&p);
             }
@@ -2597,7 +2617,10 @@ pub fn remove_goldberg_bypass_sync(
 
         // Also clean subfolder steam_appid.txt / steam_settings where DLLs were deployed
         for rel in &deployed_paths {
-            let p = dir.join(rel);
+            let Some(safe_rel) = parse_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            let p = dir.join(safe_rel);
             if let Some(parent) = p.parent() {
                 let _ = fs::remove_file(parent.join("steam_appid.txt"));
                 let _ = fs::remove_dir_all(parent.join("steam_settings"));
@@ -2946,29 +2969,37 @@ fn check_local_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
     None
 }
 
+static DRM_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn drm_http_client() -> &'static reqwest::Client {
+    DRM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .user_agent("DeadStream/0.1")
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 pub async fn check_game_drm_impl(
     app_id: u32,
     steam_folder: Option<String>,
     custom_target_folder: Option<String>,
 ) -> Result<DrmCheckResult, String> {
-    let mut detected_drm: Option<String> = None;
-
     // 1. Check local files in the game directory first (fast & offline-capable)
-    let local_root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder).ok();
-    if let Some(dir) = local_root {
-        if dir.is_dir() {
-            detected_drm = check_local_dir_for_drm(&dir, 0);
-        }
-    }
+    let mut detected_drm = tauri::async_runtime::spawn_blocking(move || {
+        let local_root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder).ok();
+        local_root
+            .filter(|dir| dir.is_dir())
+            .and_then(|dir| check_local_dir_for_drm(&dir, 0))
+    })
+    .await
+    .unwrap_or(None);
 
     // 2. Query Steam Store API for drm_notice, ext_user_account_notice, and legal_notice
     if detected_drm.is_none() && app_id != 0 {
         let store_url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l=english");
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap_or_default();
-        if let Ok(res) = client.get(&store_url).send().await {
+        if let Ok(res) = drm_http_client().get(&store_url).send().await {
             if let Ok(json) = res.json::<serde_json::Value>().await {
                 if let Some(app_data) = json.get(&app_id.to_string()).and_then(|v| v.get("data")) {
                     if let Some(notice) = app_data.get("drm_notice").and_then(|v| v.as_str()) {

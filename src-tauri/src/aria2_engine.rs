@@ -309,6 +309,42 @@ impl Aria2Service {
         Ok(connection)
     }
 
+    pub(crate) async fn graceful_shutdown_async(&self) {
+        let taken = self.process.lock().ok().and_then(|mut guard| guard.take());
+        let Some(mut running) = taken else {
+            return;
+        };
+
+        if let Ok(fast_client) = build_rpc_client(Duration::from_millis(800)) {
+            let connection = running.connection.clone();
+            let _ = connection
+                .call_with_client(&fast_client, "aria2.saveSession", vec![], true)
+                .await;
+            if connection
+                .call_with_client(&fast_client, "aria2.forceShutdown", vec![], true)
+                .await
+                .is_err()
+            {
+                let _ = connection
+                    .call_with_client(&fast_client, "aria2.shutdown", vec![], true)
+                    .await;
+            }
+        }
+
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_millis(800) {
+                if let Ok(Some(_)) = running.child.try_wait() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = running.child.kill();
+            let _ = running.child.wait();
+        })
+        .await;
+    }
+
     pub(crate) fn graceful_shutdown(&self) {
         let taken = self.process.lock().ok().and_then(|mut guard| guard.take());
         let Some(mut running) = taken else {
@@ -317,20 +353,23 @@ impl Aria2Service {
 
         if let Ok(fast_client) = build_rpc_client(Duration::from_millis(800)) {
             let connection = running.connection.clone();
-            let _ = tauri::async_runtime::block_on(async {
-                let _ = connection
-                    .call_with_client(&fast_client, "aria2.saveSession", vec![], true)
-                    .await;
-                if connection
-                    .call_with_client(&fast_client, "aria2.forceShutdown", vec![], true)
-                    .await
-                    .is_err()
-                {
+            let _ = std::thread::spawn(move || {
+                let _ = tauri::async_runtime::block_on(async {
                     let _ = connection
-                        .call_with_client(&fast_client, "aria2.shutdown", vec![], true)
+                        .call_with_client(&fast_client, "aria2.saveSession", vec![], true)
                         .await;
-                }
-            });
+                    if connection
+                        .call_with_client(&fast_client, "aria2.forceShutdown", vec![], true)
+                        .await
+                        .is_err()
+                    {
+                        let _ = connection
+                            .call_with_client(&fast_client, "aria2.shutdown", vec![], true)
+                            .await;
+                    }
+                });
+            })
+            .join();
         }
 
         let start = std::time::Instant::now();
@@ -1743,7 +1782,6 @@ pub(crate) async fn purge_matching_downloads(
                     // May already be stopped; ignore unless transport failure
                 }
             }
-            thread::sleep(Duration::from_millis(120));
             for target_gid in &target_gids {
                 let _ = connection.call("aria2.removeDownloadResult", vec![json!(target_gid)]).await;
             }
@@ -1753,7 +1791,13 @@ pub(crate) async fn purge_matching_downloads(
         }
     }
 
-    // Always scrub matching tasks from aria2.session on disk so deleted downloads never resurrect
+    if rpc_failed {
+        if let Some(ref conn) = conn_opt {
+            service.restart_if_matches(conn);
+        }
+    }
+
+    let app_clone = app.clone();
     let session_file = aria2_app_data_dir(app).join("aria2.session");
     let filter = SessionFilter {
         gids: target_gids.iter().map(|g| g.to_ascii_lowercase()).collect(),
@@ -1761,40 +1805,41 @@ pub(crate) async fn purge_matching_downloads(
         uris: target_uris,
         dirs: target_dir_keys,
     };
-    remove_from_session_file(&session_file, &filter);
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        remove_from_session_file(&session_file, &filter);
 
-    if should_delete_files {
-        // If aria2c RPC was unreachable while active files needed deletion, reset hung aria2c so file handles close
-        if rpc_failed {
-            if let Some(ref conn) = conn_opt {
-                service.restart_if_matches(conn);
+        if should_delete_files {
+            if rpc_failed {
+                thread::sleep(Duration::from_millis(100));
             }
-        }
-        thread::sleep(Duration::from_millis(100));
 
-        let mut failures = Vec::new();
-        for f in &files_to_delete {
-            if let Err(err) = force_remove_file(f) {
-                failures.push(err);
-            }
-        }
-
-        for dir in &dirs_to_delete {
-            for hash in &target_btihs {
-                let torrent_meta = dir.join(format!("{hash}.torrent"));
-                let _ = force_remove_file(&torrent_meta);
-            }
-            if dir.exists() && is_safe_to_remove_directory(dir, app) {
-                if let Err(err) = force_remove_dir_all(dir) {
+            let mut failures = Vec::new();
+            for f in &files_to_delete {
+                if let Err(err) = force_remove_file(f) {
                     failures.push(err);
                 }
             }
-        }
 
-        if !failures.is_empty() {
-            return Err(format!("Could not remove all download files: {}", failures.join("; ")));
+            for dir in &dirs_to_delete {
+                for hash in &target_btihs {
+                    let torrent_meta = dir.join(format!("{hash}.torrent"));
+                    let _ = force_remove_file(&torrent_meta);
+                }
+                if dir.exists() && is_safe_to_remove_directory(dir, &app_clone) {
+                    if let Err(err) = force_remove_dir_all(dir) {
+                        failures.push(err);
+                    }
+                }
+            }
+
+            if !failures.is_empty() {
+                return Err(format!("Could not remove all download files: {}", failures.join("; ")));
+            }
         }
-    }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Purge cleanup task failed: {e}"))??;
 
     Ok(())
 }
@@ -1835,7 +1880,7 @@ pub(crate) async fn aria2_shutdown(
         return Ok(());
     };
     let shutdown_result = connection.call("aria2.shutdown", vec![]).await;
-    service.terminate();
+    service.graceful_shutdown_async().await;
     shutdown_result.map(|_| ())
 }
 

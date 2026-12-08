@@ -54,6 +54,8 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const carouselRef = useRef(null);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
+  const heroManifestRef = useRef(heroManifest);
+  heroManifestRef.current = heroManifest;
   const overlayScrollbar = useOverlayScrollbar(pageScrollRef);
   const recentGames = steamRecentGames.slice(0, 6);
   const topRecentGameId = recentGames[0]?.id ?? null;
@@ -118,10 +120,9 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
     };
     const refreshWhenVisible = () => {
       if (isActiveRef.current && document.visibilityState !== 'hidden') {
-        setHeroManifest((current) => {
-          if (!current || current.length === 0) loadHeroes();
-          return current;
-        });
+        if (!heroManifestRef.current || heroManifestRef.current.length === 0) {
+          loadHeroes();
+        }
       }
     };
     if (isActive) loadHeroes();

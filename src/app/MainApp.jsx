@@ -6,6 +6,7 @@ import { clearArtworkCache as clearArtworkCacheEntries } from '../lib/gameMedia'
 import { getDirectGames } from '../lib/directGames';
 import { loadBackendApiUrl, loadLastPlayedAt } from '../lib/preferences';
 import { initStorageSync, safeClearWebviewCache, setStorageItem } from '../lib/storage';
+import { initCloudProfileAutoSync } from '../lib/cloudSync';
 import { useAppSettings } from '../hooks/useAppSettings';
 import { useNewsFeed } from '../hooks/useNewsFeed';
 import { useSteamManagement } from '../hooks/useSteamManagement';
@@ -18,9 +19,10 @@ import AppShell from './AppShell';
 export default function MainApp() {
   const autoUpdater = useAutoUpdater();
 
-  // Sync persistent storage on initial app load
+  // Sync persistent storage and cloud profile auto-sync on initial load
   useEffect(() => {
     initStorageSync();
+    return initCloudProfileAutoSync();
   }, []);
 
   // Profile management
@@ -51,6 +53,7 @@ export default function MainApp() {
     autoRotate,
     canGoBack,
     canGoForward,
+    closeToTray,
     closeWindow,
     frostedMenus,
     frostedSidebar,
@@ -65,6 +68,7 @@ export default function MainApp() {
     reduceMotion,
     resizeHandles,
     setAutoRotate,
+    setCloseToTray,
     setFrostedMenus,
     setFrostedSidebar,
     setIsSidebarCollapsed,
@@ -108,8 +112,17 @@ export default function MainApp() {
     const handleUpdate = (e) => {
       setDirectGames(Array.isArray(e?.detail) ? e.detail : getDirectGames());
     };
+    const handleStorage = (e) => {
+      if (!e?.key || e.key === 'deadstream:direct-games') {
+        setDirectGames(getDirectGames());
+      }
+    };
     window.addEventListener('deadstream:direct-games-updated', handleUpdate);
-    return () => window.removeEventListener('deadstream:direct-games-updated', handleUpdate);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('deadstream:direct-games-updated', handleUpdate);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   // Installed Steam games
@@ -204,6 +217,11 @@ export default function MainApp() {
     handleApplyBypass,
     handleCancelBypass,
     handleLaunchWithoutBypass,
+    pendingSyncConflict,
+    resolvingSyncConflict,
+    syncConflictError,
+    handleResolveSyncConflict,
+    handleCancelSyncConflict,
     toggleRunning,
     openGameFiles,
     createDesktopShortcut,
@@ -347,6 +365,7 @@ export default function MainApp() {
         clearArtworkCache,
         clearLibrary,
         clearWebviewCache,
+        closeToTray,
         closeWindow,
         customSteamFolder,
         applyingBypass,
@@ -397,6 +416,11 @@ export default function MainApp() {
         newsStatus,
         onApplyBypass: handleApplyBypass,
         onLaunchWithoutBypass: handleLaunchWithoutBypass,
+        pendingSyncConflict,
+        resolvingSyncConflict,
+        syncConflictError,
+        onResolveSyncConflict: handleResolveSyncConflict,
+        onCancelSyncConflict: handleCancelSyncConflict,
         askToInstallBypass,
         onAskToInstallBypassChange: handleAskToInstallBypassChange,
         onCancelBypass: handleCancelBypass,
@@ -416,6 +440,7 @@ export default function MainApp() {
         runningGameIds,
         setAutoRotate,
         setBackendApiUrl,
+        setCloseToTray,
         setCustomSteamFolder: handleSteamDirectoryChange,
         setFrostedMenus,
         setFrostedSidebar,
