@@ -57,6 +57,7 @@ export function updateGamePaths(appId, { installPath, executablePath, title }) {
     installPath: finalInstallPath,
     executablePath: finalExePath,
     status: 'installed',
+    needsRelink: false,
     hasExecutable: Boolean(finalExePath || existing?.hasExecutable),
   });
 }
@@ -86,6 +87,7 @@ export function saveDirectGame(gameData) {
     downloadUrl: gameData.downloadUrl ?? (existingIdx >= 0 ? games[existingIdx].downloadUrl : null),
     hasExecutable: gameData.hasExecutable ?? (existingIdx >= 0 ? games[existingIdx].hasExecutable : null),
     executablePath: gameData.executablePath ?? (existingIdx >= 0 ? games[existingIdx].executablePath : null),
+    needsRelink: gameData.needsRelink ?? (existingIdx >= 0 ? Boolean(games[existingIdx].needsRelink) : false),
     addedAt: gameData.addedAt || (existingIdx >= 0 ? games[existingIdx].addedAt : Date.now()),
     completedAt: gameData.completedAt ?? (existingIdx >= 0 ? games[existingIdx].completedAt : null),
   };
@@ -124,14 +126,15 @@ export function removeDirectGame(appId) {
 }
 
 export async function syncWithAria2List(downloadsList, checkExecutableFn) {
-  const directGames = getDirectGames();
-  if (directGames.length === 0) return;
+  const snapshotGames = getDirectGames();
+  if (snapshotGames.length === 0) return;
 
   let changed = false;
-  const updatedGames = [...directGames];
+  const updatedMap = new Map();
+  const removedIds = new Set();
 
-  for (let i = 0; i < updatedGames.length; i++) {
-    const game = { ...updatedGames[i] };
+  for (let i = 0; i < snapshotGames.length; i++) {
+    const game = { ...snapshotGames[i] };
 
     // Find matching aria2 download
     let match = null;
@@ -159,12 +162,13 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
 
       // 2. Fallback matching by directory or game title
       if (!match) {
+        const normalizePath = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase().trim();
         match = downloadsList.find((d) => {
-          const gamePathNorm = (game.installPath || '').replace(/\\/g, '/').toLowerCase().trim();
-          const dDirNorm = (d.dir || '').replace(/\\/g, '/').toLowerCase().trim();
-          if (gamePathNorm && dDirNorm && (dDirNorm === gamePathNorm || gamePathNorm.startsWith(dDirNorm) || dDirNorm.startsWith(gamePathNorm))) return true;
-          const firstFile = d.files?.[0]?.path ? d.files[0].path.replace(/\\/g, '/').toLowerCase() : '';
-          if (gamePathNorm && firstFile && firstFile.includes(gamePathNorm)) return true;
+          const gamePathNorm = normalizePath(game.installPath);
+          const dDirNorm = normalizePath(d.dir);
+          if (gamePathNorm && dDirNorm && dDirNorm === gamePathNorm) return true;
+          const firstFile = d.files?.[0]?.path ? normalizePath(d.files[0].path) : '';
+          if (gamePathNorm && firstFile && (firstFile === gamePathNorm || firstFile.startsWith(`${gamePathNorm}/`))) return true;
           const gameTitleNorm = (game.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           const downloadName = (d.bittorrent?.info?.name || d.files?.[0]?.path || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           if (gameTitleNorm.length > 4 && downloadName.includes(gameTitleNorm)) return true;
@@ -239,8 +243,7 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
           }
         } else if (!match && game.status === 'installed') {
           if (check && check.directory === null && !found) {
-            updatedGames.splice(i, 1);
-            i--;
+            removedIds.add(Number(game.appId));
             changed = true;
             continue;
           }
@@ -258,8 +261,7 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
           !found &&
           Date.now() - Number(game.addedAt || 0) > 15000
         ) {
-          updatedGames.splice(i, 1);
-          i--;
+          removedIds.add(Number(game.appId));
           changed = true;
           continue;
         }
@@ -275,13 +277,25 @@ export async function syncWithAria2List(downloadsList, checkExecutableFn) {
       changed = true;
     }
 
-    updatedGames[i] = game;
+    updatedMap.set(Number(game.appId), game);
   }
 
   if (changed) {
+    const latestGames = getDirectGames();
+    const mergedGames = [];
+    for (const latest of latestGames) {
+      const id = Number(latest.appId);
+      if (removedIds.has(id)) continue;
+      const synced = updatedMap.get(id);
+      if (synced && latest.installPath === snapshotGames.find((g) => Number(g.appId) === id)?.installPath) {
+        mergedGames.push(synced);
+      } else {
+        mergedGames.push(latest);
+      }
+    }
     try {
-      setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(updatedGames));
+      setStorageItem(DIRECT_GAMES_KEY, JSON.stringify(mergedGames));
     } catch {}
-    window.dispatchEvent(new CustomEvent('deadstream:direct-games-updated', { detail: updatedGames }));
+    window.dispatchEvent(new CustomEvent('deadstream:direct-games-updated', { detail: mergedGames }));
   }
 }

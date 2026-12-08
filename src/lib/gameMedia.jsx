@@ -242,15 +242,23 @@ export const useSteamArtwork = (games) => {
   event.currentTarget.dataset.failedSources = '[]';
 };
 
+ const safeHref = (source) => {
+  try {
+    return new URL(source, document.baseURI).href;
+  } catch {
+    return String(source || '');
+  }
+};
+
  const handleSteamArtworkError = (event, game, mode, artworkById = {}) => {
   const image = event.currentTarget;
   let failed = [];
   try { failed = JSON.parse(image.dataset.failedSources || '[]'); } catch { failed = []; }
   const failedSources = new Set(failed);
-  failedSources.add(new URL(image.currentSrc || image.src, document.baseURI).href);
+  failedSources.add(safeHref(image.currentSrc || image.src));
   image.dataset.failedSources = JSON.stringify([...failedSources]);
   const fallback = steamArtworkCandidates(game, mode, artworkById)
-    .find((source) => !failedSources.has(new URL(source, document.baseURI).href));
+    .find((source) => !failedSources.has(safeHref(source)));
   if (fallback) {
     image.src = fallback;
     return true;
@@ -488,7 +496,7 @@ export const handleGameImageError = (event, game, assetType = 'any', apiBaseUrl)
   const fallback = candidates
     .filter(Boolean)
     .map((source) => resolveMediaUrl(source, apiBaseUrl) || source)
-    .find((source) => !failed.has(new URL(source, document.baseURI).href));
+    .find((source) => !failed.has(safeHref(source)));
   if (fallback) {
     image.src = fallback;
     return;

@@ -117,25 +117,26 @@ impl DiscordRpcService {
             };
         };
 
-        let mut guard = match self.inner.lock() {
-            Ok(g) => g,
-            Err(_) => {
+        let existing = {
+            let Ok(mut guard) = self.inner.lock() else {
                 return DiscordRpcStatus {
                     connected: false,
                     client_id_configured: true,
                     message: "Discord RPC lock unavailable.".to_owned(),
                 };
-            }
+            };
+            guard.take()
         };
 
-        // Reconnect if client ID changed
-        if let Some(conn) = guard.as_ref() {
-            if conn.client_id != client_id {
-                if let Some(mut old) = guard.take() {
+        let mut reusable = match existing {
+            Some(mut old) if old.client_id != client_id => {
+                let _ = std::thread::spawn(move || {
                     let _ = write_frame(&mut old.stream, 2, "{}");
-                }
+                });
+                None
             }
-        }
+            other => other,
+        };
 
         let has_display_overrides = payload.activity_type.is_some() || payload.status_display_type.is_some();
         let build_set_activity_frame = |activity_value: serde_json::Value| {
@@ -151,23 +152,30 @@ impl DiscordRpcService {
         };
         let frame_str = build_set_activity_frame(build_activity_json(&payload));
 
-        // Try existing connection first; if broken, reconnect once
-        if let Some(conn) = guard.as_mut() {
+        if let Some(mut conn) = reusable.take() {
             if send_and_read_ack(&mut conn.stream, &frame_str).is_ok() {
+                if let Ok(mut guard) = self.inner.lock() {
+                    if guard.is_none() {
+                        *guard = Some(conn);
+                    }
+                }
                 return DiscordRpcStatus {
                     connected: true,
                     client_id_configured: true,
                     message: "Connected to Discord.".to_owned(),
                 };
             }
-            *guard = None;
         }
 
         match connect_and_handshake(&client_id) {
             Ok(mut stream) => {
                 match send_and_read_ack(&mut stream, &frame_str) {
                     Ok(()) => {
-                        *guard = Some(RpcConnection { client_id, stream });
+                        if let Ok(mut guard) = self.inner.lock() {
+                            if guard.is_none() {
+                                *guard = Some(RpcConnection { client_id, stream });
+                            }
+                        }
                         DiscordRpcStatus {
                             connected: true,
                             client_id_configured: true,
@@ -178,7 +186,11 @@ impl DiscordRpcService {
                         let fallback_frame =
                             build_set_activity_frame(build_activity_json_with_display(&payload, false));
                         if send_and_read_ack(&mut stream, &fallback_frame).is_ok() {
-                            *guard = Some(RpcConnection { client_id, stream });
+                            if let Ok(mut guard) = self.inner.lock() {
+                                if guard.is_none() {
+                                    *guard = Some(RpcConnection { client_id, stream });
+                                }
+                            }
                             DiscordRpcStatus {
                                 connected: true,
                                 client_id_configured: true,
@@ -208,8 +220,8 @@ impl DiscordRpcService {
     }
 
     pub fn clear(&self) -> DiscordRpcStatus {
-        let mut guard = match self.inner.lock() {
-            Ok(g) => g,
+        let taken = match self.inner.lock() {
+            Ok(mut guard) => guard.take(),
             Err(_) => {
                 return DiscordRpcStatus {
                     connected: false,
@@ -219,7 +231,7 @@ impl DiscordRpcService {
             }
         };
 
-        if let Some(mut conn) = guard.take() {
+        if let Some(mut conn) = taken {
             let clear_body = serde_json::json!({
                 "cmd": "SET_ACTIVITY",
                 "args": {
@@ -228,8 +240,11 @@ impl DiscordRpcService {
                 },
                 "nonce": format!("ds-clear-{}", NONCE_COUNTER.fetch_add(1, Ordering::Relaxed)),
             });
-            let _ = send_and_read_ack(&mut conn.stream, &clear_body.to_string());
-            let _ = write_frame(&mut conn.stream, 2, "{}");
+            let handle = std::thread::spawn(move || {
+                let _ = send_and_read_ack(&mut conn.stream, &clear_body.to_string());
+                let _ = write_frame(&mut conn.stream, 2, "{}");
+            });
+            let _ = handle;
         }
 
         DiscordRpcStatus {

@@ -1,9 +1,10 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Download, Search, Library, X, MoreHorizontal, Heart, LoaderCircle, Check, FolderOpen } from 'lucide-react';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, SteamArtworkImage } from '../lib/gameMedia';
 import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
+import { bindInert } from '../lib/dom';
 import { typeClass } from '../components/ui/Button';
 import { FloatingTooltip } from '../components/ui/FloatingTooltip';
 import { LibrarySearchBar, LibraryMenuGroup } from '../components/library/LibraryMenu';
@@ -313,6 +314,17 @@ export const LibraryView = ({
                               {isGameActionPending ? <LoaderCircle size={14} className="animate-spin" /> : <Play size={15} fill="currentColor" strokeWidth={0} className="ml-0.5" />}
                               <span>{isGameActionPending ? 'LAUNCHING' : 'LAUNCH'}</span>
                             </button>
+                          ) : directGame?.needsRelink && !isGameInstalled ? (
+                            <button
+                              type="button"
+                              onClick={() => openGameManagementWindow(game, 'installed_files')}
+                              aria-label={`Locate folder for ${game.title}`}
+                              title="Restored from backup — locate game folder"
+                              className="inline-flex h-8 min-w-[6.5rem] flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-500/20 px-2.5 text-xs font-semibold tracking-wide text-amber-100 shadow-lg backdrop-blur-lg transition-colors hover:border-amber-200/60 hover:bg-amber-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                            >
+                              <FolderOpen size={14} strokeWidth={2.2} />
+                              <span>RELINK</span>
+                            </button>
                           ) : (
                             <button
                               type="button"
@@ -352,7 +364,7 @@ export const LibraryView = ({
                           id={`library-menu-${game.appId}`}
                           data-open={isMenuOpen}
                           aria-hidden={!isMenuOpen}
-                          inert={!isMenuOpen}
+                          ref={bindInert(!isMenuOpen)}
                           className="library-menu-panel absolute left-0 top-full z-50 mt-1 max-h-[min(65vh,28rem)] w-[min(17.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50"
                         >
                           <LibraryMenuGroup onSelect={(action) => {

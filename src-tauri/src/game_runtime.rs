@@ -23,6 +23,7 @@ struct RunningGameProcess {
     child: Option<Child>,
     executable: PathBuf,
     game_directory: PathBuf,
+    match_exact_executable: bool,
     process_id: Option<u32>,
     started_at: Instant,
     is_steam_fallback: bool,
@@ -57,6 +58,7 @@ pub fn launch_game_sync(
         }
         (installed_game_directory(app_id, steam_folder.clone())?, None)
     };
+    let match_exact_executable = explicit_executable.is_some();
     let executable = match explicit_executable {
         Some(exe) => exe,
         None => find_game_executable(&game_directory, game_name.as_deref())?,
@@ -66,15 +68,17 @@ pub fn launch_game_sync(
         .map(parse_launch_options)
         .transpose()?
         .unwrap_or_default();
-    let mut processes = running_processes()
-        .lock()
-        .map_err(|_| "The game process registry is unavailable.".to_owned())?;
+    {
+        let mut processes = running_processes()
+            .lock()
+            .map_err(|_| "The game process registry is unavailable.".to_owned())?;
 
-    if let Some(process) = processes.get_mut(&app_id) {
-        if tracked_process_is_active(process, STEAM_LAUNCH_TIMEOUT)? {
-            return Ok(());
+        if let Some(process) = processes.get_mut(&app_id) {
+            if tracked_process_is_active(process, STEAM_LAUNCH_TIMEOUT)? {
+                return Ok(());
+            }
+            processes.remove(&app_id);
         }
-        processes.remove(&app_id);
     }
 
     let mut command = Command::new(&executable);
@@ -95,12 +99,16 @@ pub fn launch_game_sync(
                 spawn_steam_game(app_id, steam_folder.as_deref(), &launch_arguments).map_err(
                     |steam_error| format!("{direct_error} Steam fallback failed: {steam_error}"),
                 )?;
+            let mut processes = running_processes()
+                .lock()
+                .map_err(|_| "The game process registry is unavailable.".to_owned())?;
             processes.insert(
                 app_id,
                 RunningGameProcess {
                     child: None,
                     executable,
                     game_directory,
+                    match_exact_executable,
                     process_id: None,
                     started_at: Instant::now(),
                     is_steam_fallback: true,
@@ -167,12 +175,16 @@ pub fn launch_game_sync(
             if custom_path.is_some() {
                 #[cfg(windows)]
                 if let Some(pid) = windows_process::find_running_process_in_directory(&executable, &game_directory) {
+                    let mut processes = running_processes()
+                        .lock()
+                        .map_err(|_| "The game process registry is unavailable.".to_owned())?;
                     processes.insert(
                         app_id,
                         RunningGameProcess {
                             child: None,
                             executable,
                             game_directory,
+                            match_exact_executable,
                             process_id: Some(pid),
                             started_at: Instant::now(),
                             is_steam_fallback: false,
@@ -185,12 +197,16 @@ pub fn launch_game_sync(
             }
             let steam_process = spawn_steam_game(app_id, steam_folder.as_deref(), &launch_arguments)
                 .map_err(|steam_error| format!("{reason} Steam fallback failed: {steam_error}"))?;
+            let mut processes = running_processes()
+                .lock()
+                .map_err(|_| "The game process registry is unavailable.".to_owned())?;
             processes.insert(
                 app_id,
                 RunningGameProcess {
                     child: None,
                     executable,
                     game_directory,
+                    match_exact_executable,
                     process_id: None,
                     started_at: Instant::now(),
                     is_steam_fallback: true,
@@ -201,12 +217,16 @@ pub fn launch_game_sync(
         }
     }
 
+    let mut processes = running_processes()
+        .lock()
+        .map_err(|_| "The game process registry is unavailable.".to_owned())?;
     processes.insert(
         app_id,
         RunningGameProcess {
             child: Some(child),
             executable,
             game_directory,
+            match_exact_executable,
             process_id: spawned_active_process.or(Some(child_pid)),
             started_at: Instant::now(),
             is_steam_fallback: false,
@@ -221,10 +241,12 @@ pub fn stop_game_sync(
     steam_folder: Option<String>,
     custom_path: Option<String>,
 ) -> Result<(), String> {
-    let mut processes = running_processes()
-        .lock()
-        .map_err(|_| "The game process registry is unavailable.".to_owned())?;
-    let process = processes.remove(&app_id);
+    let process = {
+        let mut processes = running_processes()
+            .lock()
+            .map_err(|_| "The game process registry is unavailable.".to_owned())?;
+        processes.remove(&app_id)
+    };
 
     if let Some(mut proc) = process {
         if let Some(mut child) = proc.child.take() {
@@ -243,13 +265,22 @@ pub fn stop_game_sync(
         #[cfg(windows)]
         {
             let running_paths = windows_process::get_all_running_processes_paths();
-            let mut norm_dir = windows_process::normalize_windows_path(&proc.game_directory.to_string_lossy());
-            if !norm_dir.ends_with('\\') {
-                norm_dir.push('\\');
-            }
-            for (pid, path) in running_paths {
-                if path.starts_with(&norm_dir) {
-                    let _ = stop_windows_process_id(pid);
+            if proc.match_exact_executable {
+                let norm_exe = windows_process::normalize_windows_path(&proc.executable.to_string_lossy());
+                for (pid, path) in running_paths {
+                    if path == norm_exe {
+                        let _ = stop_windows_process_id(pid);
+                    }
+                }
+            } else {
+                let mut norm_dir = windows_process::normalize_windows_path(&proc.game_directory.to_string_lossy());
+                if !norm_dir.ends_with('\\') {
+                    norm_dir.push('\\');
+                }
+                for (pid, path) in running_paths {
+                    if path.starts_with(&norm_dir) {
+                        let _ = stop_windows_process_id(pid);
+                    }
                 }
             }
         }
@@ -264,21 +295,34 @@ pub fn stop_game_sync(
 
     #[cfg(windows)]
     {
-        let game_dir = match custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let (target_dir, exact_exe) = match custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(path) => {
                 let p = PathBuf::from(path);
                 if p.is_dir() {
-                    Some(p)
+                    (Some(p), None)
                 } else if p.is_file() {
-                    p.parent().map(|p| p.to_path_buf())
+                    (None, Some(p))
                 } else {
-                    None
+                    (None, None)
                 }
             }
-            None => installed_game_directory(app_id, steam_folder).ok(),
+            None => (installed_game_directory(app_id, steam_folder).ok(), None),
         };
 
-        if let Some(game_dir) = game_dir {
+        if let Some(exe_path) = exact_exe {
+            let running_paths = windows_process::get_all_running_processes_paths();
+            let norm_exe = windows_process::normalize_windows_path(&exe_path.to_string_lossy());
+            let mut stopped_any = false;
+            for (pid, path) in running_paths {
+                if path == norm_exe {
+                    let _ = stop_windows_process_id(pid);
+                    stopped_any = true;
+                }
+            }
+            if stopped_any {
+                return Ok(());
+            }
+        } else if let Some(game_dir) = target_dir {
             let running_paths = windows_process::get_all_running_processes_paths();
             let mut norm_dir = windows_process::normalize_windows_path(&game_dir.to_string_lossy());
             if !norm_dir.ends_with('\\') {
@@ -304,88 +348,111 @@ pub fn running_game_ids_sync(
     candidates: Option<Vec<GameCandidate>>,
     steam_folder: Option<String>,
 ) -> Result<Vec<u32>, String> {
-    let mut processes = running_processes()
-        .lock()
-        .map_err(|_| "The game process registry is unavailable.".to_owned())?;
-    let mut finished = Vec::new();
-    let mut running = Vec::with_capacity(processes.len());
-    for (app_id, process) in processes.iter_mut() {
-        match tracked_process_is_active(process, STEAM_LAUNCH_TIMEOUT) {
-            Ok(true) => running.push(*app_id),
-            Ok(false) => finished.push(*app_id),
-            Err(error) => {
-                return Err(format!(
-                    "Could not inspect the process for game {app_id}: {error}"
-                ))
+    let mut running = {
+        let mut processes = running_processes()
+            .lock()
+            .map_err(|_| "The game process registry is unavailable.".to_owned())?;
+        let mut finished = Vec::new();
+        let mut active_ids = Vec::with_capacity(processes.len());
+        for (app_id, process) in processes.iter_mut() {
+            match tracked_process_is_active(process, STEAM_LAUNCH_TIMEOUT) {
+                Ok(true) => active_ids.push(*app_id),
+                Ok(false) => finished.push(*app_id),
+                Err(error) => {
+                    return Err(format!(
+                        "Could not inspect the process for game {app_id}: {error}"
+                    ))
+                }
             }
         }
-    }
-    for app_id in finished {
-        processes.remove(&app_id);
-    }
+        for app_id in finished {
+            processes.remove(&app_id);
+        }
+        active_ids
+    };
 
     #[cfg(windows)]
     if let Some(candidate_list) = candidates {
         if !candidate_list.is_empty() {
             let running_paths = windows_process::get_all_running_processes_paths();
+            let mut newly_detected: Vec<(u32, RunningGameProcess)> = Vec::new();
             for candidate in candidate_list {
                 if crate::is_ignored_steam_app_id(candidate.app_id) || running.contains(&candidate.app_id) {
                     continue;
                 }
-                let game_dir = match candidate.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let (game_dir, exact_exe) = match candidate.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     Some(path) => {
                         let p = PathBuf::from(path);
                         if p.is_dir() {
-                            Some(p)
+                            (Some(p), None)
                         } else if p.is_file() {
-                            p.parent().map(|p| p.to_path_buf())
+                            (p.parent().map(|par| par.to_path_buf()), Some(p))
                         } else {
-                            None
+                            (None, None)
                         }
                     }
-                    None => installed_game_directory(candidate.app_id, steam_folder.clone()).ok(),
+                    None => (installed_game_directory(candidate.app_id, steam_folder.clone()).ok(), None),
                 };
-
-                let Some(game_dir) = game_dir else { continue; };
-                let mut norm_dir = windows_process::normalize_windows_path(&game_dir.to_string_lossy());
-                if !norm_dir.ends_with('\\') {
-                    norm_dir.push('\\');
-                }
 
                 let mut matched_pid = None;
                 let mut matched_exe = None;
-                for (pid, path) in &running_paths {
-                    if path.starts_with(&norm_dir) {
-                        let file_stem = Path::new(path.as_str())
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or_default();
-                        let norm_stem = normalize_name(file_stem);
-                        if !is_auxiliary_executable(&norm_stem) {
+
+                if let Some(ref exe_path) = exact_exe {
+                    let norm_exe = windows_process::normalize_windows_path(&exe_path.to_string_lossy());
+                    for (pid, path) in &running_paths {
+                        if path == &norm_exe {
                             matched_pid = Some(*pid);
-                            matched_exe = Some(PathBuf::from(path));
+                            matched_exe = Some(exe_path.clone());
                             break;
-                        } else if matched_pid.is_none() {
-                            matched_pid = Some(*pid);
-                            matched_exe = Some(PathBuf::from(path));
+                        }
+                    }
+                } else if let Some(ref dir) = game_dir {
+                    let mut norm_dir = windows_process::normalize_windows_path(&dir.to_string_lossy());
+                    if !norm_dir.ends_with('\\') {
+                        norm_dir.push('\\');
+                    }
+                    for (pid, path) in &running_paths {
+                        if path.starts_with(&norm_dir) {
+                            let file_stem = Path::new(path.as_str())
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or_default();
+                            let norm_stem = normalize_name(file_stem);
+                            if !is_auxiliary_executable(&norm_stem) {
+                                matched_pid = Some(*pid);
+                                matched_exe = Some(PathBuf::from(path));
+                                break;
+                            } else if matched_pid.is_none() {
+                                matched_pid = Some(*pid);
+                                matched_exe = Some(PathBuf::from(path));
+                            }
                         }
                     }
                 }
 
-                if let Some(pid) = matched_pid {
+                if let (Some(pid), Some(dir)) = (matched_pid, game_dir) {
                     running.push(candidate.app_id);
-                    processes.insert(
+                    newly_detected.push((
                         candidate.app_id,
                         RunningGameProcess {
                             child: None,
-                            executable: matched_exe.unwrap_or_else(|| game_dir.clone()),
-                            game_directory: game_dir,
+                            executable: matched_exe.unwrap_or_else(|| dir.clone()),
+                            game_directory: dir,
+                            match_exact_executable: exact_exe.is_some(),
                             process_id: Some(pid),
                             started_at: Instant::now(),
                             is_steam_fallback: false,
                             steam_process: None,
                         },
-                    );
+                    ));
+                }
+            }
+
+            if !newly_detected.is_empty() {
+                if let Ok(mut processes) = running_processes().lock() {
+                    for (app_id, proc) in newly_detected {
+                        processes.entry(app_id).or_insert(proc);
+                    }
                 }
             }
         }

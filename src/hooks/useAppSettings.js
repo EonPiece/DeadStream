@@ -131,6 +131,9 @@ export function useAppSettings() {
       typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false
     )
   );
+  const [closeToTray, setCloseToTray] = useState(() =>
+    loadBooleanPreference('deadstream:close-to-tray', true)
+  );
 
   const appRootRef = useRef(null);
   const resizeStatusTimer = useRef(null);
@@ -177,6 +180,13 @@ export function useAppSettings() {
   useEffect(() => {
     setStorageItem('deadstream:startup-page', startupPage);
   }, [startupPage]);
+
+  useEffect(() => {
+    setStorageItem('deadstream:close-to-tray', String(closeToTray));
+    if (window.__TAURI_INTERNALS__) {
+      invoke('set_close_to_tray', { enabled: Boolean(closeToTray) }).catch(() => {});
+    }
+  }, [closeToTray]);
 
   // Window compact size observer - zero layout thrashing
   const isCompactRef = useRef(isCompactWindow);
@@ -297,6 +307,8 @@ export function useAppSettings() {
     setFrostedMenus,
     autoRotate,
     setAutoRotate,
+    closeToTray,
+    setCloseToTray,
     reduceMotion,
     setReduceMotion,
     appRootRef,

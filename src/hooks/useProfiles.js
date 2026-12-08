@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isValidGameId } from '../lib/gameIds';
 import { loadFavoriteGameIds, loadHiddenLuaAppIds, loadLibraryGameIds } from '../lib/preferences';
+import { setStorageItem } from '../lib/storage';
 
 const PROFILES_KEY = 'deadstream:profiles-v1';
 const ACTIVE_PROFILE_KEY = 'deadstream:active-profile-v1';
@@ -157,14 +158,23 @@ export const useProfiles = () => {
   useEffect(() => {
     const currentProfile = profileState.profiles.find((profile) => profile.id === profileState.activeProfileId);
     try {
-      window.localStorage.setItem(PROFILES_KEY, JSON.stringify(profileState.profiles));
-      window.localStorage.setItem(ACTIVE_PROFILE_KEY, profileState.activeProfileId);
+      const entries = [
+        [PROFILES_KEY, JSON.stringify(profileState.profiles)],
+        [ACTIVE_PROFILE_KEY, profileState.activeProfileId],
+      ];
       if (currentProfile) {
         // Keep these legacy values in sync so older builds can still migrate the active profile.
-        window.localStorage.setItem('deadstream:library', JSON.stringify(currentProfile.libraryGameIds));
-        window.localStorage.setItem('deadstream:favorites', JSON.stringify(currentProfile.favoriteGameIds));
-        window.localStorage.setItem('deadstream:hidden-lua-apps', JSON.stringify(currentProfile.hiddenGameIds));
-        window.localStorage.setItem('deadstream:show-installed-games', String(currentProfile.showInstalledGames));
+        entries.push(
+          ['deadstream:library', JSON.stringify(currentProfile.libraryGameIds)],
+          ['deadstream:favorites', JSON.stringify(currentProfile.favoriteGameIds)],
+          ['deadstream:hidden-lua-apps', JSON.stringify(currentProfile.hiddenGameIds)],
+          ['deadstream:show-installed-games', String(currentProfile.showInstalledGames)],
+        );
+      }
+      for (const [k, v] of entries) {
+        if (window.localStorage.getItem(k) !== v) {
+          setStorageItem(k, v);
+        }
       }
     } catch { /* Keep profiles available in memory if local storage is unavailable. */ }
   }, [profileState]);

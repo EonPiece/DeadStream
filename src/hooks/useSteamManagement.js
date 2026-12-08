@@ -20,7 +20,7 @@ import {
   removeDirectGame,
 } from '../lib/directGames';
 import { removeCachedArtworkForGame } from '../lib/gameMedia';
-import { setStorageItem } from '../lib/storage';
+import { removeStorageItem, setStorageItem } from '../lib/storage';
 
 export const isFallbackTitle = (title) => {
   if (typeof title !== 'string' || !title.trim()) return true;
@@ -101,10 +101,18 @@ export function useSteamManagement({
   const [placeholderPrompt, setPlaceholderPrompt] = useState(null);
   const previousActiveTabRef = useRef(activeTab);
   const inFlightTitleResolutionRef = useRef(new Set());
+  const attemptedTitleResolutionRef = useRef(new Set());
+  const steamDirTimerRef = useRef(null);
+  const steamDirRequestRef = useRef(0);
+  const libraryToggleInFlightRef = useRef(new Set());
+  const prevDetailsJsonRef = useRef('');
 
   // Sync preferences with storage
   useEffect(() => {
-    setStorageItem(STEAM_APP_DETAILS_CACHE_KEY, JSON.stringify(steamAppDetails));
+    const serialized = JSON.stringify(steamAppDetails);
+    if (serialized === prevDetailsJsonRef.current) return;
+    prevDetailsJsonRef.current = serialized;
+    setStorageItem(STEAM_APP_DETAILS_CACHE_KEY, serialized);
   }, [steamAppDetails]);
 
   useEffect(() => {
@@ -115,9 +123,7 @@ export function useSteamManagement({
     if (customSteamFolder) {
       setStorageItem('deadstream:custom-steam-folder', customSteamFolder);
     } else {
-      try {
-        window.localStorage.removeItem('deadstream:custom-steam-folder');
-      } catch {}
+      removeStorageItem('deadstream:custom-steam-folder');
     }
   }, [customSteamFolder]);
 
@@ -224,6 +230,7 @@ export function useSteamManagement({
   // Native direct Steam title resolution via Tauri
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;
+    let active = true;
 
     const allAppIds = [
       ...(steamSnapshot?.luaAppIds || []),
@@ -236,16 +243,20 @@ export function useSteamManagement({
 
     const pendingIds = [...new Set(allAppIds)].filter((appId) => {
       if (inFlightTitleResolutionRef.current.has(appId)) return false;
+      if (attemptedTitleResolutionRef.current.has(appId)) return false;
       return isFallbackTitle(steamAppDetails[appId]?.name);
     });
 
     if (!pendingIds.length) return undefined;
 
-    pendingIds.forEach((id) => inFlightTitleResolutionRef.current.add(id));
+    pendingIds.forEach((id) => {
+      inFlightTitleResolutionRef.current.add(id);
+      attemptedTitleResolutionRef.current.add(id);
+    });
 
     invoke('resolve_steam_app_titles', { appIds: pendingIds })
       .then((resolvedMap) => {
-        if (!resolvedMap || typeof resolvedMap !== 'object') return;
+        if (!active || !resolvedMap || typeof resolvedMap !== 'object') return;
         const entries = Object.entries(resolvedMap);
         if (!entries.length) return;
 
@@ -270,11 +281,15 @@ export function useSteamManagement({
         });
       })
       .catch((error) => {
-        console.warn('Native Steam title resolution error:', error);
+        if (active) console.warn('Native Steam title resolution error:', error);
       })
       .finally(() => {
         pendingIds.forEach((id) => inFlightTitleResolutionRef.current.delete(id));
       });
+
+    return () => {
+      active = false;
+    };
   }, [libraryGameIds, steamAppDetails, steamSnapshot]);
 
   // Batch query Steam app details for unknown app names (web / fallback)
@@ -528,8 +543,19 @@ export function useSteamManagement({
     });
   }, [libraryGameIdsForUi, steamAppDetails, steamLibraryGames, steamStatsById, directGamesMap, steamSnapshot?.manifestGameNames]);
 
-  const handleSteamDirectoryChange = useCallback(async (value) => {
+  useEffect(() => {
+    return () => {
+      if (steamDirTimerRef.current) window.clearTimeout(steamDirTimerRef.current);
+    };
+  }, []);
+
+  const handleSteamDirectoryChange = useCallback(async (value, { immediate = false } = {}) => {
     const trimmed = String(value || '').trim();
+    const requestId = ++steamDirRequestRef.current;
+    if (steamDirTimerRef.current) {
+      window.clearTimeout(steamDirTimerRef.current);
+      steamDirTimerRef.current = null;
+    }
     setCustomSteamFolder(trimmed);
     if (!trimmed) {
       setSteamDirectoryStatus(null);
@@ -537,17 +563,31 @@ export function useSteamManagement({
       return;
     }
     if (window.__TAURI_INTERNALS__) {
-      try {
-        const canonical = await invoke('validate_steam_folder', { path: trimmed });
-        setCustomSteamFolder(canonical);
-        invoke('set_steam_folder_registry', { path: canonical }).catch(() => {});
-        setSteamDirectoryStatus({ isError: false, message: `Valid Steam folder: ${canonical}` });
-        setSteamScanRequest((r) => r + 1);
-      } catch (err) {
-        setSteamDirectoryStatus({
-          isError: true,
-          message: String(err?.message || err || 'Invalid Steam installation.'),
-        });
+      const validateFolder = async () => {
+        try {
+          const canonical = await invoke('validate_steam_folder', { path: trimmed });
+          if (requestId !== steamDirRequestRef.current) return;
+          attemptedTitleResolutionRef.current.clear();
+          setCustomSteamFolder(canonical);
+          invoke('set_steam_folder_registry', { path: canonical }).catch(() => {});
+          setSteamDirectoryStatus({ isError: false, message: `Valid Steam folder: ${canonical}` });
+          setSteamScanRequest((r) => r + 1);
+        } catch (err) {
+          if (requestId !== steamDirRequestRef.current) return;
+          setSteamDirectoryStatus({
+            isError: true,
+            message: String(err?.message || err || 'Invalid Steam installation.'),
+          });
+        }
+      };
+
+      if (immediate) {
+        await validateFolder();
+      } else {
+        steamDirTimerRef.current = window.setTimeout(() => {
+          steamDirTimerRef.current = null;
+          validateFolder();
+        }, 400);
       }
     }
   }, []);
@@ -557,7 +597,7 @@ export function useSteamManagement({
     try {
       const selected = await invoke('pick_steam_folder');
       if (selected) {
-        await handleSteamDirectoryChange(selected);
+        await handleSteamDirectoryChange(selected, { immediate: true });
       }
     } catch (err) {
       console.error('Failed to browse folder:', err);
@@ -666,7 +706,6 @@ export function useSteamManagement({
     setHiddenGameIds((current) => {
       const next = new Set(current);
       next.delete(appId);
-      setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
       return next;
     });
 
@@ -708,11 +747,7 @@ export function useSteamManagement({
           next.delete(appId);
           return next;
         });
-        setHiddenGameIds((current) => {
-          const next = new Set(current).add(appId);
-          setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
-          return next;
-        });
+        setHiddenGameIds((current) => new Set(current).add(appId));
         throw err;
       } finally {
         setSteamScanRequest((request) => request + 1);
@@ -744,83 +779,84 @@ export function useSteamManagement({
   const toggleLibrary = useCallback(async (gameOrAppId) => {
     const game = typeof gameOrAppId === 'object' && gameOrAppId !== null ? gameOrAppId : null;
     const appId = Number(game ? game.appId : gameOrAppId);
-    if (!isValidGameId(appId)) return;
+    if (!isValidGameId(appId) || libraryToggleInFlightRef.current.has(appId)) return;
+    libraryToggleInFlightRef.current.add(appId);
 
-    const candidateName = (game?.title || game?.name || '').trim();
-    if (!isFallbackTitle(candidateName)) {
-      setSteamAppDetails((current) => {
-        if (current[appId]?.name === candidateName) return current;
-        return {
-          ...current,
-          [appId]: { ...(current[appId] || {}), appId, name: candidateName, lookupSucceeded: true },
-        };
-      });
-    }
-
-    const isInLibrary =
-      libraryGameIdsForUi.has(appId) ||
-      libraryGameIdsForUi.has(String(appId)) ||
-      libraryGameIds.has(appId) ||
-      libraryGameIds.has(String(appId));
-
-    if (isInLibrary) {
-      if (window.__TAURI_INTERNALS__) {
-        await removeSteamGame(appId, { preserveArtwork: false, keepLua: false });
+    try {
+      const candidateName = (game?.title || game?.name || '').trim();
+      if (!isFallbackTitle(candidateName)) {
+        setSteamAppDetails((current) => {
+          if (current[appId]?.name === candidateName) return current;
+          return {
+            ...current,
+            [appId]: { ...(current[appId] || {}), appId, name: candidateName, lookupSucceeded: true },
+          };
+        });
       }
-      setHiddenGameIds((current) => {
-        const next = new Set(current).add(appId);
-        setStorageItem('deadstream:hidden-lua-apps', JSON.stringify([...next]));
-        return next;
-      });
-      setLibraryGameIds((current) => {
-        const next = new Set(current);
-        next.delete(appId);
-        next.delete(String(appId));
-        return next;
-      });
-      setInstalledGameIds((current) => {
-        const next = new Set(current);
-        next.delete(appId);
-        next.delete(String(appId));
-        return next;
-      });
-      setSteamScanRequest((request) => request + 1);
-      return;
-    }
 
-    let targetFolder = customSteamFolder || steamSnapshot?.steamRoot;
-    if (window.__TAURI_INTERNALS__) {
-      let folderValid = false;
-      if (targetFolder) {
-        try {
-          const valid = await invoke('validate_steam_folder', { path: targetFolder });
-          targetFolder = valid;
-          folderValid = true;
-        } catch {
-          folderValid = false;
+      const isInLibrary =
+        libraryGameIdsForUi.has(appId) ||
+        libraryGameIdsForUi.has(String(appId)) ||
+        libraryGameIds.has(appId) ||
+        libraryGameIds.has(String(appId));
+
+      if (isInLibrary) {
+        if (window.__TAURI_INTERNALS__) {
+          await removeSteamGame(appId, { preserveArtwork: false, keepLua: false });
         }
-      }
-
-      if (!folderValid) {
-        try {
-          const detected = await invoke('detect_steam_folder');
-          if (detected) {
-            targetFolder = detected;
-            setCustomSteamFolder(detected);
-            folderValid = true;
-          }
-        } catch {
-          folderValid = false;
-        }
-      }
-
-      if (!folderValid) {
-        setPendingSteamFolderInstall(game || appId);
+        setHiddenGameIds((current) => new Set(current).add(appId));
+        setLibraryGameIds((current) => {
+          const next = new Set(current);
+          next.delete(appId);
+          next.delete(String(appId));
+          return next;
+        });
+        setInstalledGameIds((current) => {
+          const next = new Set(current);
+          next.delete(appId);
+          next.delete(String(appId));
+          return next;
+        });
+        setSteamScanRequest((request) => request + 1);
         return;
       }
-    }
 
-    await executeInstall(game || appId, targetFolder);
+      let targetFolder = customSteamFolder || steamSnapshot?.steamRoot;
+      if (window.__TAURI_INTERNALS__) {
+        let folderValid = false;
+        if (targetFolder) {
+          try {
+            const valid = await invoke('validate_steam_folder', { path: targetFolder });
+            targetFolder = valid;
+            folderValid = true;
+          } catch {
+            folderValid = false;
+          }
+        }
+
+        if (!folderValid) {
+          try {
+            const detected = await invoke('detect_steam_folder');
+            if (detected) {
+              targetFolder = detected;
+              setCustomSteamFolder(detected);
+              folderValid = true;
+            }
+          } catch {
+            folderValid = false;
+          }
+        }
+
+        if (!folderValid) {
+          setPendingSteamFolderInstall(game || appId);
+          return;
+        }
+      }
+
+      await executeInstall(game || appId, targetFolder);
+    } finally {
+      libraryToggleInFlightRef.current.delete(appId);
+    }
   }, [libraryGameIdsForUi, libraryGameIds, removeSteamGame, customSteamFolder, steamSnapshot, executeInstall, setHiddenGameIds, setLibraryGameIds, setInstalledGameIds]);
 
   return {

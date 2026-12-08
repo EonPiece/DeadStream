@@ -302,7 +302,12 @@ pub async fn install_game_bypass_impl(
     }
 
     // Stop any lingering game process to ensure DLLs are not locked by Windows
-    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+    let sf_stop = steam_folder.clone();
+    let cf_stop = custom_target_folder.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::game_runtime::stop_game_sync(app_id, sf_stop, cf_stop)
+    })
+    .await;
 
     // Prefer the standard per-file download endpoint (/api/bypass/download?file=...),
     // which issues an uncached 302 redirect directly to GitHub CDN just-in-time as each part starts.
@@ -318,15 +323,21 @@ pub async fn install_game_bypass_impl(
         }));
     }
 
-    let target_folder_path = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
-    };
+    let sf_dir = steam_folder;
+    let cf_dir = custom_target_folder;
+    let target_folder_path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        match cf_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+        {
+            Some(folder) => Ok(normalize_target_folder(&folder)),
+            None => crate::game_runtime::installed_game_directory(app_id, sf_dir),
+        }
+    })
+    .await
+    .map_err(|e| format!("Game directory lookup failed: {e}"))??;
 
     let target_folder_str = target_folder_path.to_string_lossy().into_owned();
     install_game_bypass_files_impl(app, app_id, bypass_info.files, target_folder_str).await
@@ -575,6 +586,44 @@ pub fn write_bypass_marker(destination: &Path, app_id: u32, files_count: usize, 
     }
 }
 
+const BYPASS_MARKER_NAMES: [&str; 4] = [
+    GAME_BYPASS_MARKER_FILE,
+    ".deadstream_bypass.json",
+    ".deadsteam_bypass",
+    ".deadsteam_bypass.json",
+];
+
+fn read_marker_json(path: &Path) -> Option<serde_json::Value> {
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn is_goldberg_typed_marker(path: &Path) -> bool {
+    read_marker_json(path)
+        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|s| s.eq_ignore_ascii_case("goldberg")))
+        .unwrap_or(false)
+}
+
+fn is_active_game_bypass_marker(path: &Path, app_id: u32) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Some(parsed) = read_marker_json(path) else {
+        return true;
+    };
+    if parsed
+        .get("type")
+        .and_then(|v| v.as_str())
+        .is_some_and(|t| t.eq_ignore_ascii_case("goldberg"))
+    {
+        return false;
+    }
+    if let Some(marker_app_id) = parsed.get("appId").and_then(|v| v.as_u64()) {
+        return marker_app_id == u64::from(app_id);
+    }
+    true
+}
+
 pub fn is_game_bypass_applied_sync(
     app_id: u32,
     steam_folder: Option<String>,
@@ -602,11 +651,9 @@ pub fn is_game_bypass_applied_sync(
 
     let target = fs::canonicalize(&target).unwrap_or(target);
 
-    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadstream_bypass.json");
-    let legacy_marker = target.join(".deadsteam_bypass");
-    let legacy_alt_marker = target.join(".deadsteam_bypass.json");
-    Ok(marker_file.is_file() || alt_marker_file.is_file() || legacy_marker.is_file() || legacy_alt_marker.is_file())
+    Ok(BYPASS_MARKER_NAMES
+        .iter()
+        .any(|name| is_active_game_bypass_marker(&target.join(name), app_id)))
 }
 
 /// Removes game bypass files, restores any vanilla files saved in `.deadstream_backup`,
@@ -652,10 +699,9 @@ pub fn remove_game_bypass_sync(
         let _ = fs::remove_dir_all(&backup_dir);
     }
 
-    let marker_file = target.join(GAME_BYPASS_MARKER_FILE);
-    let alt_marker_file = target.join(".deadstream_bypass.json");
-    let _ = fs::remove_file(marker_file);
-    let _ = fs::remove_file(alt_marker_file);
+    for marker_name in BYPASS_MARKER_NAMES {
+        let _ = fs::remove_file(target.join(marker_name));
+    }
 
     Ok(format!(
         "Bypass removed for App ID {app_id} (restored {restored} original file(s))."
@@ -1747,15 +1793,21 @@ pub async fn install_online_fix_impl(
     let download_url = fix_info.direct_url.unwrap();
     let file_name = sanitize_online_fix_archive_name(fix_info.raw_file_name.as_deref(), &game_title)?;
 
-    let target_folder_path = match custom_target_folder
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-    {
-        Some(folder) => normalize_target_folder(&folder),
-        None => crate::game_runtime::installed_game_directory(app_id, steam_folder)?,
-    };
+    let sf_dir = steam_folder;
+    let cf_dir = custom_target_folder;
+    let target_folder_path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        match cf_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+        {
+            Some(folder) => Ok(normalize_target_folder(&folder)),
+            None => crate::game_runtime::installed_game_directory(app_id, sf_dir),
+        }
+    })
+    .await
+    .map_err(|e| format!("Game directory lookup failed: {e}"))??;
 
     let destination = fs::canonicalize(&target_folder_path).map_err(|e| {
         format!("Could not resolve destination folder '{}': {e}", target_folder_path.display())
@@ -2487,8 +2539,6 @@ pub async fn install_goldberg_bypass_impl(
     let serialized = marker_data.to_string();
     let _ = fs::write(destination.join(GOLDBERG_MARKER_FILE), &serialized);
     let _ = fs::write(destination.join(GOLDBERG_MARKER_JSON), &serialized);
-    let _ = fs::write(destination.join(".deadstream_bypass.json"), &serialized);
-    let _ = fs::write(destination.join(GAME_BYPASS_MARKER_FILE), &serialized);
 
     Ok(GameBypassInstallReceipt {
         app_id,
@@ -2589,7 +2639,10 @@ pub fn remove_goldberg_bypass_sync(
 
         // Remove any DLLs that were newly created (not backed up)
         for rel in &created_dlls {
-            let p = dir.join(rel);
+            let Some(safe_rel) = parse_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            let p = dir.join(safe_rel);
             if p.is_file() {
                 let _ = fs::remove_file(&p);
             }
@@ -2597,7 +2650,10 @@ pub fn remove_goldberg_bypass_sync(
 
         // Also clean subfolder steam_appid.txt / steam_settings where DLLs were deployed
         for rel in &deployed_paths {
-            let p = dir.join(rel);
+            let Some(safe_rel) = parse_safe_archive_rel_path(rel) else {
+                continue;
+            };
+            let p = dir.join(safe_rel);
             if let Some(parent) = p.parent() {
                 let _ = fs::remove_file(parent.join("steam_appid.txt"));
                 let _ = fs::remove_dir_all(parent.join("steam_settings"));
@@ -2617,8 +2673,12 @@ pub fn remove_goldberg_bypass_sync(
         let _ = fs::remove_dir_all(dir.join("steam_settings"));
         let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_FILE));
         let _ = fs::remove_file(dir.join(GOLDBERG_MARKER_JSON));
-        let _ = fs::remove_file(dir.join(".deadstream_bypass.json"));
-        let _ = fs::remove_file(dir.join(GAME_BYPASS_MARKER_FILE));
+        for legacy_name in [GAME_BYPASS_MARKER_FILE, ".deadstream_bypass.json"] {
+            let legacy_path = dir.join(legacy_name);
+            if is_goldberg_typed_marker(&legacy_path) {
+                let _ = fs::remove_file(&legacy_path);
+            }
+        }
     }
 
     Ok(format!(
@@ -2946,29 +3006,37 @@ fn check_local_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
     None
 }
 
+static DRM_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn drm_http_client() -> &'static reqwest::Client {
+    DRM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .user_agent("DeadStream/0.1")
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 pub async fn check_game_drm_impl(
     app_id: u32,
     steam_folder: Option<String>,
     custom_target_folder: Option<String>,
 ) -> Result<DrmCheckResult, String> {
-    let mut detected_drm: Option<String> = None;
-
     // 1. Check local files in the game directory first (fast & offline-capable)
-    let local_root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder).ok();
-    if let Some(dir) = local_root {
-        if dir.is_dir() {
-            detected_drm = check_local_dir_for_drm(&dir, 0);
-        }
-    }
+    let mut detected_drm = tauri::async_runtime::spawn_blocking(move || {
+        let local_root = resolve_goldberg_root(app_id, steam_folder, custom_target_folder).ok();
+        local_root
+            .filter(|dir| dir.is_dir())
+            .and_then(|dir| check_local_dir_for_drm(&dir, 0))
+    })
+    .await
+    .unwrap_or(None);
 
     // 2. Query Steam Store API for drm_notice, ext_user_account_notice, and legal_notice
     if detected_drm.is_none() && app_id != 0 {
         let store_url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&l=english");
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap_or_default();
-        if let Ok(res) = client.get(&store_url).send().await {
+        if let Ok(res) = drm_http_client().get(&store_url).send().await {
             if let Ok(json) = res.json::<serde_json::Value>().await {
                 if let Some(app_data) = json.get(&app_id.to_string()).and_then(|v| v.get("data")) {
                     if let Some(notice) = app_data.get("drm_notice").and_then(|v| v.as_str()) {
@@ -3284,7 +3352,19 @@ mod tests {
         assert_eq!(content["appId"], 620);
         assert_eq!(content["filesCount"], 1);
 
-        // 5. Test removal
+        // 5. Legacy Goldberg marker masquerading as bypass must NOT count as community bypass
+        let goldberg_bypass_payload = serde_json::json!({
+            "appId": 620,
+            "type": "goldberg"
+        }).to_string();
+        fs::write(&marker_file, &goldberg_bypass_payload).unwrap();
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 6. Mismatched appId marker must NOT count for a different game
+        write_bypass_marker(&temp_dir, 999, 1, &archives);
+        assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str.clone())).unwrap(), false);
+
+        // 7. Test removal cleans up markers cleanly
         let remove_res = remove_game_bypass_sync(620, None, Some(folder_str.clone()));
         assert!(remove_res.is_ok());
         assert_eq!(is_game_bypass_applied_sync(620, None, Some(folder_str)).unwrap(), false);

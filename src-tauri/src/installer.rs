@@ -18,6 +18,7 @@ static CONFIGURED_REPOSITORIES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static BACKEND_API_URL: OnceLock<Mutex<String>> = OnceLock::new();
 static GAME_DETAILS_CACHE: OnceLock<Mutex<HashMap<u32, CachedGameDetails>>> = OnceLock::new();
 static SHARED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static BST_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn shared_http_client() -> &'static reqwest::Client {
     SHARED_HTTP_CLIENT.get_or_init(|| {
@@ -30,6 +31,29 @@ pub fn shared_http_client() -> &'static reqwest::Client {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
+}
+
+fn bst_download_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(client) = BST_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    default_headers.insert(
+        reqwest::header::REFERER,
+        reqwest::header::HeaderValue::from_static("https://gofile.io/"),
+    );
+    default_headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static("*/*"),
+    );
+    let built = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+        .default_headers(default_headers)
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    Ok(BST_HTTP_CLIENT.get_or_init(|| built))
 }
 
 pub const DEFAULT_BACKEND_API_URL: &str = "https://deadstream-backend.unt1tletalks.workers.dev";
@@ -199,14 +223,27 @@ pub fn get_backend_api_url() -> String {
 
 pub fn set_backend_api_url(url: String) -> Result<String, String> {
     let url_lock = BACKEND_API_URL.get_or_init(|| Mutex::new(DEFAULT_BACKEND_API_URL.to_string()));
-    let mut guard = url_lock
-        .lock()
-        .map_err(|e| format!("Failed to lock backend URL: {e}"))?;
     let sanitized = url
         .trim()
         .trim_end_matches('/')
         .replace("deadsteam-backend.unt1tletalks.workers.dev", "deadstream-backend.unt1tletalks.workers.dev");
-    *guard = sanitized;
+    let final_url = if sanitized.is_empty() {
+        DEFAULT_BACKEND_API_URL.to_string()
+    } else {
+        if sanitized.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == '\\' || c.is_whitespace()) {
+            return Err("Backend API URL contains invalid characters.".to_owned());
+        }
+        let parsed = reqwest::Url::parse(&sanitized)
+            .map_err(|e| format!("Invalid backend API URL: {e}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            return Err("Backend API URL must be a valid http:// or https:// URL.".to_owned());
+        }
+        sanitized
+    };
+    let mut guard = url_lock
+        .lock()
+        .map_err(|e| format!("Failed to lock backend URL: {e}"))?;
+    *guard = final_url;
     Ok(guard.clone())
 }
 
@@ -911,7 +948,12 @@ url = "steamrun"
 
     // 2. Deploy manifest.lua with multi-mirror fallback (steam.run -> wudrm -> DeadStream backend proxy)
     let backend_url = get_backend_api_url();
-    let backend_proxy_url = format!("{}/api/manifest/code/", backend_url.trim_end_matches('/'));
+    let escaped_base = backend_url
+        .trim_end_matches('/')
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n'], "");
+    let backend_proxy_url = format!("{escaped_base}/api/manifest/code/");
 
     let lua_script = format!(
         r#"-- OpenSteamTool manifest request code resolution with multi-endpoint fallback
@@ -2746,64 +2788,92 @@ pub async fn install_better_steam_tools_with_metadata_impl(
         );
     }
 
-    // 1. The installer tries to close Steam.
-    try_close_steam(&steam_root);
+    let steam_root_prep = steam_root.clone();
+    let (cache_receipt, temp_install_dir, rollback_dir, mut guard) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        // 1. The installer tries to close Steam.
+        try_close_steam(&steam_root_prep);
 
-    // Automatically purge Steam download cache when reinstalling BetterSteamTools
-    let cache_receipt = clear_steam_download_cache_core(&steam_root);
+        // Automatically purge Steam download cache when reinstalling BetterSteamTools
+        let cache_receipt = clear_steam_download_cache_core(&steam_root_prep);
 
-    // Setup temporary installation and rollback backup directories
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp_install_dir =
-        std::env::temp_dir().join(format!("bettersteamtools-install-{}-{}", timestamp, count));
-    fs::create_dir_all(&temp_install_dir).map_err(|e| {
-        format!(
-            "Could not create temporary installation folder {}: {e}",
-            temp_install_dir.display()
-        )
-    })?;
+        // Setup temporary installation and rollback backup directories
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp_install_dir =
+            std::env::temp_dir().join(format!("bettersteamtools-install-{}-{}", timestamp, count));
+        fs::create_dir_all(&temp_install_dir).map_err(|e| {
+            format!(
+                "Could not create temporary installation folder {}: {e}",
+                temp_install_dir.display()
+            )
+        })?;
 
-    let rollback_dir = temp_install_dir.join("rollback_backup");
-    fs::create_dir_all(&rollback_dir).map_err(|e| {
-        format!(
-            "Could not create rollback backup directory {}: {e}",
-            rollback_dir.display()
-        )
-    })?;
+        let rollback_dir = temp_install_dir.join("rollback_backup");
+        fs::create_dir_all(&rollback_dir).map_err(|e| {
+            format!(
+                "Could not create rollback backup directory {}: {e}",
+                rollback_dir.display()
+            )
+        })?;
 
-    let mut guard = RollbackGuard::new();
+        let mut guard = RollbackGuard::new();
 
-    // 2. Backup & delete <Steam>\steam.cfg and <Steam>\hid.dll if they exist
-    let steam_cfg = steam_root.join("steam.cfg");
-    if steam_cfg.is_file() {
-        let steam_cfg_bak = rollback_dir.join("steam.cfg.bak");
-        fs::copy(&steam_cfg, &steam_cfg_bak)
-            .map_err(|e| format!("Failed to create backup for {}: {e}", steam_cfg.display()))?;
-        guard.push(RollbackAction::RestoreBackup {
-            dest: steam_cfg.clone(),
-            backup: steam_cfg_bak,
-        });
-        let _ = safe_remove_file(&steam_cfg);
-    }
+        // 2. Backup & delete <Steam>\steam.cfg and <Steam>\hid.dll if they exist
+        let steam_cfg = steam_root_prep.join("steam.cfg");
+        if steam_cfg.is_file() {
+            let steam_cfg_bak = rollback_dir.join("steam.cfg.bak");
+            fs::copy(&steam_cfg, &steam_cfg_bak)
+                .map_err(|e| format!("Failed to create backup for {}: {e}", steam_cfg.display()))?;
+            guard.push(RollbackAction::RestoreBackup {
+                dest: steam_cfg.clone(),
+                backup: steam_cfg_bak,
+            });
+            let _ = safe_remove_file(&steam_cfg);
+        }
 
-    let hid_dll = steam_root.join("hid.dll");
-    if hid_dll.is_file() {
-        let hid_dll_bak = rollback_dir.join("hid.dll.bak");
-        fs::copy(&hid_dll, &hid_dll_bak)
-            .map_err(|e| format!("Failed to create backup for {}: {e}", hid_dll.display()))?;
-        guard.push(RollbackAction::RestoreBackup {
-            dest: hid_dll.clone(),
-            backup: hid_dll_bak,
-        });
-        let _ = safe_remove_file(&hid_dll);
-    }
+        let hid_dll = steam_root_prep.join("hid.dll");
+        if hid_dll.is_file() {
+            let hid_dll_bak = rollback_dir.join("hid.dll.bak");
+            fs::copy(&hid_dll, &hid_dll_bak)
+                .map_err(|e| format!("Failed to create backup for {}: {e}", hid_dll.display()))?;
+            guard.push(RollbackAction::RestoreBackup {
+                dest: hid_dll.clone(),
+                backup: hid_dll_bak,
+            });
+            let _ = safe_remove_file(&hid_dll);
+        }
 
-    // Purge any colliding hook files from other plugins (e.g. OpenSteamTool, SteamDaddy, xinput)
-    let _ = purge_colliding_steam_dlls(&steam_root);
+        // Back up and purge any colliding hook files from other plugins (e.g. OpenSteamTool, SteamDaddy, xinput)
+        let colliding_files = [
+            "dwmapi.dll",
+            "dwmapi.ini",
+            "dwmapi.exp",
+            "dwmapi.lib",
+            "OpenSteamTool.dll",
+            "xinput1_4.dll",
+            "SteamDaddy.dll",
+        ];
+        for file in colliding_files {
+            let p = steam_root_prep.join(file);
+            if p.is_file() {
+                let bak = rollback_dir.join(format!("{file}.bak"));
+                if fs::copy(&p, &bak).is_ok() {
+                    guard.push(RollbackAction::RestoreBackup {
+                        dest: p.clone(),
+                        backup: bak,
+                    });
+                }
+            }
+        }
+        let _ = purge_colliding_steam_dlls(&steam_root_prep);
+
+        Ok((cache_receipt, temp_install_dir, rollback_dir, guard))
+    })
+    .await
+    .map_err(|e| format!("BetterSteamTools preflight task failed: {e}"))??;
 
     // 3. Download the ZIP into the temporary folder
     let temp_zip_path = temp_install_dir.join("bettersteamtools.zip");
@@ -2812,38 +2882,22 @@ pub async fn install_better_steam_tools_with_metadata_impl(
     let download_result = if effective_url.starts_with("http://")
         || effective_url.starts_with("https://")
     {
-        let mut default_headers = reqwest::header::HeaderMap::new();
-        default_headers.insert(
-            reqwest::header::REFERER,
-            reqwest::header::HeaderValue::from_static("https://gofile.io/"),
-        );
-        default_headers.insert(
-            reqwest::header::ACCEPT,
-            reqwest::header::HeaderValue::from_static("*/*"),
-        );
+        let client = bst_download_client()?;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(90))
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
-            .default_headers(default_headers)
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()
-            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
-
-        let primary_result = download_zip_to_file(&client, &effective_url, &temp_zip_path).await;
+        let primary_result = download_zip_to_file(client, &effective_url, &temp_zip_path).await;
         if primary_result.is_err() {
             // Try backend URL /api/bettersteamtools
             let backend_candidate = format!("{}/api/bettersteamtools", get_backend_api_url());
             if backend_candidate != effective_url {
-                if let Ok(()) = download_zip_to_file(&client, &backend_candidate, &temp_zip_path).await {
+                if let Ok(()) = download_zip_to_file(client, &backend_candidate, &temp_zip_path).await {
                     Ok(())
                 } else if FALLBACK_BETTER_STEAM_TOOLS_URL != effective_url {
-                    download_zip_to_file(&client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
+                    download_zip_to_file(client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
                 } else {
                     primary_result
                 }
             } else if FALLBACK_BETTER_STEAM_TOOLS_URL != effective_url {
-                download_zip_to_file(&client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
+                download_zip_to_file(client, FALLBACK_BETTER_STEAM_TOOLS_URL, &temp_zip_path).await
             } else {
                 primary_result
             }
@@ -2853,29 +2907,50 @@ pub async fn install_better_steam_tools_with_metadata_impl(
     } else {
         let local_path_str = effective_url
             .strip_prefix("file://")
-            .unwrap_or(&effective_url);
-        let local_path = Path::new(local_path_str);
-        if local_path.is_file() {
-            fs::copy(local_path, &temp_zip_path)
-                .map(|_| ())
-                .map_err(|e| format!("Failed copying local archive {}: {e}", local_path.display()))
-        } else {
-            Err(format!("Archive file not found: {}", local_path.display()))
-        }
+            .unwrap_or(&effective_url)
+            .to_string();
+        let dest_zip = temp_zip_path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let local_path = Path::new(&local_path_str);
+            if local_path.is_file() {
+                fs::copy(local_path, &dest_zip)
+                    .map(|_| ())
+                    .map_err(|e| format!("Failed copying local archive {}: {e}", local_path.display()))
+            } else {
+                Err(format!("Archive file not found: {}", local_path.display()))
+            }
+        })
+        .await
+        .map_err(|e| format!("Local archive copy task failed: {e}"))?
     };
 
     if let Err(err) = download_result {
-        guard.rollback();
-        let _ = fs::remove_dir_all(&temp_install_dir);
+        let temp_dir_cleanup = temp_install_dir.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            guard.rollback();
+            let _ = fs::remove_dir_all(&temp_dir_cleanup);
+        })
+        .await;
         return Err(format!(
             "Failed to retrieve BetterSteamTools archive (changes undone): {err}"
         ));
     }
 
     // Verify file integrity and validate checksum if expected
-    if let Err(checksum_err) = verify_archive_integrity(&temp_zip_path, expected_sha256.as_deref()) {
-        guard.rollback();
-        let _ = fs::remove_dir_all(&temp_install_dir);
+    let verify_zip = temp_zip_path.clone();
+    let expected_sha_c = expected_sha256.clone();
+    let verify_result = tauri::async_runtime::spawn_blocking(move || {
+        verify_archive_integrity(&verify_zip, expected_sha_c.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Archive verification task failed: {e}"))?;
+    if let Err(checksum_err) = verify_result {
+        let temp_dir_cleanup = temp_install_dir.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            guard.rollback();
+            let _ = fs::remove_dir_all(&temp_dir_cleanup);
+        })
+        .await;
         return Err(format!("Archive verification failed: {checksum_err}"));
     }
 

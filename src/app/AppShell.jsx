@@ -2,6 +2,7 @@ import { useState, useMemo, lazy, Suspense } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Heart, LoaderCircle, Minus, Play, Sidebar, Square, X } from 'lucide-react';
 import { typeClass } from '../components/ui/Button';
+import { bindInert } from '../lib/dom';
 import { gameMediaUrl, handleGameImageError } from '../lib/gameMedia';
 import { SearchView } from '../views/SearchView';
 import { HomeView } from '../views/HomeView';
@@ -14,6 +15,7 @@ import { PlaceholderGameDialog } from '../components/modals/PlaceholderGameDialo
 import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
 import { UpdateDialog } from '../components/modals/UpdateDialog';
 import { BetterSteamToolsDialog } from '../components/modals/BetterSteamToolsDialog';
+import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
 
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
@@ -39,6 +41,7 @@ export default function AppShell({
   clearArtworkCache,
   clearLibrary,
   clearWebviewCache,
+  closeToTray = true,
   closeWindow,
   customSteamFolder,
   executeInstall,
@@ -84,6 +87,12 @@ export default function AppShell({
   onApplyBypass,
   onLaunchWithoutBypass,
   onCancelBypass,
+  pendingSyncConflict = null,
+  resolvingSyncConflict = false,
+  syncConflictAction = '',
+  syncConflictError = '',
+  onResolveSyncConflict,
+  onCancelSyncConflict,
   onGameImported,
   askToInstallBypass,
   onAskToInstallBypassChange,
@@ -103,6 +112,7 @@ export default function AppShell({
   resizeHandles,
   runningGameIds,
   setAutoRotate,
+  setCloseToTray,
   setCustomSteamFolder,
   setFrostedMenus,
   setFrostedSidebar,
@@ -336,7 +346,7 @@ export default function AppShell({
 
         <div className="window-stage absolute inset-0 z-0">
           {mountedTabs.has('home') && (
-            <div className={activeTab === 'home' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'home'} inert={activeTab !== 'home'}>
+            <div className={activeTab === 'home' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'home'} ref={bindInert(activeTab !== 'home')}>
               <HomeView
                 featuredGames={featuredGames}
                 recentGames={steamRecentGames}
@@ -359,7 +369,7 @@ export default function AppShell({
             </div>
           )}
           {mountedTabs.has('search') && (
-            <div className={activeTab === 'search' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'search'} inert={activeTab !== 'search'}>
+            <div className={activeTab === 'search' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'search'} ref={bindInert(activeTab !== 'search')}>
               <SearchView
                 featuredGames={featuredGames}
                 libraryGameIds={libraryGameIdsForUi}
@@ -370,7 +380,7 @@ export default function AppShell({
             </div>
           )}
           {mountedTabs.has('library') && (
-            <div className={activeTab === 'library' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'library'} inert={activeTab !== 'library'}>
+            <div className={activeTab === 'library' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'library'} ref={bindInert(activeTab !== 'library')}>
               <LibraryView
                 featuredGames={libraryCatalogGames}
                 libraryGameIds={libraryGameIdsForUi}
@@ -402,7 +412,7 @@ export default function AppShell({
             </div>
           )}
           {mountedTabs.has('downloads') && (
-            <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} inert={activeTab !== 'downloads'}>
+            <div className={activeTab === 'downloads' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'downloads'} ref={bindInert(activeTab !== 'downloads')}>
               <Suspense fallback={null}>
                 <DownloadsView
                   isActive={activeTab === 'downloads'}
@@ -411,7 +421,7 @@ export default function AppShell({
             </div>
           )}
           {mountedTabs.has('settings') && (
-            <div className={activeTab === 'settings' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'settings'} inert={activeTab !== 'settings'}>
+            <div className={activeTab === 'settings' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'settings'} ref={bindInert(activeTab !== 'settings')}>
               <Suspense fallback={null}>
                 <SettingsView
                   frostedSidebar={frostedSidebar}
@@ -426,6 +436,8 @@ export default function AppShell({
                   onReduceMotionChange={setReduceMotion}
                   startupPage={startupPage}
                   onStartupPageChange={setStartupPage}
+                  closeToTray={closeToTray}
+                  onCloseToTrayChange={setCloseToTray}
                   includeManifests={includeManifests}
                   onIncludeManifestsChange={setIncludeManifests}
                   steamDirectory={customSteamFolder || steamSnapshot?.steamRoot || ''}
@@ -521,6 +533,16 @@ export default function AppShell({
           autoUpdateEnabled={Boolean(betterSteamToolsUpdater?.autoUpdateEnabled)}
           onConfirm={betterSteamToolsUpdater?.applyBstUpdate}
           onDismiss={betterSteamToolsUpdater?.dismissDialog}
+        />
+
+        <SyncConflictDialog
+          conflict={pendingSyncConflict}
+          context="launch"
+          resolving={resolvingSyncConflict}
+          resolvingAction={syncConflictAction}
+          error={syncConflictError}
+          onResolve={onResolveSyncConflict}
+          onCancel={onCancelSyncConflict}
         />
 
         {/* In-app Window Controls */}

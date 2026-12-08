@@ -11,9 +11,10 @@ export const UpdateDialog = ({
   onApplyUpdate,
   onDismiss,
 }) => {
+  const [showNotes, setShowNotes] = useState(false);
+
   if (!open || !updateInfo?.update_available) return null;
 
-  const [showNotes, setShowNotes] = useState(false);
   const isDownloading = status === 'downloading';
   const isReady = status === 'ready';
   const isError = status === 'error';

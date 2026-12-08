@@ -16,6 +16,7 @@ export function useNewsFeed(backendApiUrl) {
   useEffect(() => {
     const baseUrl = sanitizeBackendUrl(backendApiUrl);
     const controller = new AbortController();
+    let isCleanup = false;
     const timeout = window.setTimeout(() => controller.abort(), 12000);
     setNewsStatus('loading');
 
@@ -36,13 +37,13 @@ export function useNewsFeed(backendApiUrl) {
           item && typeof item.id === 'string' && typeof item.title === 'string' &&
           typeof item.category === 'string',
         );
-        if (!controller.signal.aborted) {
+        if (!isCleanup && !controller.signal.aborted) {
           setNewsItems(results);
           setNewsStatus('ready');
         }
       })
       .catch((error) => {
-        if (controller.signal.aborted) return;
+        if (isCleanup) return;
         console.warn('Unable to load DeadStream News:', error);
         setNewsItems([]);
         setNewsStatus('offline');
@@ -52,6 +53,7 @@ export function useNewsFeed(backendApiUrl) {
       });
 
     return () => {
+      isCleanup = true;
       window.clearTimeout(timeout);
       controller.abort();
     };
