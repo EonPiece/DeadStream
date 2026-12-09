@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::{
     collections::hash_map::RandomState,
     hash::{BuildHasher, Hash, Hasher},
+    io::{Read, Seek, SeekFrom},
     net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -141,7 +142,11 @@ pub(crate) struct Aria2DownloadStatus {
     pub connections: Option<String>,
     #[serde(default)]
     pub info_hash: Option<String>,
+    #[serde(default)]
+    pub files_verified: Option<bool>,
 }
+
+const DEFAULT_BT_TRACKERS: &str = "udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce,udp://tracker.tiny-vps.com:6969/announce";
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -203,14 +208,12 @@ impl Aria2Service {
         let dht_file = app_data_dir.join("dht.dat");
         let log_file = app_data_dir.join("aria2.log");
 
-        // Remove empty/corrupt dht.dat so DHT startup initializes cleanly
-        if let Ok(meta) = std::fs::metadata(&dht_file) {
-            if meta.len() == 0 {
-                let _ = std::fs::remove_file(&dht_file);
-            }
+        // Remove empty or corrupt dht.dat so DHT startup initializes cleanly
+        if should_reset_dht_file(&dht_file, &log_file) {
+            let _ = std::fs::remove_file(&dht_file);
         }
 
-        // Sanitize session file: remove invalid options, upgrade NTFS allocation, and deduplicate duplicate torrents
+        // Sanitize session file: remove invalid options, fix Windows file-allocation, and deduplicate duplicate torrents
         prepare_session_file(&session_file, default_alloc);
 
         let mut command = Command::new(&executable);
@@ -223,15 +226,15 @@ impl Aria2Service {
             .arg("--rpc-max-request-size=16M")
             .arg(format!("--rpc-listen-port={port}"))
             .arg(format!("--rpc-secret={secret}"))
-            .arg("--max-concurrent-downloads=1")
+            .arg("--max-concurrent-downloads=2")
             .arg("--max-connection-per-server=16")
             .arg("--split=16")
             .arg("--min-split-size=4M")
-            .arg("--max-tries=0")
+            .arg("--max-tries=5")
             .arg("--retry-wait=3")
             .arg("--connect-timeout=15")
-            .arg("--timeout=30")
-            .arg("--max-file-not-found=0")
+            .arg("--timeout=45")
+            .arg("--max-file-not-found=3")
             .arg("--continue=true")
             .arg("--auto-save-interval=5")
             .arg(format!("--save-session={}", session_file.to_string_lossy()))
@@ -257,10 +260,12 @@ impl Aria2Service {
             .arg("--bt-load-saved-metadata=true")
             .arg("--follow-torrent=true")
             .arg("--bt-prioritize-piece=head,tail")
-            .arg("--bt-tracker=udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce")
+            .arg(format!("--bt-tracker={DEFAULT_BT_TRACKERS}"))
             .arg("--seed-time=0")
-            .arg("--bt-max-peers=64")
-            .arg("--peer-agent=DeadStream/0.1")
+            .arg("--bt-max-peers=80")
+            .arg("--bt-tracker-connect-timeout=10")
+            .arg("--bt-tracker-timeout=15")
+            .arg("--peer-agent=DeadStream/1.2")
             .arg("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -299,12 +304,6 @@ impl Aria2Service {
             return Err(error);
         }
         let connection = running.connection.clone();
-        // Purge any stale completed/stopped results from previous sessions so dead tasks never recreate folders
-        let startup_conn = connection.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = startup_conn.call("aria2.purgeDownloadResult", vec![]).await;
-            let _ = startup_conn.call("aria2.saveSession", vec![]).await;
-        });
         *process_guard = Some(running);
         Ok(connection)
     }
@@ -419,15 +418,28 @@ impl Aria2Service {
         match conn.call(method, params.clone()).await {
             Ok(val) => Ok(val),
             Err(err) if err.starts_with("Could not contact the local aria2 engine:") => {
-                let is_responsive = if let Ok(ping_client) = build_rpc_client(Duration::from_secs(2)) {
-                    conn.call_with_client(&ping_client, "aria2.getVersion", vec![], true)
-                        .await
-                        .is_ok()
-                } else {
-                    false
-                };
-                if is_responsive {
-                    return Err(err);
+                // Only kill/restart aria2c if it actually exited or fails repeated pings
+                let process_alive = self
+                    .existing_connection()
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if process_alive {
+                    if let Ok(ping_client) = build_rpc_client(Duration::from_secs(4)) {
+                        for _ in 0..2 {
+                            if conn
+                                .call_with_client(&ping_client, "aria2.getVersion", vec![], true)
+                                .await
+                                .is_ok()
+                            {
+                                return Err(err);
+                            }
+                            let _ = tauri::async_runtime::spawn_blocking(|| {
+                                thread::sleep(Duration::from_millis(300));
+                            })
+                            .await;
+                        }
+                    }
                 }
                 self.restart_if_matches(&conn);
                 let fresh = self.connection(app)?;
@@ -607,18 +619,42 @@ pub(crate) fn recommended_file_allocation(destination: &Path) -> &'static str {
         if ok != 0 {
             let len = fs_name.iter().position(|&c| c == 0).unwrap_or(fs_name.len());
             let name = String::from_utf16_lossy(&fs_name[..len]).to_ascii_uppercase();
+            // Avoid falloc on Windows: without SeManageVolumePrivilege aria2c blocks the whole loop zero-filling files
             if name == "NTFS" || name == "REFS" {
-                return "falloc";
+                return "trunc";
             }
             return "none";
         }
-        "falloc"
+        "trunc"
     }
     #[cfg(not(windows))]
     {
         let _ = destination;
         "trunc"
     }
+}
+
+fn should_reset_dht_file(dht_file: &Path, log_file: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(dht_file) else {
+        return false;
+    };
+    if meta.len() < 32 {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(log_file) else {
+        return false;
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = len.saturating_sub(16_384);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return false;
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let tail = String::from_utf8_lossy(&buf);
+    tail.contains("Failed to load DHT routing table")
 }
 
 pub(crate) fn extract_btih(uri: &str) -> Option<String> {
@@ -699,16 +735,17 @@ fn sanitize_session_content(
                 options: Vec::new(),
             });
         } else if let Some(current) = blocks.last_mut() {
-            if trimmed.starts_with("check-integrity=")
-                || trimmed.starts_with("conditional-get=")
-                || trimmed.starts_with("force-save=")
-            {
+            if trimmed.starts_with("conditional-get=") || trimmed.starts_with("force-save=") {
                 continue;
             }
             if trimmed.starts_with("file-allocation=") {
                 if let Some(alloc) = default_alloc {
                     current.options.push(format!(" file-allocation={alloc}"));
                 }
+                continue;
+            }
+            if trimmed.starts_with("max-tries=0") && extract_btih(&current.uri_line).is_none() {
+                current.options.push(" max-tries=5".to_owned());
                 continue;
             }
             if trimmed == "bt-save-metadata=false" {
@@ -1056,8 +1093,8 @@ pub(crate) async fn aria2_add_download(
     if let Ok(results) = connection
         .multicall(vec![
             ("aria2.tellActive", vec![json!(["gid", "status", "dir", "infoHash", "files"])]),
-            ("aria2.tellWaiting", vec![json!(0), json!(100), json!(["gid", "status", "dir", "infoHash", "files"])]),
-            ("aria2.tellStopped", vec![json!(0), json!(100), json!(["gid", "status", "dir", "infoHash", "files"])]),
+            ("aria2.tellWaiting", vec![json!(0), json!(1000), json!(["gid", "status", "dir", "infoHash", "files"])]),
+            ("aria2.tellStopped", vec![json!(0), json!(1000), json!(["gid", "status", "dir", "infoHash", "files"])]),
         ])
         .await
     {
@@ -1116,68 +1153,14 @@ pub(crate) async fn aria2_add_download(
         }
     }
 
-    let mut options = serde_json::Map::new();
-    options.insert("dir".to_owned(), json!(destination.to_string_lossy()));
-    options.insert("continue".to_owned(), json!("true"));
-    options.insert("max-connection-per-server".to_owned(), json!("16"));
-    options.insert("split".to_owned(), json!("16"));
-    options.insert("min-split-size".to_owned(), json!("4M"));
-    options.insert("max-tries".to_owned(), json!("0"));
-    options.insert("retry-wait".to_owned(), json!("3"));
-    options.insert("connect-timeout".to_owned(), json!("15"));
-    options.insert("timeout".to_owned(), json!("30"));
-    options.insert("max-file-not-found".to_owned(), json!("0"));
-    options.insert("auto-save-interval".to_owned(), json!("5"));
     let allow_overwrite = request.allow_overwrite.unwrap_or(true);
-    options.insert(
-        "allow-overwrite".to_owned(),
-        json!(allow_overwrite.to_string()),
+    let options = build_download_options(
+        Some(destination.as_path()),
+        &urls,
+        alloc_method,
+        allow_overwrite,
+        request.file_name.as_deref(),
     );
-    options.insert(
-        "auto-file-renaming".to_owned(),
-        json!((!allow_overwrite).to_string()),
-    );
-    options.insert("http-accept-gzip".to_owned(), json!("true"));
-    options.insert("remote-time".to_owned(), json!("true"));
-    options.insert("reuse-uri".to_owned(), json!("true"));
-    options.insert("file-allocation".to_owned(), json!(alloc_method));
-    options.insert(
-        "user-agent".to_owned(),
-        json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
-    );
-
-    let is_torrent = urls.iter().any(|u| u.starts_with("magnet:") || u.ends_with(".torrent"));
-    if is_torrent {
-        options.insert("check-integrity".to_owned(), json!("false"));
-        options.insert("bt-enable-lpd".to_owned(), json!("true"));
-        options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("true"));
-        options.insert("bt-load-saved-metadata".to_owned(), json!("true"));
-        options.insert("follow-torrent".to_owned(), json!("true"));
-        options.insert("allow-overwrite".to_owned(), json!("true"));
-        options.insert("auto-file-renaming".to_owned(), json!("false"));
-        options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("64"));
-        options.insert("seed-time".to_owned(), json!("0"));
-        options.insert(
-            "bt-tracker".to_owned(),
-            json!("udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce"),
-        );
-    } else {
-        options.insert("check-integrity".to_owned(), json!("false"));
-        if let Some(first_url) = urls.first() {
-            if let Ok(parsed) = reqwest::Url::parse(first_url) {
-                if let Some(host) = parsed.host_str() {
-                    let referer = format!("{}://{}/", parsed.scheme(), host);
-                    options.insert("referer".to_owned(), json!(referer));
-                }
-            }
-        }
-    }
-
-    if let Some(file_name) = request.file_name.as_deref() {
-        options.insert("out".to_owned(), json!(file_name.trim()));
-    }
     let result = service
         .call_with_recovery(&app, "aria2.addUri", vec![json!(urls), Value::Object(options)])
         .await?;
@@ -1189,6 +1172,80 @@ pub(crate) async fn aria2_add_download(
         let _ = conn.call("aria2.saveSession", vec![]).await;
     }
     Ok(gid)
+}
+
+fn is_torrent_url_list(urls: &[String]) -> bool {
+    urls.iter().any(|u| {
+        let lower = u.trim().to_ascii_lowercase();
+        lower.starts_with("magnet:") || lower.ends_with(".torrent") || lower.contains(".torrent?")
+    })
+}
+
+fn build_download_options(
+    dir: Option<&Path>,
+    urls: &[String],
+    alloc_method: &str,
+    allow_overwrite: bool,
+    file_name: Option<&str>,
+) -> serde_json::Map<String, Value> {
+    let mut options = serde_json::Map::new();
+    if let Some(d) = dir {
+        options.insert("dir".to_owned(), json!(d.to_string_lossy()));
+    }
+    options.insert("continue".to_owned(), json!("true"));
+    options.insert("max-connection-per-server".to_owned(), json!("16"));
+    options.insert("split".to_owned(), json!("16"));
+    options.insert("min-split-size".to_owned(), json!("4M"));
+    options.insert("retry-wait".to_owned(), json!("3"));
+    options.insert("connect-timeout".to_owned(), json!("15"));
+    options.insert("timeout".to_owned(), json!("45"));
+    options.insert("auto-save-interval".to_owned(), json!("5"));
+    options.insert("allow-overwrite".to_owned(), json!(allow_overwrite.to_string()));
+    options.insert("auto-file-renaming".to_owned(), json!((!allow_overwrite).to_string()));
+    options.insert("http-accept-gzip".to_owned(), json!("true"));
+    options.insert("remote-time".to_owned(), json!("true"));
+    options.insert("reuse-uri".to_owned(), json!("true"));
+    options.insert("file-allocation".to_owned(), json!(alloc_method));
+    options.insert(
+        "user-agent".to_owned(),
+        json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+    );
+
+    if is_torrent_url_list(urls) {
+        options.insert("max-tries".to_owned(), json!("0"));
+        options.insert("max-file-not-found".to_owned(), json!("0"));
+        options.insert("check-integrity".to_owned(), json!("true"));
+        options.insert("bt-enable-lpd".to_owned(), json!("true"));
+        options.insert("enable-dht".to_owned(), json!("true"));
+        options.insert("bt-save-metadata".to_owned(), json!("true"));
+        options.insert("bt-load-saved-metadata".to_owned(), json!("true"));
+        options.insert("follow-torrent".to_owned(), json!("true"));
+        options.insert("allow-overwrite".to_owned(), json!("true"));
+        options.insert("auto-file-renaming".to_owned(), json!("false"));
+        options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
+        options.insert("bt-max-peers".to_owned(), json!("80"));
+        options.insert("bt-tracker-connect-timeout".to_owned(), json!("10"));
+        options.insert("bt-tracker-timeout".to_owned(), json!("15"));
+        options.insert("seed-time".to_owned(), json!("0"));
+        options.insert("bt-tracker".to_owned(), json!(DEFAULT_BT_TRACKERS));
+    } else {
+        options.insert("max-tries".to_owned(), json!("5"));
+        options.insert("max-file-not-found".to_owned(), json!("3"));
+        options.insert("check-integrity".to_owned(), json!("false"));
+        if let Some(first_url) = urls.first() {
+            if let Ok(parsed) = reqwest::Url::parse(first_url) {
+                if let Some(host) = parsed.host_str() {
+                    let referer = format!("{}://{}/", parsed.scheme(), host);
+                    options.insert("referer".to_owned(), json!(referer));
+                }
+            }
+        }
+    }
+
+    if let Some(name) = file_name.map(str::trim).filter(|s| !s.is_empty()) {
+        options.insert("out".to_owned(), json!(name));
+    }
+    options
 }
 
 #[tauri::command]
@@ -1225,8 +1282,10 @@ pub(crate) async fn aria2_download_status(
             ],
         )
         .await?;
-    serde_json::from_value(result)
-        .map_err(|error| format!("aria2 returned an invalid download status: {error}"))
+    let mut status: Aria2DownloadStatus = serde_json::from_value(result)
+        .map_err(|error| format!("aria2 returned an invalid download status: {error}"))?;
+    verify_completed_download_on_disk(&mut status);
+    Ok(status)
 }
 
 pub(crate) fn is_safe_to_remove_directory(dir: &Path, app: &AppHandle) -> bool {
@@ -1410,68 +1469,22 @@ async fn retry_download_impl(
     // Remove the previous stopped/errored result
     let _ = connection.call("aria2.removeDownloadResult", vec![json!(gid)]).await;
 
-    // Re-add download with continue enabled
-    let mut options = serde_json::Map::new();
+    // Re-add download using the shared option builder
     let alloc_method = dir
         .as_deref()
         .map(Path::new)
         .map(recommended_file_allocation)
         .unwrap_or_else(|| recommended_file_allocation(&resolve_default_download_directory(app)));
-    if let Some(ref d) = dir {
-        options.insert("dir".to_owned(), json!(d));
-    }
-    options.insert("continue".to_owned(), json!("true"));
-    options.insert("max-connection-per-server".to_owned(), json!("16"));
-    options.insert("split".to_owned(), json!("16"));
-    options.insert("min-split-size".to_owned(), json!("4M"));
-    options.insert("max-tries".to_owned(), json!("0"));
-    options.insert("retry-wait".to_owned(), json!("3"));
-    options.insert("connect-timeout".to_owned(), json!("15"));
-    options.insert("timeout".to_owned(), json!("30"));
-    options.insert("max-file-not-found".to_owned(), json!("0"));
-    options.insert("auto-save-interval".to_owned(), json!("5"));
-    options.insert("allow-overwrite".to_owned(), json!("true"));
-    options.insert("auto-file-renaming".to_owned(), json!("false"));
-    options.insert("http-accept-gzip".to_owned(), json!("true"));
-    options.insert("remote-time".to_owned(), json!("true"));
-    options.insert("reuse-uri".to_owned(), json!("true"));
-    options.insert("file-allocation".to_owned(), json!(alloc_method));
-    options.insert(
-        "user-agent".to_owned(),
-        json!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+    let options = build_download_options(
+        dir.as_deref().map(Path::new),
+        &urls,
+        alloc_method,
+        true,
+        None,
     );
 
-    let is_torrent = urls.iter().any(|u| u.starts_with("magnet:") || u.ends_with(".torrent"));
-    if is_torrent {
-        options.insert("check-integrity".to_owned(), json!("false"));
-        options.insert("bt-enable-lpd".to_owned(), json!("true"));
-        options.insert("enable-dht".to_owned(), json!("true"));
-        options.insert("bt-save-metadata".to_owned(), json!("true"));
-        options.insert("bt-load-saved-metadata".to_owned(), json!("true"));
-        options.insert("follow-torrent".to_owned(), json!("true"));
-        options.insert("allow-overwrite".to_owned(), json!("true"));
-        options.insert("auto-file-renaming".to_owned(), json!("false"));
-        options.insert("bt-prioritize-piece".to_owned(), json!("head,tail"));
-        options.insert("bt-max-peers".to_owned(), json!("64"));
-        options.insert("seed-time".to_owned(), json!("0"));
-        options.insert(
-            "bt-tracker".to_owned(),
-            json!("udp://tracker.opentrackr.org:1337/announce,http://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://tracker.moeking.me:6969/announce,udp://opentor.net:6969/announce,udp://tracker.dler.org:6969/announce,udp://explodie.org:6969/announce,udp://tracker.openbittorrent.com:6969/announce"),
-        );
-    } else {
-        options.insert("check-integrity".to_owned(), json!("false"));
-        if let Some(first_url) = urls.first() {
-            if let Ok(parsed) = reqwest::Url::parse(first_url) {
-                if let Some(host) = parsed.host_str() {
-                    let referer = format!("{}://{}/", parsed.scheme(), host);
-                    options.insert("referer".to_owned(), json!(referer));
-                }
-            }
-        }
-    }
-
-    let result = connection
-        .call("aria2.addUri", vec![json!(urls), Value::Object(options)])
+    let result = service
+        .call_with_recovery(app, "aria2.addUri", vec![json!(urls), Value::Object(options)])
         .await?;
 
     let new_gid = result
@@ -1710,8 +1723,8 @@ pub(crate) async fn purge_matching_downloads(
         if let Ok(results) = connection
             .multicall(vec![
                 ("aria2.tellActive", vec![scan_keys.clone()]),
-                ("aria2.tellWaiting", vec![json!(0), json!(100), scan_keys.clone()]),
-                ("aria2.tellStopped", vec![json!(0), json!(100), scan_keys]),
+                ("aria2.tellWaiting", vec![json!(0), json!(1000), scan_keys.clone()]),
+                ("aria2.tellStopped", vec![json!(0), json!(1000), scan_keys]),
             ])
             .await
         {
@@ -1952,7 +1965,226 @@ fn parse_aria2_status_item(item: &Value) -> Option<Aria2DownloadStatus> {
             _ => String::new(),
         }),
         info_hash: item.get("infoHash").and_then(Value::as_str).map(String::from),
+        files_verified: None,
     })
+}
+
+fn looks_like_html_or_error_page(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "html" | "htm" | "xml" | "svg" | "txt") {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 512];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    if n == 0 {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+    let trimmed = head.trim_start();
+    trimmed.starts_with("<!doctype html")
+        || trimmed.starts_with("<html")
+        || trimmed.starts_with("<head")
+        || trimmed.starts_with("<title")
+        || trimmed.starts_with("<script")
+        || trimmed.starts_with("<?xml")
+        || trimmed.starts_with("{\"error\"")
+        || (head.contains("<html") && (head.contains("<body") || head.contains("cloudflare") || head.contains("captcha")))
+}
+
+fn has_aria2_control_file(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_end_matches(&['\\', '/'][..]);
+    if trimmed.is_empty() {
+        return false;
+    }
+    Path::new(&format!("{trimmed}.aria2")).is_file()
+}
+
+pub(crate) fn verify_completed_download_on_disk(status: &mut Aria2DownloadStatus) {
+    if status.status != "complete" {
+        return;
+    }
+
+    let has_followed_by = status
+        .followed_by
+        .as_ref()
+        .is_some_and(|list| !list.is_empty());
+    if has_followed_by {
+        status.files_verified = Some(false);
+        return;
+    }
+
+    let total = status.total_length.trim().parse::<u64>().unwrap_or(0);
+    let completed = status.completed_length.trim().parse::<u64>().unwrap_or(0);
+    let is_torrent = status.bittorrent.is_some();
+
+    let first_path_lower = status
+        .files
+        .first()
+        .map(|f| f.path.to_ascii_lowercase())
+        .unwrap_or_default();
+    let bt_name_lower = status
+        .bittorrent
+        .as_ref()
+        .and_then(|bt| bt.get("info"))
+        .and_then(|info| info.get("name"))
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let is_metadata_stub = is_torrent
+        && (first_path_lower.contains("[memory]")
+            || first_path_lower.contains("[metadata]")
+            || bt_name_lower.contains("[memory]")
+            || bt_name_lower.contains("[metadata]")
+            || first_path_lower.ends_with(".torrent"));
+
+    if total == 0 || completed < total {
+        status.status = "error".to_owned();
+        status.error_code = "7".to_owned();
+        status.error_message = "Download stopped before finishing all bytes.".to_owned();
+        status.files_verified = Some(false);
+        return;
+    }
+
+    if is_metadata_stub && total < 10 * 1024 * 1024 {
+        status.status = "error".to_owned();
+        status.error_code = "7".to_owned();
+        status.error_message = "Magnet metadata finished without starting the payload download.".to_owned();
+        status.files_verified = Some(false);
+        return;
+    }
+
+    if let Some(dir_str) = status.dir.as_deref() {
+        let dir_path = Path::new(dir_str);
+        if has_aria2_control_file(dir_path) {
+            status.status = "error".to_owned();
+            status.error_code = "7".to_owned();
+            status.error_message = "Incomplete download control file (.aria2) still present on disk.".to_owned();
+            status.files_verified = Some(false);
+            return;
+        }
+    }
+
+    for file in &status.files {
+        let p_str = file.path.trim();
+        if p_str.is_empty() || p_str.starts_with('[') {
+            continue;
+        }
+        let p = Path::new(p_str);
+        if has_aria2_control_file(p) {
+            status.status = "error".to_owned();
+            status.error_code = "7".to_owned();
+            status.error_message = "Incomplete download control file (.aria2) still present on disk.".to_owned();
+            status.files_verified = Some(false);
+            return;
+        }
+    }
+
+    if !is_torrent {
+        if total < 100 * 1024 {
+            status.status = "error".to_owned();
+            status.error_code = "28".to_owned();
+            status.error_message =
+                "Mirror link expired or returned an error page instead of the game download.".to_owned();
+            status.files_verified = Some(false);
+            return;
+        }
+
+        let mut verified_any = false;
+        for file in &status.files {
+            let p_str = file.path.trim();
+            if p_str.is_empty() {
+                continue;
+            }
+            let p = Path::new(p_str);
+            if p.is_file() {
+                let actual_len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                let expected_len = file
+                    .length
+                    .as_deref()
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .unwrap_or(total);
+                if actual_len < expected_len || actual_len == 0 {
+                    status.status = "error".to_owned();
+                    status.error_code = "7".to_owned();
+                    status.error_message =
+                        "Downloaded file on disk is incomplete compared to expected size.".to_owned();
+                    status.files_verified = Some(false);
+                    return;
+                }
+                if looks_like_html_or_error_page(p) {
+                    status.status = "error".to_owned();
+                    status.error_code = "28".to_owned();
+                    status.error_message =
+                        "Mirror returned an HTML error or anti-bot page instead of the game file. Try another mirror or torrent."
+                            .to_owned();
+                    status.files_verified = Some(false);
+                    return;
+                }
+                verified_any = true;
+            }
+        }
+        status.files_verified = Some(verified_any);
+        return;
+    }
+
+    // For BitTorrent: verify any files still on disk match expected lengths and aren't empty/truncated
+    let mut existing_verified = 0usize;
+    let mut missing_expected = 0usize;
+    for file in &status.files {
+        let p_str = file.path.trim();
+        if p_str.is_empty() || p_str.starts_with('[') {
+            continue;
+        }
+        let expected_len = file
+            .length
+            .as_deref()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let done_len = file
+            .completed_length
+            .as_deref()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(expected_len);
+        if expected_len == 0 || done_len < expected_len {
+            continue;
+        }
+        let p = Path::new(p_str);
+        if let Ok(meta) = std::fs::metadata(p) {
+            if meta.len() < expected_len {
+                status.status = "error".to_owned();
+                status.error_code = "7".to_owned();
+                status.error_message =
+                    "Downloaded torrent file on disk is smaller than expected.".to_owned();
+                status.files_verified = Some(false);
+                return;
+            }
+            existing_verified += 1;
+        } else {
+            missing_expected += 1;
+        }
+    }
+
+    if existing_verified > 0 && missing_expected > 0 {
+        // Partial files present on disk while other expected payload files are missing -> incomplete
+        status.status = "error".to_owned();
+        status.error_code = "7".to_owned();
+        status.error_message = "Some downloaded torrent files are missing on disk.".to_owned();
+        status.files_verified = Some(false);
+        return;
+    }
+
+    status.files_verified = Some(existing_verified > 0);
 }
 
 #[tauri::command]
@@ -1983,8 +2215,8 @@ pub(crate) async fn aria2_list_downloads(
     let (active_res, waiting_res, stopped_res) = if let Ok(batch) = connection
         .multicall(vec![
             ("aria2.tellActive", vec![keys.clone()]),
-            ("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()]),
-            ("aria2.tellStopped", vec![json!(0), json!(100), keys.clone()]),
+            ("aria2.tellWaiting", vec![json!(0), json!(1000), keys.clone()]),
+            ("aria2.tellStopped", vec![json!(0), json!(1000), keys.clone()]),
         ])
         .await
     {
@@ -1997,8 +2229,8 @@ pub(crate) async fn aria2_list_downloads(
     } else {
         (
             connection.call("aria2.tellActive", vec![keys.clone()]).await,
-            connection.call("aria2.tellWaiting", vec![json!(0), json!(100), keys.clone()]).await,
-            connection.call("aria2.tellStopped", vec![json!(0), json!(100), keys]).await,
+            connection.call("aria2.tellWaiting", vec![json!(0), json!(1000), keys.clone()]).await,
+            connection.call("aria2.tellStopped", vec![json!(0), json!(1000), keys]).await,
         )
     };
 
@@ -2012,8 +2244,9 @@ pub(crate) async fn aria2_list_downloads(
     let mut add_items = |val: &Value| {
         if let Some(list) = val.as_array() {
             for item in list {
-                if let Some(status) = parse_aria2_status_item(item) {
+                if let Some(mut status) = parse_aria2_status_item(item) {
                     if seen.insert(status.gid.clone()) {
+                        verify_completed_download_on_disk(&mut status);
                         all.push(status);
                     }
                 }
@@ -2186,5 +2419,102 @@ mod tests {
 
         assert!(force_remove_dir_all(&dir).unwrap());
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn test_recommended_allocation_never_uses_falloc_without_admin() {
+        let alloc = recommended_file_allocation(&std::env::temp_dir());
+        assert_ne!(alloc, "falloc");
+    }
+
+    #[test]
+    fn test_should_reset_dht_file_on_corrupt_or_empty() {
+        let dir = std::env::temp_dir().join(format!("ds_dht_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dht = dir.join("dht.dat");
+        let log = dir.join("aria2.log");
+
+        std::fs::write(&dht, b"").unwrap();
+        assert!(should_reset_dht_file(&dht, &log));
+
+        std::fs::write(&dht, vec![1u8; 128]).unwrap();
+        std::fs::write(&log, b"2026-12-09 [NOTICE] startup ok\n").unwrap();
+        assert!(!should_reset_dht_file(&dht, &log));
+
+        std::fs::write(
+            &log,
+            b"2026-12-09 [ERROR] Failed to load DHT routing table from dht.dat\n",
+        )
+        .unwrap();
+        assert!(should_reset_dht_file(&dht, &log));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_verify_completed_download_rejects_html_truncated_and_aria2_control_files() {
+        let dir = std::env::temp_dir().join(format!("ds_verify_dl_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let make_http = |path: &Path, total: u64, completed: u64| Aria2DownloadStatus {
+            gid: "abcd1234abcd1234".to_owned(),
+            status: "complete".to_owned(),
+            total_length: total.to_string(),
+            completed_length: completed.to_string(),
+            download_speed: "0".to_owned(),
+            upload_speed: "0".to_owned(),
+            error_code: String::new(),
+            error_message: String::new(),
+            dir: Some(dir.to_string_lossy().into_owned()),
+            files: vec![Aria2DownloadFile {
+                path: path.to_string_lossy().into_owned(),
+                length: Some(total.to_string()),
+                completed_length: Some(completed.to_string()),
+                uris: vec![],
+            }],
+            bittorrent: None,
+            followed_by: None,
+            following: None,
+            num_seeders: None,
+            connections: None,
+            info_hash: None,
+            files_verified: None,
+        };
+
+        // 1. Disguised >100KB HTML error page saved with .rar extension
+        let fake_rar = dir.join("Game-SteamRIP.rar");
+        let mut html = b"<!DOCTYPE html><html><body>Cloudflare error</body></html>".to_vec();
+        html.resize(150_000, b' ');
+        std::fs::write(&fake_rar, &html).unwrap();
+        let mut st_html = make_http(&fake_rar, 150_000, 150_000);
+        verify_completed_download_on_disk(&mut st_html);
+        assert_eq!(st_html.status, "error");
+        assert_eq!(st_html.files_verified, Some(false));
+
+        // 2. Truncated archive on disk (< expected total)
+        let real_rar = dir.join("ValidGame.rar");
+        std::fs::write(&real_rar, vec![0x52u8; 200_000]).unwrap();
+        let mut st_trunc = make_http(&real_rar, 500_000, 500_000);
+        verify_completed_download_on_disk(&mut st_trunc);
+        assert_eq!(st_trunc.status, "error");
+
+        // 3. Leftover .aria2 sidecar control file
+        std::fs::write(&real_rar, vec![0x52u8; 200_000]).unwrap();
+        let control = dir.join("ValidGame.rar.aria2");
+        std::fs::write(&control, b"ctrl").unwrap();
+        let mut st_ctrl = make_http(&real_rar, 200_000, 200_000);
+        verify_completed_download_on_disk(&mut st_ctrl);
+        assert_eq!(st_ctrl.status, "error");
+        let _ = std::fs::remove_file(&control);
+
+        // 4. Genuine complete archive passes verification
+        let mut st_ok = make_http(&real_rar, 200_000, 200_000);
+        verify_completed_download_on_disk(&mut st_ok);
+        assert_eq!(st_ok.status, "complete");
+        assert_eq!(st_ok.files_verified, Some(true));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

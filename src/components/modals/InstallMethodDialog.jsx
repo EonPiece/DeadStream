@@ -444,6 +444,10 @@ export const InstallMethodDialog = ({
           status: 'downloading',
           source: selectedRelease.source || '',
           downloadUrl: chosenUri,
+          hasExecutable: false,
+          executablePath: null,
+          needsRelink: false,
+          completedAt: null,
           addedAt: Date.now(),
         });
       }

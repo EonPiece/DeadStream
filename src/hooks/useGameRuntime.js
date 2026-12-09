@@ -583,12 +583,17 @@ export function useGameRuntime({
                   customPath: customPath || null,
                   gameName: game?.title || game?.name || null,
                 });
+                const direct = getDirectGame(appId);
+                if (direct && (direct.status === 'downloading' || direct.status === 'error')) {
+                  updates[appId] = false;
+                  return;
+                }
                 const found = Boolean(res?.found);
                 updates[appId] = found;
 
-                if (customPath && res?.directory) {
-                  const direct = getDirectGame(appId);
-                  if (direct && (direct.status !== 'installed' || direct.hasExecutable !== found || (res?.executable && direct.executablePath !== res.executable))) {
+                // Never flip a downloading or errored game to installed purely from partial files on disk
+                if (customPath && res?.directory && direct && direct.status === 'installed') {
+                  if (direct.hasExecutable !== found || (res?.executable && direct.executablePath !== res.executable)) {
                     saveDirectGame({
                       appId,
                       status: 'installed',

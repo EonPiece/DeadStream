@@ -398,10 +398,13 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
           if (newGid) {
             recovered = true;
             saveDirectGame({
-              appId: Number(match.appId),
-              gid: newGid,
-              status: 'downloading',
-            });
+            appId: Number(match.appId),
+            gid: newGid,
+            status: 'downloading',
+            completedAt: null,
+            hasExecutable: false,
+            executablePath: null,
+          });
             pendingOverridesRef.current.delete(gidStr);
             pendingOverridesRef.current.set(String(newGid), { status: 'active' });
           }
@@ -557,16 +560,22 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
         return acc;
       }
 
-      // Detect if an HTTP direct download completed with an error HTML page or tiny invalid response
+      // Detect if an HTTP direct download completed with an error HTML page or unverified incomplete response
       if (d.status === 'complete' && !d.bittorrent) {
         const total = Number(d.totalLength || 0);
+        const completed = Number(d.completedLength || 0);
         const filePath = d.files?.[0]?.path ? d.files[0].path.toLowerCase() : '';
-        if (total < 10 * 1024 * 1024 && (filePath.endsWith('/error') || filePath.endsWith('\\error') || filePath.endsWith('.html') || filePath.endsWith('.htm') || total < 100 * 1024)) {
+        if (
+          d.filesVerified === false ||
+          total <= 0 ||
+          completed < total ||
+          (total < 10 * 1024 * 1024 && (filePath.endsWith('/error') || filePath.endsWith('\\error') || filePath.endsWith('.html') || filePath.endsWith('.htm') || filePath.endsWith('.xml') || total < 100 * 1024))
+        ) {
           d = {
             ...d,
             status: 'error',
             errorCode: d.errorCode || '28',
-            errorMessage: d.errorMessage || 'Mirror link expired or blocked (Referrer required). Try another mirror or torrent.',
+            errorMessage: d.errorMessage || 'Mirror link expired or returned an error page instead of the game download.',
           };
         }
       }
@@ -574,7 +583,14 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
       if (d.status === 'complete') {
         const total = Number(d.totalLength || 0);
         const completed = Number(d.completedLength || 0);
-        if (total === 0 || completed === 0) {
+        if (total === 0 || completed < total) {
+          d = {
+            ...d,
+            status: 'error',
+            errorCode: d.errorCode || '7',
+            errorMessage: d.errorMessage || 'Download stopped before reaching full size.',
+          };
+          acc.push(d);
           return acc;
         }
         const name = d.bittorrent?.info?.name || '';
@@ -807,7 +823,11 @@ export const DownloadsView = ({ sidebarInset = false, isActive = true }) => {
                               </span>
                             ) : activeItem.status === 'active' ? (
                               <span className="text-xs font-medium text-white">
-                                Downloading
+                                {speed === 0 && isTorrent
+                                  ? Number(activeItem.connections || 0) === 0
+                                    ? 'Finding peers…'
+                                    : 'Waiting for pieces…'
+                                  : 'Downloading'}
                               </span>
                             ) : activeItem.status === 'error' ? (
                               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-300">
