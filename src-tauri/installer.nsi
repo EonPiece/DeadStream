@@ -1091,10 +1091,10 @@ Section Install
   ${If} $SteamDir != ""
     WriteRegStr HKCU "Software\DeadStream" "SteamPath" "$SteamDir"
 
-    ; Run initial BetterSteamTools installation into the set Steam path if opted in
-    ${If} $OptBetterSteamTools = 1
+    ${If} $UpdateMode <> 1
+    ${AndIf} $OptBetterSteamTools = 1
     ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      DetailPrint "Installing BetterSteamTools integration..."
+      DetailPrint "Checking BetterSteamTools integration..."
       nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --install-better-steam-tools --steam-folder "$SteamDir"'
     ${EndIf}
   ${EndIf}

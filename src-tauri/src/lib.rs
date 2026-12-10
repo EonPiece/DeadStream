@@ -22,6 +22,7 @@ mod game_bypasses;
 mod game_runtime;
 mod installer;
 mod aria2_engine;
+mod single_instance;
 mod storage;
 mod updater;
 
@@ -2958,9 +2959,9 @@ pub fn run_headless_better_steam_tools_install() {
         .cloned();
 
     tauri::async_runtime::block_on(async {
-        match installer::install_better_steam_tools_impl(steam_folder, zip_url, None).await {
+        match installer::install_better_steam_tools_if_needed_impl(steam_folder, zip_url).await {
             Ok(receipt) => {
-                println!("BetterSteamTools installed: {}", receipt.message);
+                println!("BetterSteamTools: {}", receipt.message);
                 std::process::exit(0);
             }
             Err(err) => {
@@ -3005,6 +3006,18 @@ async fn resolve_discord_game_logo(app_id: u32) -> Result<Option<String>, String
 }
 
 pub fn run() {
+    let mut single_instance_guard = match single_instance::acquire_single_instance() {
+        single_instance::SingleInstanceAcquire::Primary(guard) => guard,
+        single_instance::SingleInstanceAcquire::AlreadyRunning => return,
+    };
+    let single_instance_app_handle = std::sync::Arc::new(OnceLock::<AppHandle>::new());
+    let wakeup_target = std::sync::Arc::clone(&single_instance_app_handle);
+    single_instance_guard.start_wakeup_listener(move || {
+        if let Some(handle) = wakeup_target.get() {
+            show_and_focus_main_window(handle);
+        }
+    });
+
     #[cfg(target_os = "windows")]
     {
         if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
@@ -3015,11 +3028,13 @@ pub fn run() {
         }
     }
 
+    let focus_handle_slot = std::sync::Arc::clone(&single_instance_app_handle);
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
         .manage(discord_rpc::DiscordRpcService::default())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle();
+            let _ = focus_handle_slot.set(handle.clone());
             if let Ok(stored) = storage::load_all_storage_sync(handle) {
                 let enabled = stored
                     .get("deadstream:close-to-tray")

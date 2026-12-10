@@ -2756,6 +2756,50 @@ pub async fn check_better_steam_tools_status_impl(
     .map_err(|e| format!("Failed checking BetterSteamTools status: {e}"))?)
 }
 
+pub fn should_install_better_steam_tools(status: &BetterSteamToolsStatus) -> bool {
+    status.steam_found && (status.needs_install || status.update_available)
+}
+
+pub async fn install_better_steam_tools_if_needed_impl(
+    steam_folder: Option<String>,
+    zip_url: Option<String>,
+) -> Result<BetterSteamToolsReceipt, String> {
+    let explicit_url = zip_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(String::from);
+
+    if let Some(url) = explicit_url {
+        return install_better_steam_tools_impl(steam_folder, Some(url), None).await;
+    }
+
+    let status = check_better_steam_tools_status_impl(steam_folder.clone(), None).await?;
+    if !status.steam_found {
+        return Err("Steam installation folder not found.".to_owned());
+    }
+
+    if !should_install_better_steam_tools(&status) {
+        let steam_root = resolve_steam_root(steam_folder.as_deref())?;
+        return Ok(BetterSteamToolsReceipt {
+            success: true,
+            steam_root: steam_root.to_string_lossy().into_owned(),
+            files_copied: 0,
+            stplugin_synced_to_lua: 0,
+            message: "BetterSteamTools is already up to date.".to_owned(),
+        });
+    }
+
+    install_better_steam_tools_with_metadata_impl(
+        steam_folder,
+        status.download_url,
+        status.archive_sha256,
+        status.latest_version,
+        status.remote_zip_sha,
+    )
+    .await
+}
+
 pub async fn install_better_steam_tools_impl(
     steam_folder: Option<String>,
     zip_url: Option<String>,
@@ -5240,6 +5284,17 @@ addappid(3950810) --Dlcname 007 First Light - Gleaming Earphones (Gadget Skin)
         assert!(!manual_old.needs_install);
         assert!(manual_old.update_available);
         assert!(manual_old.is_manual_install);
+
+        assert!(should_install_better_steam_tools(&fresh));
+        assert!(!should_install_better_steam_tools(&manual_current));
+        assert!(should_install_better_steam_tools(&manual_old));
+
+        let offline_installed = evaluate_better_steam_tools_status(&temp_steam, None);
+        assert!(!should_install_better_steam_tools(&offline_installed));
+
+        let mut no_steam = manual_old.clone();
+        no_steam.steam_found = false;
+        assert!(!should_install_better_steam_tools(&no_steam));
 
         let _ = fs::remove_dir_all(&temp_steam);
     }

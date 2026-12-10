@@ -91,7 +91,7 @@ export const useAutoUpdater = () => {
     }
   }, []);
 
-  // Apply update: download and execute installer with zero user data loss
+  // Apply update: download and execute installer
   const applyUpdate = useCallback(async () => {
     if (!updateInfo?.download_url || statusRef.current === 'downloading') {
       return;

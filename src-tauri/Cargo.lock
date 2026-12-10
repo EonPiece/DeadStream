@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "deadstream"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "reqwest",
  "rfd",
