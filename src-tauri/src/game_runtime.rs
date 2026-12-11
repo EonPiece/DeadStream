@@ -42,6 +42,7 @@ pub fn launch_game_sync(
     game_name: Option<String>,
     launch_options: Option<String>,
     custom_path: Option<String>,
+    custom_exe_rel: Option<String>,
 ) -> Result<(), String> {
     let (game_directory, explicit_executable) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(path);
@@ -61,7 +62,12 @@ pub fn launch_game_sync(
     let match_exact_executable = explicit_executable.is_some();
     let executable = match explicit_executable {
         Some(exe) => exe,
-        None => find_game_executable(&game_directory, game_name.as_deref())?,
+        None => find_game_executable_with_override(
+            &game_directory,
+            game_name.as_deref(),
+            custom_exe_rel.as_deref(),
+        )?
+        .0,
     };
     let launch_arguments = launch_options
         .as_deref()
@@ -1032,6 +1038,19 @@ pub(crate) fn installed_game_directory(app_id: u32, steam_folder: Option<String>
     Err(format!(
         "Game {app_id} is not installed in the configured Steam libraries."
     ))
+}
+
+pub(crate) fn find_game_executable_with_override(
+    game_directory: &Path,
+    game_name: Option<&str>,
+    custom_exe_rel: Option<&str>,
+) -> Result<(PathBuf, bool), String> {
+    if let Some(rel) = custom_exe_rel {
+        if let Some(mapped) = crate::game_bypasses::resolve_custom_exe_in_dir(game_directory, rel) {
+            return Ok((mapped, true));
+        }
+    }
+    Ok((find_game_executable(game_directory, game_name)?, false))
 }
 
 pub(crate) fn find_game_executable(game_directory: &Path, game_name: Option<&str>) -> Result<PathBuf, String> {

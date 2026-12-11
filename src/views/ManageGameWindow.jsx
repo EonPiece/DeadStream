@@ -475,6 +475,8 @@ export const ManageGameWindow = ({ game }) => {
     executable: '',
     directory: '',
     error: '',
+    fromCustomMapping: false,
+    customGameExePath: '',
   });
   const [pathFeedback, setPathFeedback] = useState({ text: '', isError: false });
   const [gameSourceInfo, setGameSourceInfo] = useState({
@@ -529,7 +531,10 @@ export const ManageGameWindow = ({ game }) => {
     const requestId = ++exeCheckRequestRef.current;
     setExeCheckStatus((prev) => ({ ...prev, checking: true }));
     const steamFolder = loadCustomSteamFolder() || null;
-    const testPath = cleanPath(exePath?.trim()) || cleanPath(folderPath?.trim()) || null;
+    const existingDirect = getDirectGame(game.appId);
+    const testPath = existingDirect?.manualExe
+      ? (cleanPath(exePath?.trim()) || cleanPath(folderPath?.trim()) || null)
+      : (cleanPath(folderPath?.trim()) || cleanPath(exePath?.trim()) || null);
     try {
       const res = await invoke('check_game_executable', {
         appId: Number(game.appId),
@@ -540,15 +545,30 @@ export const ManageGameWindow = ({ game }) => {
       if (requestId !== exeCheckRequestRef.current) return;
       const cleanedExe = cleanPath(res?.executable || '');
       const cleanedDir = cleanPath(res?.directory || '');
+      const fromCustomMapping = Boolean(res?.fromCustomMapping);
       setExeCheckStatus({
         checking: false,
         found: Boolean(res?.found),
         executable: cleanedExe,
         directory: cleanedDir,
         error: res?.error || '',
+        fromCustomMapping,
+        customGameExePath: res?.customGameExePath || '',
       });
       if (cleanedDir) setDetectedDirectory(cleanedDir);
       if (cleanedExe) setDetectedExecutable(cleanedExe);
+      if (res?.found && cleanedExe && fromCustomMapping && existingDirect && !existingDirect.manualExe) {
+        if (cleanPath(existingDirect.executablePath) !== cleanedExe) {
+          setCustomExe(cleanedExe);
+          setDebouncedExe(cleanedExe);
+          updateGamePaths(game.appId, {
+            installPath: cleanPath(folderPath) || cleanedDir || existingDirect.installPath,
+            executablePath: cleanedExe,
+            manualExe: false,
+            title: game.title || game.name,
+          });
+        }
+      }
     } catch (err) {
       if (requestId !== exeCheckRequestRef.current) return;
       setExeCheckStatus({
@@ -557,6 +577,8 @@ export const ManageGameWindow = ({ game }) => {
         executable: '',
         directory: '',
         error: String(err?.message || err || 'Check failed'),
+        fromCustomMapping: false,
+        customGameExePath: '',
       });
     }
   }, [game?.appId, game?.title, game?.name]);
@@ -631,6 +653,7 @@ export const ManageGameWindow = ({ game }) => {
         updateGamePaths(game.appId, {
           installPath: newFolder,
           executablePath: cleanedExe,
+          manualExe: true,
           title: game.title || game.name,
         });
         await flushToPersistentStorage();
@@ -665,6 +688,7 @@ export const ManageGameWindow = ({ game }) => {
       updateGamePaths(game.appId, {
         installPath: trimmedFolder,
         executablePath: trimmedExe,
+        manualExe: Boolean(trimmedExe),
         title: game.title || game.name,
       });
       if (window.__TAURI_INTERNALS__) {
@@ -954,6 +978,7 @@ export const ManageGameWindow = ({ game }) => {
     } finally {
       setActionLoading(false);
       checkBypassState(true, true);
+      runExeCheck(customFolder, customExe);
     }
   };
 
@@ -983,6 +1008,7 @@ export const ManageGameWindow = ({ game }) => {
     } finally {
       setActionLoading(false);
       checkBypassState(true, true);
+      runExeCheck(customFolder, customExe);
     }
   };
 
@@ -1494,7 +1520,7 @@ export const ManageGameWindow = ({ game }) => {
                       <div className="flex w-full items-center gap-2">
                         <input
                           type="text"
-                          value={cleanPath(customExe)}
+                          value={cleanPath(customExe || (exeCheckStatus.fromCustomMapping ? exeCheckStatus.executable : ''))}
                           onChange={(e) => setCustomExe(e.target.value)}
                           onBlur={handleSavePaths}
                           placeholder={cleanPath(detectedExecutable) || "e.g. C:\\Games\\MyGame\\game.exe"}
@@ -1527,7 +1553,7 @@ export const ManageGameWindow = ({ game }) => {
                         <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-mono">
                           <CheckCircle2 size={12} className="shrink-0" />
                           <span className="truncate max-w-full" title={cleanPath(exeCheckStatus.executable)}>
-                            Ready: {cleanPath(exeCheckStatus.executable).split('\\').pop() || 'Executable verified'}
+                            Ready: {cleanPath(exeCheckStatus.executable).split('\\').pop() || 'Executable verified'}{exeCheckStatus.fromCustomMapping ? ' (mapped)' : ''}
                           </span>
                         </div>
                       ) : (

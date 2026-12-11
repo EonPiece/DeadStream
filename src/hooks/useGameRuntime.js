@@ -1,7 +1,21 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isValidGameId } from '../lib/gameIds';
-import { getDirectGame, getDirectGamePath, saveDirectGame, syncWithAria2List } from '../lib/directGames';
+import {
+  getDirectGame,
+  getDirectGameFolderPath,
+  getDirectGamePath,
+  saveDirectGame,
+  syncWithAria2List,
+} from '../lib/directGames';
+
+function getRuntimeExecutableTargetPath(appId) {
+  const direct = getDirectGame(appId);
+  if (direct?.manualExe && direct.executablePath) {
+    return direct.executablePath;
+  }
+  return getDirectGameFolderPath(appId) || getDirectGamePath(appId);
+}
 import { aria2Engine } from '../lib/aria2';
 import { loadBooleanPreference } from '../lib/preferences';
 import { setStorageItem } from '../lib/storage';
@@ -104,7 +118,7 @@ export function useGameRuntime({
   // Defined before callbacks that reference it
   const executeLaunch = useCallback(async (appId) => {
     const game = libraryCatalogGames.find((item) => Number(item.appId) === appId);
-    const customPath = getDirectGamePath(appId);
+    const customPath = getRuntimeExecutableTargetPath(appId);
     let launchOptions = '';
     try {
       launchOptions = window.localStorage.getItem(`deadstream:launch-options:${appId}`) || '';
@@ -293,7 +307,7 @@ export function useGameRuntime({
           });
           scheduleExitSync(appId);
         } else {
-          const customPath = getDirectGamePath(appId);
+          const customPath = getRuntimeExecutableTargetPath(appId);
           if (!allInstalledGameIds.has(appId) && !customPath) {
             throw new Error('This game is not installed in the selected Steam libraries.');
           }
@@ -574,7 +588,7 @@ export function useGameRuntime({
           const chunk = ids.slice(i, i + CHUNK_SIZE);
           await Promise.all(
             chunk.map(async (appId) => {
-              const customPath = getDirectGamePath(appId);
+              const customPath = getRuntimeExecutableTargetPath(appId);
               const game = catalogMap.get(Number(appId));
               try {
                 const res = await invoke('check_game_executable', {

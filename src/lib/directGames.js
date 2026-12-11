@@ -44,7 +44,7 @@ export function getDirectGameExecutablePath(appId) {
   return game?.executablePath || null;
 }
 
-export function updateGamePaths(appId, { installPath, executablePath, title }) {
+export function updateGamePaths(appId, { installPath, executablePath, manualExe, title }) {
   const numId = Number(appId);
   if (!numId) return null;
   const existing = getDirectGame(numId);
@@ -56,6 +56,7 @@ export function updateGamePaths(appId, { installPath, executablePath, title }) {
     title: title || existing?.title,
     installPath: finalInstallPath,
     executablePath: finalExePath,
+    ...(manualExe !== undefined ? { manualExe: Boolean(manualExe) } : {}),
     status: 'installed',
     needsRelink: false,
     hasExecutable: Boolean(finalExePath || existing?.hasExecutable),
@@ -131,6 +132,7 @@ export function saveDirectGame(gameData) {
     downloadUrl: hasKey('downloadUrl') ? gameData.downloadUrl : (existingIdx >= 0 ? games[existingIdx].downloadUrl : null),
     hasExecutable: hasKey('hasExecutable') ? gameData.hasExecutable : (existingIdx >= 0 ? games[existingIdx].hasExecutable : null),
     executablePath: hasKey('executablePath') ? gameData.executablePath : (existingIdx >= 0 ? games[existingIdx].executablePath : null),
+    manualExe: hasKey('manualExe') ? Boolean(gameData.manualExe) : (existingIdx >= 0 ? Boolean(games[existingIdx].manualExe) : false),
     needsRelink: hasKey('needsRelink') ? Boolean(gameData.needsRelink) : (existingIdx >= 0 ? Boolean(games[existingIdx].needsRelink) : false),
     addedAt: gameData.addedAt || (existingIdx >= 0 ? games[existingIdx].addedAt : Date.now()),
     completedAt: hasKey('completedAt') ? gameData.completedAt : (existingIdx >= 0 ? games[existingIdx].completedAt : null),

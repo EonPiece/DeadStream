@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
+    sync::{Mutex, OnceLock},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager};
 
@@ -42,6 +44,154 @@ pub struct GameBypassInfo {
     pub message: Option<String>,
     #[serde(default)]
     pub cached: Option<bool>,
+    #[serde(default, alias = "customGameexepath", alias = "custom_game_exe_path")]
+    pub custom_game_exe_path: Option<String>,
+}
+
+const CUSTOM_GAME_EXE_CACHE_TTL: Duration = Duration::from_secs(300);
+const CUSTOM_GAME_EXE_RETRY_BACKOFF: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct CustomGameExeCacheState {
+    map: HashMap<u32, String>,
+    last_success_at: Option<Instant>,
+    last_attempt_at: Option<Instant>,
+}
+
+static CUSTOM_GAME_EXE_CACHE: OnceLock<Mutex<CustomGameExeCacheState>> = OnceLock::new();
+
+#[derive(Deserialize)]
+struct CustomExeMapResponse {
+    #[serde(default)]
+    success: bool,
+    #[serde(default)]
+    map: HashMap<String, String>,
+}
+
+fn custom_exe_cache() -> &'static Mutex<CustomGameExeCacheState> {
+    CUSTOM_GAME_EXE_CACHE.get_or_init(|| Mutex::new(CustomGameExeCacheState::default()))
+}
+
+fn upsert_custom_exe_cache_entry(app_id: u32, custom_path: Option<&str>) {
+    if app_id == 0 {
+        return;
+    }
+    let Some(clean) = custom_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    if let Ok(mut guard) = custom_exe_cache().lock() {
+        guard.map.insert(app_id, clean.to_owned());
+    }
+}
+
+pub fn resolve_custom_exe_in_dir(game_dir: &Path, relative_exe: &str) -> Option<PathBuf> {
+    let trimmed = relative_exe.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = trimmed.replace('/', "\\");
+    let parts: Vec<&str> = normalized.split('\\').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    if parts.first().is_some_and(|first| first.contains(':')) {
+        return None;
+    }
+    if parts.iter().any(|part| *part == "." || *part == "..") {
+        return None;
+    }
+
+    let mut candidate = game_dir.to_path_buf();
+    for part in parts {
+        candidate.push(part);
+    }
+    candidate.is_file().then_some(candidate)
+}
+
+pub async fn get_custom_game_exe_path(app_id: u32) -> Option<String> {
+    if app_id == 0 {
+        return None;
+    }
+
+    {
+        if let Ok(guard) = custom_exe_cache().lock() {
+            let fresh = guard
+                .last_success_at
+                .is_some_and(|t| t.elapsed() < CUSTOM_GAME_EXE_CACHE_TTL);
+            let recently_attempted = guard
+                .last_attempt_at
+                .is_some_and(|t| t.elapsed() < CUSTOM_GAME_EXE_RETRY_BACKOFF);
+            if fresh || recently_attempted {
+                return guard.map.get(&app_id).cloned();
+            }
+        }
+    }
+
+    if let Ok(mut guard) = custom_exe_cache().lock() {
+        guard.last_attempt_at = Some(Instant::now());
+    }
+
+    let base_url = get_backend_api_url();
+    let sanitized_base = base_url.replace(
+        "deadsteam-backend.unt1tletalks.workers.dev",
+        "deadstream-backend.unt1tletalks.workers.dev",
+    );
+    let base = sanitized_base.trim().trim_end_matches('/');
+    let url = if base.ends_with("/api") {
+        format!("{base}/bypass/custom-exes")
+    } else {
+        format!("{base}/api/bypass/custom-exes")
+    };
+
+    let client = crate::installer::shared_http_client();
+    let mut response_res = client.get(&url).timeout(Duration::from_secs(4)).send().await;
+    if (response_res.is_err()
+        || !response_res
+            .as_ref()
+            .map(|r| r.status().is_success())
+            .unwrap_or(false))
+        && !url.starts_with(crate::installer::DEFAULT_BACKEND_API_URL)
+    {
+        let fallback_url = format!(
+            "{}/api/bypass/custom-exes",
+            crate::installer::DEFAULT_BACKEND_API_URL
+        );
+        if let Ok(fallback_resp) = client
+            .get(&fallback_url)
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await
+        {
+            if fallback_resp.status().is_success() {
+                response_res = Ok(fallback_resp);
+            }
+        }
+    }
+
+    if let Ok(resp) = response_res {
+        if resp.status().is_success() {
+            if let Ok(parsed) = resp.json::<CustomExeMapResponse>().await {
+                if parsed.success {
+                    if let Ok(mut guard) = custom_exe_cache().lock() {
+                        for (id_str, rel_path) in parsed.map {
+                            if let Ok(id) = id_str.parse::<u32>() {
+                                let clean = rel_path.trim();
+                                if !clean.is_empty() {
+                                    guard.map.insert(id, clean.to_owned());
+                                }
+                            }
+                        }
+                        guard.last_success_at = Some(Instant::now());
+                    }
+                }
+            }
+        }
+    }
+
+    custom_exe_cache()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.map.get(&app_id).cloned())
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -265,6 +415,7 @@ async fn check_game_bypass_with_direct(app_id: u32, direct: bool) -> Result<Game
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
         if let Ok(info) = response.json::<GameBypassInfo>().await {
+            upsert_custom_exe_cache_entry(app_id, info.custom_game_exe_path.as_deref());
             return Ok(info);
         }
         return Ok(GameBypassInfo {
@@ -273,6 +424,7 @@ async fn check_game_bypass_with_direct(app_id: u32, direct: bool) -> Result<Game
             files: Vec::new(),
             message: Some(format!("No game bypass available for App ID {app_id}")),
             cached: None,
+            custom_game_exe_path: None,
         });
     }
 
@@ -285,6 +437,7 @@ async fn check_game_bypass_with_direct(app_id: u32, direct: bool) -> Result<Game
         .await
         .map_err(|e| format!("Failed to parse game bypass API response: {e}"))?;
 
+    upsert_custom_exe_cache_entry(app_id, info.custom_game_exe_path.as_deref());
     Ok(info)
 }
 
@@ -3718,9 +3871,40 @@ Symbolic Link = evil_target\n\
         assert!(is_proxy_bypass_download_url(&working[2].url));
 
         let parsed: GameBypassInfo = serde_json::from_str(
-            r#"{"success":true,"id":"990080","files":[{"name":"990080.z01","url":"https://example.com/1"}],"cached":true}"#
+            r#"{"success":true,"id":"990080","files":[{"name":"990080.z01","url":"https://example.com/1"}],"cached":true,"customGameExePath":"\\platform\\steam\\Game.exe"}"#
         ).unwrap();
         assert_eq!(parsed.cached, Some(true));
         assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.custom_game_exe_path.as_deref(), Some("\\platform\\steam\\Game.exe"));
+    }
+
+    #[test]
+    fn test_resolve_custom_exe_in_dir() {
+        let temp = std::env::temp_dir().join(format!("ds_custom_exe_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let exe_dir = temp.join("platform").join("steam");
+        fs::create_dir_all(&exe_dir).unwrap();
+        let pbz_exe = exe_dir.join("PBZ.exe");
+        fs::write(&pbz_exe, b"mz").unwrap();
+
+        assert_eq!(
+            resolve_custom_exe_in_dir(&temp, "\\platform\\steam\\PBZ.exe").as_deref(),
+            Some(pbz_exe.as_path())
+        );
+        assert_eq!(
+            resolve_custom_exe_in_dir(&temp, "/platform/steam/PBZ.exe").as_deref(),
+            Some(pbz_exe.as_path())
+        );
+        assert!(resolve_custom_exe_in_dir(&temp, "/platform/steam/Missing.exe").is_none());
+        assert!(resolve_custom_exe_in_dir(&temp, "../outside.exe").is_none());
+        assert!(resolve_custom_exe_in_dir(&temp, "C:\\Windows\\System32\\cmd.exe").is_none());
+        assert!(resolve_custom_exe_in_dir(&temp, "").is_none());
+
+        let parsed_lower: GameBypassInfo = serde_json::from_str(
+            r#"{"success":false,"id":"4115450","files":[],"customGameexepath":"/lolusethis/game.exe"}"#
+        ).unwrap();
+        assert_eq!(parsed_lower.custom_game_exe_path.as_deref(), Some("/lolusethis/game.exe"));
+
+        let _ = fs::remove_dir_all(&temp);
     }
 }

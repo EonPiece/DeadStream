@@ -721,8 +721,16 @@ async fn launch_game(
     launch_options: Option<String>,
     custom_path: Option<String>,
 ) -> Result<(), String> {
+    let custom_exe_rel = game_bypasses::get_custom_game_exe_path(app_id).await;
     tauri::async_runtime::spawn_blocking(move || {
-        game_runtime::launch_game_sync(app_id, steam_folder, game_name, launch_options, custom_path)
+        game_runtime::launch_game_sync(
+            app_id,
+            steam_folder,
+            game_name,
+            launch_options,
+            custom_path,
+            custom_exe_rel,
+        )
     })
     .await
     .map_err(|error| format!("Game launch task failed: {error}"))?
@@ -880,6 +888,7 @@ async fn create_game_desktop_shortcut(
     steam_folder: Option<String>,
     custom_path: Option<String>,
 ) -> Result<(), String> {
+    let custom_exe_rel = game_bypasses::get_custom_game_exe_path(app_id).await;
     tauri::async_runtime::spawn_blocking(move || {
         let (game_directory, explicit_executable) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let p = std::path::PathBuf::from(path);
@@ -899,10 +908,12 @@ async fn create_game_desktop_shortcut(
         let game_name = game_name.trim();
         let executable = match explicit_executable {
             Some(exe) => exe,
-            None => game_runtime::find_game_executable(
+            None => game_runtime::find_game_executable_with_override(
                 &game_directory,
                 (!game_name.is_empty()).then_some(game_name),
-            )?,
+                custom_exe_rel.as_deref(),
+            )?
+            .0,
         };
 
         #[cfg(windows)]
@@ -2130,6 +2141,8 @@ struct GameExecutableCheck {
     executable: Option<String>,
     directory: Option<String>,
     error: Option<String>,
+    from_custom_mapping: bool,
+    custom_game_exe_path: Option<String>,
 }
 
 #[tauri::command]
@@ -2139,6 +2152,7 @@ async fn check_game_executable(
     custom_path: Option<String>,
     game_name: Option<String>,
 ) -> Result<GameExecutableCheck, String> {
+    let custom_exe_rel = game_bypasses::get_custom_game_exe_path(app_id).await;
     tauri::async_runtime::spawn_blocking(move || {
         let (dir, explicit_exe) = if let Some(path) = custom_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let p = PathBuf::from(path);
@@ -2152,6 +2166,8 @@ async fn check_game_executable(
                     executable: None,
                     directory: None,
                     error: Some("Installation folder does not exist.".to_string()),
+                    from_custom_mapping: false,
+                    custom_game_exe_path: custom_exe_rel,
                 });
             }
         } else {
@@ -2163,6 +2179,8 @@ async fn check_game_executable(
                         executable: None,
                         directory: None,
                         error: Some(e),
+                        from_custom_mapping: false,
+                        custom_game_exe_path: custom_exe_rel,
                     });
                 }
             }
@@ -2175,22 +2193,32 @@ async fn check_game_executable(
                     executable: Some(clean_path_str(exe)),
                     directory: Some(clean_path_str(&dir)),
                     error: None,
+                    from_custom_mapping: false,
+                    custom_game_exe_path: custom_exe_rel,
                 });
             }
         }
 
-        match game_runtime::find_game_executable(&dir, game_name.as_deref()) {
-            Ok(exe) => Ok(GameExecutableCheck {
+        match game_runtime::find_game_executable_with_override(
+            &dir,
+            game_name.as_deref(),
+            custom_exe_rel.as_deref(),
+        ) {
+            Ok((exe, from_custom_mapping)) => Ok(GameExecutableCheck {
                 found: true,
                 executable: Some(clean_path_str(&exe)),
                 directory: Some(clean_path_str(&dir)),
                 error: None,
+                from_custom_mapping,
+                custom_game_exe_path: custom_exe_rel,
             }),
             Err(e) => Ok(GameExecutableCheck {
                 found: false,
                 executable: None,
                 directory: Some(clean_path_str(&dir)),
                 error: Some(e),
+                from_custom_mapping: false,
+                custom_game_exe_path: custom_exe_rel,
             }),
         }
     })
