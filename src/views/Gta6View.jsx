@@ -32,8 +32,9 @@ import gta6LogoSvg from '../assets/gta6-logo.svg';
 
 const DEFAULT_CUSTOM_RUNNER = {
   name: '',
-  exePath: '',
   gitUrl: '',
+  branch: '',
+  exePath: '',
   launchArgs: 'run "{gameExe}" --execute',
   notes: '',
 };
@@ -357,12 +358,33 @@ export function Gta6View({ isActive = false }) {
     }
   };
 
+  const handleUninstallRunner = async (runnerId, removeCustom = false) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    setBusyAction(`uninstall:${runnerId}`);
+    setErrorMsg('');
+    try {
+      const next = await invoke('gta6_uninstall_runner', {
+        runnerId,
+        removeCustom,
+      });
+      setState(next);
+      syncDraftsFromState(next);
+      showToast(removeCustom ? 'Custom runner removed' : 'Runner uninstalled');
+    } catch (err) {
+      setErrorMsg(String(err?.message || err || 'Failed uninstalling runner.'));
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleAddCustomRunner = async (e) => {
     e.preventDefault();
     const name = customDraft.name.trim();
     if (!name) return;
-    if (!customDraft.exePath.trim() && !customDraft.gitUrl.trim()) {
-      setErrorMsg('Provide either a local runner .exe path or a GitHub repo URL.');
+    const gitUrl = customDraft.gitUrl.trim();
+    const exePath = customDraft.exePath.trim();
+    if (!gitUrl && !exePath) {
+      setErrorMsg('Provide a GitHub repository URL (or a local .exe path).');
       return;
     }
     const id = `custom-${
@@ -374,11 +396,11 @@ export function Gta6View({ isActive = false }) {
     const nextRunner = {
       id,
       name,
-      exePath: customDraft.exePath.trim(),
-      gitUrl: customDraft.gitUrl.trim(),
-      branch: '',
+      exePath,
+      gitUrl,
+      branch: customDraft.branch.trim(),
       launchArgs: customDraft.launchArgs.trim() || 'run "{gameExe}" --execute',
-      notes: customDraft.notes.trim() || 'Custom user runner',
+      notes: customDraft.notes.trim() || (gitUrl ? 'Custom GitHub runner' : 'Custom user runner'),
     };
     const nextCustomList = [...(state?.config?.customRunners || []), nextRunner];
     const nextOverrides = { ...(state?.config?.runnerExeOverrides || {}) };
@@ -395,7 +417,11 @@ export function Gta6View({ isActive = false }) {
     if (next) {
       setCustomDraft(DEFAULT_CUSTOM_RUNNER);
       setCustomModalOpen(false);
-      if (setupOpen && next.isSetupComplete) setSetupStep(3);
+      if (gitUrl && !exePath) {
+        await handleBuildRunner(id);
+      } else if (setupOpen && next.isSetupComplete) {
+        setSetupStep(3);
+      }
     }
   };
 
@@ -773,6 +799,7 @@ export function Gta6View({ isActive = false }) {
                     const isSelected = state?.config?.selectedRunnerId === runner.id;
                     const isBuilding = busyAction === `build:${runner.id}`;
                     const isLinking = busyAction === `link:${runner.id}`;
+                    const isUninstalling = busyAction === `uninstall:${runner.id}`;
                     return (
                       <div
                         key={runner.id}
@@ -823,7 +850,7 @@ export function Gta6View({ isActive = false }) {
                         </div>
 
                         <div
-                          className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0"
+                          className="flex flex-wrap items-center gap-2 shrink-0 pl-7 sm:pl-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -861,6 +888,35 @@ export function Gta6View({ isActive = false }) {
                               <span>{runner.isInstalled ? 'Update' : 'Install'}</span>
                             </button>
                           )}
+
+                          {runner.isInstalled && (
+                            <button
+                              type="button"
+                              onClick={() => handleUninstallRunner(runner.id, false)}
+                              disabled={Boolean(busyAction)}
+                              title="Uninstall runner files"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-red-300 hover:text-red-200 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 transition-colors disabled:opacity-50"
+                            >
+                              {isUninstalling ? (
+                                <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Uninstall</span>
+                            </button>
+                          )}
+
+                          {runner.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleUninstallRunner(runner.id, true)}
+                              disabled={Boolean(busyAction)}
+                              title="Remove custom runner"
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg text-zinc-400 hover:text-red-300 bg-[#2a2a2d] hover:bg-red-500/15 border border-[#3b3b40] hover:border-red-500/25 transition-colors disabled:opacity-50"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -868,7 +924,8 @@ export function Gta6View({ isActive = false }) {
                 </div>
               </div>
 
-              {/* Group 3: Vodka Runtime DLLs */}
+              {/* Group 3: Vodka Runtime DLLs (only shown when Vodka is selected) */}
+              {state?.config?.selectedRunnerId === 'vodka' && (
               <div className="space-y-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center justify-between px-1">
                   <div>
@@ -935,6 +992,7 @@ export function Gta6View({ isActive = false }) {
                   ))}
                 </div>
               </div>
+              )}
             </div>
           )}
 
@@ -1479,14 +1537,55 @@ export function Gta6View({ isActive = false }) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Executable Path
+                  GitHub Repository URL
+                </label>
+                <input
+                  type="text"
+                  required={!customDraft.exePath.trim()}
+                  value={customDraft.gitUrl}
+                  onChange={(e) => setCustomDraft((p) => ({ ...p, gitUrl: e.target.value }))}
+                  placeholder="https://github.com/owner/runner-repo"
+                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  DeadStream clones, builds with Cargo, and auto-detects the runner .exe.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    Branch (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={customDraft.branch}
+                    onChange={(e) => setCustomDraft((p) => ({ ...p, branch: e.target.value }))}
+                    placeholder="main"
+                    className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                    Launch Arguments
+                  </label>
+                  <input
+                    type="text"
+                    value={customDraft.launchArgs}
+                    onChange={(e) => setCustomDraft((p) => ({ ...p, launchArgs: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                  Local Executable (.exe) (optional override)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={customDraft.exePath}
                     onChange={(e) => setCustomDraft((p) => ({ ...p, exePath: e.target.value }))}
-                    placeholder="C:\Runners\custom\runner.exe"
+                    placeholder="Only needed for pre-built local .exe"
                     className="flex-1 px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                   />
                   <button
@@ -1503,29 +1602,6 @@ export function Gta6View({ isActive = false }) {
                   </button>
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  GitHub Repo URL (optional)
-                </label>
-                <input
-                  type="text"
-                  value={customDraft.gitUrl}
-                  onChange={(e) => setCustomDraft((p) => ({ ...p, gitUrl: e.target.value }))}
-                  placeholder="https://github.com/..."
-                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Launch Arguments
-                </label>
-                <input
-                  type="text"
-                  value={customDraft.launchArgs}
-                  onChange={(e) => setCustomDraft((p) => ({ ...p, launchArgs: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
-                />
-              </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
@@ -1539,7 +1615,7 @@ export function Gta6View({ isActive = false }) {
                 type="submit"
                 className="px-4 py-2 rounded-lg text-xs font-medium bg-white text-[#161616] hover:bg-zinc-200 transition-colors"
               >
-                Add Runner
+                {customDraft.gitUrl.trim() && !customDraft.exePath.trim() ? 'Add & Build' : 'Add Runner'}
               </button>
             </div>
         </form>

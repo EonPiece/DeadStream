@@ -231,6 +231,31 @@ fn save_config_to_disk(app: &AppHandle, config: &Gta6Config) -> Result<(), Strin
     fs::write(&path, json).map_err(|e| format!("Failed saving GTA VI config: {e}"))
 }
 
+fn detect_built_exe(release_dir: &Path) -> Option<PathBuf> {
+    if !release_dir.is_dir() {
+        return None;
+    }
+    for preferred in ["victory.exe", "vodka.exe", "larp.exe"] {
+        let p = release_dir.join(preferred);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let Ok(entries) = fs::read_dir(release_dir) else {
+        return None;
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        })
+        .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
+}
+
 fn resolve_runner_exe(app: &AppHandle, config: &Gta6Config, runner_id: &str) -> Option<PathBuf> {
     if let Some(override_exe) = config
         .runner_exe_overrides
@@ -249,14 +274,8 @@ fn resolve_runner_exe(app: &AppHandle, config: &Gta6Config, runner_id: &str) -> 
         if !custom.exe_path.trim().is_empty() && p.is_file() {
             return Some(p);
         }
-        let built = runner_source_dir(app, runner_id)
-            .join("target")
-            .join("release")
-            .join("victory.exe");
-        if built.is_file() {
-            return Some(built);
-        }
-        return None;
+        let release_dir = runner_source_dir(app, runner_id).join("target").join("release");
+        return detect_built_exe(&release_dir);
     }
 
     if let Some(spec) = BUILTIN_RUNNERS.iter().find(|r| r.id == runner_id) {
@@ -849,20 +868,34 @@ pub async fn gta6_setup_runner_from_repo(
                     .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
                     .args(["build", "--release", "--locked", "-p", "larp"]);
                 run_logged_cmd(&app, build, "cargo build --release -p larp")?;
+                let script_path = src_dir.join("scripts").join("get-runtimes.ps1");
+                if script_path.is_file() {
+                    let mut ps = Command::new("powershell.exe");
+                    ps.current_dir(&src_dir).args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        "./scripts/get-runtimes.ps1",
+                    ]);
+                    let _ = run_logged_cmd(&app, ps, "scripts/get-runtimes.ps1");
+                }
             }
             _ => {
                 let mut build = Command::new("cargo");
-                build.current_dir(&src_dir).args(["build", "--release"]);
-                run_logged_cmd(&app, build, "cargo build --release")?;
+                build.current_dir(&src_dir).args(["build", "--release", "--workspace"]);
+                run_logged_cmd(&app, build, "cargo build --release --workspace")?;
             }
         }
 
         let mut next_cfg = load_config(&app);
         next_cfg.selected_runner_id = runner_id.clone();
         if let Some(exe) = resolve_runner_exe(&app, &next_cfg, &runner_id) {
-            next_cfg
-                .runner_exe_overrides
-                .insert(runner_id, exe.to_string_lossy().into_owned());
+            let exe_str = exe.to_string_lossy().into_owned();
+            if let Some(custom) = next_cfg.custom_runners.iter_mut().find(|r| r.id == runner_id) {
+                custom.exe_path = exe_str.clone();
+            }
+            next_cfg.runner_exe_overrides.insert(runner_id, exe_str);
         }
         save_config_to_disk(&app, &next_cfg)?;
         emit_log(&app, "info", format!("{} is ready.", runner.name));
@@ -870,6 +903,40 @@ pub async fn gta6_setup_runner_from_repo(
     })
     .await
     .map_err(|e| format!("Runner setup task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_uninstall_runner(
+    app: AppHandle,
+    runner_id: String,
+    remove_custom: Option<bool>,
+) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src_dir = runner_source_dir(&app, &runner_id);
+        if src_dir.is_dir() {
+            let _ = fs::remove_dir_all(&src_dir);
+        }
+        let mut config = load_config(&app);
+        config.runner_exe_overrides.remove(&runner_id);
+        if remove_custom.unwrap_or(false) {
+            config.custom_runners.retain(|r| r.id != runner_id);
+        } else if let Some(custom) = config.custom_runners.iter_mut().find(|r| r.id == runner_id) {
+            custom.exe_path.clear();
+        }
+        if config.selected_runner_id == runner_id {
+            let runners = build_runner_list(&app, &config);
+            config.selected_runner_id = runners
+                .into_iter()
+                .find(|r| r.is_installed && r.id != runner_id)
+                .map(|r| r.id)
+                .unwrap_or_default();
+        }
+        save_config_to_disk(&app, &config)?;
+        emit_log(&app, "info", format!("Uninstalled runner '{runner_id}'."));
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Failed uninstalling runner: {e}"))?
 }
 
 #[tauri::command]

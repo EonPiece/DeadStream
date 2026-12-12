@@ -3185,6 +3185,7 @@ pub fn run() {
             gta6_runner::gta6_save_config,
             gta6_runner::gta6_link_runner_exe,
             gta6_runner::gta6_setup_runner_from_repo,
+            gta6_runner::gta6_uninstall_runner,
             gta6_runner::gta6_launch_game,
             gta6_runner::gta6_stop_game,
             gta6_runner::gta6_list_community_saves,
