@@ -21,6 +21,14 @@ const COMMUNITY_SAVES_INDEX_URL: &str =
     "https://raw.githubusercontent.com/isaac-btw/AmericasLauncher/main/saves/index.json";
 const COMMUNITY_SAVES_BASE_URL: &str =
     "https://raw.githubusercontent.com/isaac-btw/AmericasLauncher/main/saves";
+const PORTWATCH_URLS: &[&str] = &[
+    "https://portwatch-vi.xyz/data/community.json",
+    "https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/community.json",
+];
+const RETIRED_PORTWATCH_REPOS: &[&str] = &[
+    "trustno1-coder/VIctory-NVIDIA",
+    "DexNom/VIctory",
+];
 
 static GTA6_PROCESS: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 
@@ -578,7 +586,44 @@ pub async fn gta6_link_runner_exe(
     .map_err(|e| format!("Failed linking runner executable: {e}"))?
 }
 
+fn refresh_process_path() {
+    #[cfg(windows)]
+    {
+        let mut extra_dirs: Vec<String> = Vec::new();
+        if let Some(cargo_home) = std::env::var_os("CARGO_HOME") {
+            extra_dirs.push(PathBuf::from(cargo_home).join("bin").to_string_lossy().into_owned());
+        } else if let Some(profile) = std::env::var_os("USERPROFILE") {
+            extra_dirs.push(
+                PathBuf::from(profile)
+                    .join(".cargo")
+                    .join("bin")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            let pf_path = PathBuf::from(pf);
+            extra_dirs.push(pf_path.join("Git").join("cmd").to_string_lossy().into_owned());
+            extra_dirs.push(pf_path.join("PowerShell").join("7").to_string_lossy().into_owned());
+        }
+        let current = std::env::var("PATH").unwrap_or_default();
+        let mut parts: Vec<String> = current
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        for dir in extra_dirs {
+            if Path::new(&dir).is_dir() && !parts.iter().any(|p| p.eq_ignore_ascii_case(&dir)) {
+                parts.insert(0, dir);
+            }
+        }
+        std::env::set_var("PATH", parts.join(";"));
+    }
+}
+
 fn command_exists(cmd: &str) -> bool {
+    refresh_process_path();
     let mut c = Command::new(cmd);
     c.arg("--version")
         .stdout(Stdio::null())
@@ -586,6 +631,111 @@ fn command_exists(cmd: &str) -> bool {
     #[cfg(windows)]
     c.creation_flags(CREATE_NO_WINDOW);
     c.status().is_ok_and(|s| s.success())
+}
+
+fn has_vc_build_tools() -> bool {
+    #[cfg(windows)]
+    {
+        let pf86 = std::env::var_os("ProgramFiles(x86)")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("C:\\Program Files (x86)"));
+        let vswhere = pf86
+            .join("Microsoft Visual Studio")
+            .join("Installer")
+            .join("vswhere.exe");
+        if !vswhere.is_file() {
+            return false;
+        }
+        for args in [
+            vec![
+                "-products",
+                "*",
+                "-requires",
+                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                "-property",
+                "installationPath",
+            ],
+            vec!["-products", "*", "-find", "**\\cl.exe"],
+        ] {
+            let mut cmd = Command::new(&vswhere);
+            cmd.args(&args).creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+fn install_winget_package(
+    app: &AppHandle,
+    package_id: &str,
+    label: &str,
+    override_args: Option<&str>,
+) -> Result<(), String> {
+    if !command_exists("winget") {
+        return Err(format!(
+            "{label} is missing and winget is not available. Please install {label} manually or use Browse .exe."
+        ));
+    }
+    emit_log(app, "info", format!("Installing {label} via winget..."));
+    let mut cmd = Command::new("winget");
+    cmd.args([
+        "install",
+        "--id",
+        package_id,
+        "-e",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--silent",
+    ]);
+    if let Some(extra) = override_args {
+        cmd.args(["--override", extra]);
+    }
+    run_logged_cmd(app, cmd, &format!("winget install {package_id}"))?;
+    refresh_process_path();
+    Ok(())
+}
+
+fn ensure_build_toolchain(app: &AppHandle, need_pwsh: bool) -> Result<(), String> {
+    if !command_exists("git") {
+        install_winget_package(app, "Git.Git", "Git", None)?;
+    }
+    if !has_vc_build_tools() {
+        install_winget_package(
+            app,
+            "Microsoft.VisualStudio.2022.BuildTools",
+            "Visual Studio C++ Build Tools",
+            Some("--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"),
+        )?;
+    }
+    if !command_exists("cargo") {
+        install_winget_package(app, "Rustlang.Rustup", "Rust (rustup)", None)?;
+        if command_exists("rustup") {
+            let mut tc = Command::new("rustup");
+            tc.args([
+                "toolchain",
+                "install",
+                "stable-x86_64-pc-windows-msvc",
+                "--profile",
+                "minimal",
+            ]);
+            let _ = run_logged_cmd(app, tc, "rustup toolchain install stable-x86_64-pc-windows-msvc");
+        }
+    }
+    if need_pwsh && !command_exists("pwsh") {
+        install_winget_package(app, "Microsoft.PowerShell", "PowerShell 7", None)?;
+    }
+    if !command_exists("git") || !command_exists("cargo") || (need_pwsh && !command_exists("pwsh")) {
+        return Err("Build toolchain installation finished, but tools are not on PATH yet. Please restart DeadStream or use Browse .exe.".to_owned());
+    }
+    Ok(())
 }
 
 fn run_logged_cmd(app: &AppHandle, mut cmd: Command, label: &str) -> Result<(), String> {
@@ -637,12 +787,7 @@ pub async fn gta6_setup_runner_from_repo(
     runner_id: String,
 ) -> Result<Gta6State, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !command_exists("git") {
-            return Err("Git is required to clone this runner. Install Git or browse for an existing runner .exe instead.".to_owned());
-        }
-        if !command_exists("cargo") {
-            return Err("Rust (cargo) is required to build this runner from source. Install Rust or browse for a prebuilt runner .exe instead.".to_owned());
-        }
+        ensure_build_toolchain(&app, runner_id == "victory-bogdy")?;
 
         let config = load_config(&app);
         let runners = build_runner_list(&app, &config);
@@ -1037,6 +1182,298 @@ pub async fn gta6_open_folder(app: AppHandle, kind: String) -> Result<(), String
     .map_err(|e| format!("Open folder failed: {e}"))?
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VodkaRuntimeItem {
+    pub key: String,
+    pub label: String,
+    pub marker: String,
+    pub installed: bool,
+}
+
+const VODKA_RUNTIME_COMPONENTS: &[(&str, &str, &str)] = &[
+    ("D3D12", "Direct3D 12 Agility SDK", "D3D12\\D3D12Core.dll"),
+    ("SDL3", "SDL3", "SDL3.dll"),
+    ("DLSS", "NVIDIA DLSS", "dlss\\nvngx_dlss.dll"),
+    ("DLSSRR", "NVIDIA DLSS Ray Reconstruction", "dlss\\nvngx_dlssd.dll"),
+    ("DLSSINT8", "DLSS INT8 Accelerator", "dlss-int8\\dlssg_sm86.dll"),
+    ("Streamline", "NVIDIA Streamline", "streamline\\sl.interposer.dll"),
+    ("MFG", "Universal MFG-Unlocker", "mfg\\MFGUnlocker.dll"),
+    ("FSR", "AMD FidelityFX (FSR)", "fsr\\amd_fidelityfx_loader_dx12.dll"),
+    ("XeSS", "Intel XeSS", "xess\\libxess.dll"),
+];
+
+fn vodka_runtime_base_dir(app: &AppHandle, config: &Gta6Config) -> PathBuf {
+    if let Some(exe) = resolve_runner_exe(app, config, "vodka") {
+        if let Some(parent) = exe.parent() {
+            return parent.to_path_buf();
+        }
+    }
+    runner_source_dir(app, "vodka").join("target").join("release")
+}
+
+fn build_vodka_runtime_status(base_dir: &Path) -> Vec<VodkaRuntimeItem> {
+    VODKA_RUNTIME_COMPONENTS
+        .iter()
+        .map(|(key, label, marker)| {
+            let marker_path = marker
+                .split('\\')
+                .fold(base_dir.to_path_buf(), |acc, seg| acc.join(seg));
+            VodkaRuntimeItem {
+                key: (*key).to_owned(),
+                label: (*label).to_owned(),
+                marker: (*marker).to_owned(),
+                installed: marker_path.is_file(),
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn gta6_get_vodka_runtime_status(app: AppHandle) -> Result<Vec<VodkaRuntimeItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let base_dir = vodka_runtime_base_dir(&app, &config);
+        build_vodka_runtime_status(&base_dir)
+    })
+    .await
+    .map_err(|e| format!("Failed checking Vodka runtimes: {e}"))
+}
+
+#[tauri::command]
+pub async fn gta6_install_vodka_runtimes(
+    app: AppHandle,
+    components: Option<Vec<String>>,
+) -> Result<Vec<VodkaRuntimeItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !command_exists("git") {
+            install_winget_package(&app, "Git.Git", "Git", None)?;
+        }
+        let src_dir = runner_source_dir(&app, "vodka");
+        let script_path = src_dir.join("scripts").join("get-runtimes.ps1");
+        if !script_path.is_file() {
+            if src_dir.join(".git").is_dir() {
+                let mut pull = Command::new("git");
+                pull.current_dir(&src_dir).args(["pull", "--ff-only"]);
+                run_logged_cmd(&app, pull, "git pull --ff-only (vodka)")?;
+            } else {
+                if let Some(parent) = src_dir.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("Failed creating vodka folder: {e}"))?;
+                }
+                let mut clone = Command::new("git");
+                clone.args(["clone", "https://github.com/skuza-oss/vodka"]).arg(&src_dir);
+                run_logged_cmd(&app, clone, "git clone Vodka runtime scripts")?;
+            }
+        }
+        if !script_path.is_file() {
+            return Err("Could not find scripts/get-runtimes.ps1 in Vodka repository.".to_owned());
+        }
+
+        let config = load_config(&app);
+        let out_dir = vodka_runtime_base_dir(&app, &config);
+        fs::create_dir_all(&out_dir).map_err(|e| format!("Failed creating runtime target folder: {e}"))?;
+
+        let mut ps = Command::new("powershell.exe");
+        ps.current_dir(&src_dir).args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "./scripts/get-runtimes.ps1",
+        ]);
+        if let Some(list) = components.filter(|v| !v.is_empty()) {
+            ps.arg("-Components");
+            ps.args(list);
+        }
+        run_logged_cmd(&app, ps, "scripts/get-runtimes.ps1")?;
+
+        let default_release_dir = src_dir.join("target").join("release");
+        if default_release_dir != out_dir && default_release_dir.is_dir() {
+            for (_, _, marker) in VODKA_RUNTIME_COMPONENTS {
+                let first_seg = marker.split('\\').next().unwrap_or("");
+                let src_item = default_release_dir.join(first_seg);
+                let dst_item = out_dir.join(first_seg);
+                if src_item.is_file() {
+                    let _ = fs::copy(&src_item, &dst_item);
+                } else if src_item.is_dir() {
+                    let _ = fs::create_dir_all(&dst_item);
+                    if let Ok(entries) = fs::read_dir(&src_item) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_file() {
+                                if let Some(name) = p.file_name() {
+                                    let _ = fs::copy(&p, dst_item.join(name));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        emit_log(&app, "info", "Vodka runtime DLLs updated.");
+        Ok(build_vodka_runtime_status(&out_dir))
+    })
+    .await
+    .map_err(|e| format!("Vodka runtime install failed: {e}"))?
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortwatchEntry {
+    pub rank: usize,
+    pub name: String,
+    pub repo_url: String,
+    pub score_text: String,
+    pub score: f64,
+    pub reached: String,
+    pub fps_text: String,
+    pub platform_text: String,
+    pub gpu_text: String,
+    pub report_url: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortwatchReport {
+    pub updated_at: String,
+    pub leader: Option<PortwatchEntry>,
+    pub top3_average: f64,
+    pub race: Vec<PortwatchEntry>,
+}
+
+fn parse_portwatch_report(json: &str) -> Result<PortwatchReport, String> {
+    let root: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("Invalid Portwatch JSON: {e}"))?;
+    let updated_at = root
+        .get("updated")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+
+    let mut ranked: Vec<(f64, i64, String, serde_json::Value)> = Vec::new();
+    if let Some(builds) = root.get("builds").and_then(|v| v.as_object()) {
+        for (key, b) in builds {
+            let status = b.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            if !status.eq_ignore_ascii_case("testing") {
+                continue;
+            }
+            let Some(score) = b
+                .get("lab")
+                .and_then(|l| l.get("score"))
+                .and_then(|s| s.as_f64())
+            else {
+                continue;
+            };
+            let repo = b.get("repo").and_then(|v| v.as_str()).unwrap_or("");
+            if !repo.is_empty()
+                && RETIRED_PORTWATCH_REPOS
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(repo))
+            {
+                continue;
+            }
+            let evidence = b.get("withEvidence").and_then(|v| v.as_i64()).unwrap_or(0);
+            if evidence < 10 {
+                continue;
+            }
+            let testers = b.get("testers").and_then(|v| v.as_i64()).unwrap_or(0);
+            ranked.push((score, testers, key.clone(), b.clone()));
+        }
+    }
+
+    ranked.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.1.cmp(&a.1))
+    });
+
+    let race: Vec<PortwatchEntry> = ranked
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (score, _, key, b))| {
+            let name = b
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&key)
+                .to_owned();
+            let repo = b.get("repo").and_then(|v| v.as_str()).unwrap_or("");
+            let repo_url = if repo.is_empty() {
+                String::new()
+            } else if repo.starts_with("http") {
+                repo.to_owned()
+            } else {
+                format!("https://github.com/{repo}")
+            };
+            let lab = b.get("lab");
+            let reached = b
+                .get("reached")
+                .and_then(|v| v.as_str())
+                .or_else(|| lab.and_then(|l| l.get("reached")).and_then(|v| v.as_str()))
+                .unwrap_or("—")
+                .to_owned();
+            let fps_text = lab
+                .and_then(|l| l.get("fps"))
+                .and_then(|v| v.as_str().map(String::from).or_else(|| v.as_f64().map(|n| format!("{n:.0} FPS"))))
+                .unwrap_or_else(|| "—".to_owned());
+            let platform_text = b
+                .get("platform")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Windows")
+                .to_owned();
+            let gpu_text = b
+                .get("gpu")
+                .and_then(|v| v.as_str())
+                .unwrap_or("All")
+                .to_owned();
+
+            PortwatchEntry {
+                rank: idx + 1,
+                name,
+                repo_url,
+                score_text: format!("{score:.1}%"),
+                score,
+                reached,
+                fps_text,
+                platform_text,
+                gpu_text,
+                report_url: format!("https://portwatch-vi.xyz/lab/#report/{key}"),
+            }
+        })
+        .collect();
+
+    let top3_count = race.len().min(3);
+    let top3_average = if top3_count > 0 {
+        race[..top3_count].iter().map(|e| e.score).sum::<f64>() / top3_count as f64
+    } else {
+        0.0
+    };
+
+    Ok(PortwatchReport {
+        updated_at,
+        leader: race.first().cloned(),
+        top3_average,
+        race,
+    })
+}
+
+#[tauri::command]
+pub async fn gta6_fetch_portwatch() -> Result<PortwatchReport, String> {
+    let client = crate::installer::shared_http_client();
+    for url in PORTWATCH_URLS {
+        if let Ok(resp) = client.get(*url).timeout(Duration::from_secs(12)).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Ok(report) = parse_portwatch_report(&body) {
+                        return Ok(report);
+                    }
+                }
+            }
+        }
+    }
+    Err("Could not fetch Portwatch VI progress data.".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1065,5 +1502,23 @@ mod tests {
         );
         assert!(safe_relative_zip_path("../evil.dll").is_none());
         assert!(safe_relative_zip_path("C:/Windows/System32/cmd.exe").is_none());
+    }
+
+    #[test]
+    fn test_parse_portwatch_report_filters_and_ranks() {
+        let sample = r#"{
+          "updated": "2026-12-12",
+          "builds": {
+            "retired": { "name": "Old", "status": "testing", "repo": "DexNom/VIctory", "withEvidence": 20, "testers": 5, "lab": { "score": 99.0 } },
+            "low_ev": { "name": "Unverified", "status": "testing", "repo": "foo/bar", "withEvidence": 3, "testers": 2, "lab": { "score": 80.0 } },
+            "vodka": { "name": "Vodka", "status": "testing", "repo": "skuza-oss/vodka", "withEvidence": 25, "testers": 12, "reached": "In-Game", "lab": { "score": 68.5, "fps": "35 FPS" } },
+            "victory": { "name": "VIctory", "status": "testing", "repo": "SandBar-developer/VIctory-SandBar", "withEvidence": 15, "testers": 8, "reached": "Menu", "lab": { "score": 52.0 } }
+          }
+        }"#;
+        let report = parse_portwatch_report(sample).unwrap();
+        assert_eq!(report.race.len(), 2);
+        assert_eq!(report.race[0].name, "Vodka");
+        assert_eq!(report.race[0].rank, 1);
+        assert!((report.top3_average - 60.25).abs() < 0.01);
     }
 }

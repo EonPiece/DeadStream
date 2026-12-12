@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
+  Activity,
   Check,
   CheckCircle2,
   Copy,
@@ -62,10 +63,14 @@ export function Gta6View({ isActive = false }) {
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customDraft, setCustomDraft] = useState(DEFAULT_CUSTOM_RUNNER);
 
-  // Community saves & logs
+  // Community saves, Vodka runtimes, Portwatch & logs
   const [communitySaves, setCommunitySaves] = useState([]);
   const [loadingSaves, setLoadingSaves] = useState(false);
   const [installingSave, setInstallingSave] = useState('');
+  const [vodkaRuntimes, setVodkaRuntimes] = useState([]);
+  const [installingRuntime, setInstallingRuntime] = useState('');
+  const [portwatch, setPortwatch] = useState(null);
+  const [loadingPortwatch, setLoadingPortwatch] = useState(false);
   const [logs, setLogs] = useState([]);
   const logsEndRef = useRef(null);
 
@@ -85,6 +90,9 @@ export function Gta6View({ isActive = false }) {
       const next = await invoke('gta6_get_state');
       setState(next);
       if (syncDrafts) syncDraftsFromState(next);
+      invoke('gta6_get_vodka_runtime_status')
+        .then((items) => setVodkaRuntimes(Array.isArray(items) ? items : []))
+        .catch(() => {});
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed loading GTA VI state.'));
     } finally {
@@ -145,11 +153,45 @@ export function Gta6View({ isActive = false }) {
     }
   }, []);
 
+  const loadPortwatch = useCallback(async () => {
+    if (!window.__TAURI_INTERNALS__) return;
+    setLoadingPortwatch(true);
+    try {
+      const report = await invoke('gta6_fetch_portwatch');
+      setPortwatch(report);
+    } catch (err) {
+      setErrorMsg(String(err?.message || err || 'Could not load Portwatch VI data.'));
+    } finally {
+      setLoadingPortwatch(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (section === 'mods_saves' && communitySaves.length === 0 && !loadingSaves) {
       loadCommunitySaves();
     }
-  }, [section, communitySaves.length, loadingSaves, loadCommunitySaves]);
+    if (section === 'portwatch' && !portwatch && !loadingPortwatch) {
+      loadPortwatch();
+    }
+  }, [section, communitySaves.length, loadingSaves, loadCommunitySaves, portwatch, loadingPortwatch, loadPortwatch]);
+
+  const handleInstallVodkaRuntimes = async (componentKey = null) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    setInstallingRuntime(componentKey || 'all');
+    setErrorMsg('');
+    try {
+      const updated = await invoke('gta6_install_vodka_runtimes', {
+        components: componentKey ? [componentKey] : null,
+      });
+      setVodkaRuntimes(Array.isArray(updated) ? updated : []);
+      setStatusMsg(componentKey ? `Installed ${componentKey} runtime.` : 'Vodka runtime DLLs installed.');
+      setTimeout(() => setStatusMsg(''), 3500);
+    } catch (err) {
+      setErrorMsg(String(err?.message || err || 'Failed installing Vodka runtime DLLs.'));
+    } finally {
+      setInstallingRuntime('');
+    }
+  };
 
   const activeRunner = useMemo(() => {
     if (!state?.runners?.length) return null;
@@ -529,10 +571,11 @@ export function Gta6View({ isActive = false }) {
           )}
 
           {/* Section Switcher */}
-          <div className="flex items-center gap-1 border-b border-white/[0.07] pb-3">
+          <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.07] pb-3">
             {[
               { id: 'overview', label: 'Launch & Runners', icon: Gamepad2 },
               { id: 'mods_saves', label: 'Mods & Saves', icon: FolderOpen },
+              { id: 'portwatch', label: 'Portwatch VI', icon: Activity },
               { id: 'logs', label: `Logs${logs.length ? ` (${logs.length})` : ''}`, icon: Terminal },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -714,6 +757,160 @@ export function Gta6View({ isActive = false }) {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Vodka Runtime DLLs */}
+              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
+                <div className="flex flex-col gap-2 border-b border-white/[0.06] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">Vodka Runtime DLLs</h2>
+                    <p className="text-xs text-gray-400">
+                      Download DLSS, Streamline, FSR, XeSS, D3D12, and MFG-Unlocker ({vodkaRuntimes.filter((r) => r.installed).length}/{vodkaRuntimes.length} ready).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleInstallVodkaRuntimes(null)}
+                    disabled={Boolean(installingRuntime) || Boolean(busyAction)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-gray-200 disabled:opacity-50"
+                  >
+                    {installingRuntime === 'all' ? (
+                      <LoaderCircle size={13} className="animate-spin" />
+                    ) : (
+                      <Download size={13} />
+                    )}
+                    <span>Install All Runtimes</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 divide-y divide-white/[0.06] sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-white/[0.06]">
+                  {vodkaRuntimes.map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 bg-[#222324] px-5 py-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-gray-200">{item.label}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                              item.installed
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-white/[0.06] text-gray-400'
+                            }`}
+                          >
+                            {item.installed ? 'Installed' : 'Missing'}
+                          </span>
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-gray-500">{item.marker}</div>
+                      </div>
+                      {!item.installed && (
+                        <button
+                          type="button"
+                          onClick={() => handleInstallVodkaRuntimes(item.key)}
+                          disabled={Boolean(installingRuntime) || Boolean(busyAction)}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] text-gray-200 hover:bg-white/[0.1] disabled:opacity-50"
+                        >
+                          {installingRuntime === item.key ? (
+                            <LoaderCircle size={11} className="animate-spin" />
+                          ) : (
+                            <Download size={11} />
+                          )}
+                          <span>Install</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: PORTWATCH VI */}
+          {section === 'portwatch' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Portwatch VI Live Progress</h2>
+                  <p className="text-xs text-gray-400">
+                    Community runner compatibility rankings from portwatch-vi.xyz
+                    {portwatch?.updatedAt ? ` · Updated ${portwatch.updatedAt}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadPortwatch}
+                  disabled={loadingPortwatch}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
+                >
+                  <RefreshCw size={12} className={loadingPortwatch ? 'animate-spin' : ''} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {portwatch && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="rounded-lg border border-white/[0.07] bg-[#222324] p-4">
+                    <div className="text-xs text-gray-400">Leading Runner</div>
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-base font-semibold text-white">
+                        {portwatch.leader?.name || '—'}
+                      </span>
+                      <span className="font-mono text-sm font-semibold text-emerald-300">
+                        {portwatch.leader?.scoreText || '—'}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-gray-400">
+                      Reached: {portwatch.leader?.reached || '—'} · {portwatch.leader?.fpsText || '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/[0.07] bg-[#222324] p-4">
+                    <div className="text-xs text-gray-400">Top 3 Average Score</div>
+                    <div className="mt-1 font-mono text-2xl font-bold text-white">
+                      {portwatch.top3Average ? `${portwatch.top3Average.toFixed(1)}%` : '—'}
+                    </div>
+                    <div className="mt-1 text-xs text-gray-400">
+                      Based on {portwatch.race?.length || 0} verified builds
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06]">
+                {(portwatch?.race || []).map((entry) => (
+                  <div
+                    key={`${entry.rank}-${entry.name}`}
+                    className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex items-center gap-3">
+                      <span className="w-6 shrink-0 font-mono text-xs text-gray-500">#{entry.rank}</span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-white">{entry.name}</div>
+                        <div className="text-xs text-gray-400">
+                          Reached: {entry.reached} · {entry.fpsText} · {entry.gpuText}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="rounded-full bg-white/[0.08] px-2.5 py-0.5 font-mono text-xs font-semibold text-white">
+                        {entry.scoreText}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => invoke('open_external_url', { url: entry.reportUrl }).catch(() => {})}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-gray-300 hover:text-white"
+                      >
+                        <ExternalLink size={11} />
+                        <span>Report</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {!loadingPortwatch && (!portwatch?.race || portwatch.race.length === 0) && (
+                  <div className="p-6 text-center text-xs text-gray-400">
+                    No Portwatch VI entries available right now.
+                  </div>
+                )}
               </div>
             </div>
           )}
