@@ -54,7 +54,6 @@ export function Gta6View({ isActive = false }) {
   const [loading, setLoading] = useState(true);
   const [section, setSection] = useState('launch'); // 'launch' | 'mods' | 'portwatch' | 'logs'
   const [errorMsg, setErrorMsg] = useState('');
-  const [toastMsg, setToastMsg] = useState('');
   const [busyAction, setBusyAction] = useState('');
 
   // Setup wizard state
@@ -78,13 +77,6 @@ export function Gta6View({ isActive = false }) {
   const [loadingPortwatch, setLoadingPortwatch] = useState(false);
   const [logs, setLogs] = useState([]);
   const logsEndRef = useRef(null);
-  const toastTimerRef = useRef(null);
-
-  const showToast = useCallback((msg) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 2600);
-  }, []);
 
   const syncDraftsFromState = useCallback((nextState) => {
     if (!nextState?.config) return;
@@ -210,7 +202,7 @@ export function Gta6View({ isActive = false }) {
     );
   }, [state, draftRunnerId]);
 
-  const saveConfigPatch = async (patch, successText = '') => {
+  const saveConfigPatch = async (patch) => {
     if (!window.__TAURI_INTERNALS__ || !state?.config) return null;
     setErrorMsg('');
     try {
@@ -222,7 +214,6 @@ export function Gta6View({ isActive = false }) {
       });
       setState(next);
       syncDraftsFromState(next);
-      if (successText) showToast(successText);
       return next;
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed saving configuration.'));
@@ -284,7 +275,6 @@ export function Gta6View({ isActive = false }) {
       });
       setState(next);
       syncDraftsFromState(next);
-      showToast('Runner linked and selected');
       if (setupOpen && next.isSetupComplete) {
         setSetupStep(3);
       }
@@ -303,7 +293,6 @@ export function Gta6View({ isActive = false }) {
       const next = await invoke('gta6_setup_runner_from_repo', { runnerId });
       setState(next);
       syncDraftsFromState(next);
-      showToast('Runner built and ready');
       if (setupOpen && next.isSetupComplete) {
         setSetupStep(3);
       }
@@ -330,7 +319,6 @@ export function Gta6View({ isActive = false }) {
       try {
         const next = await invoke('gta6_stop_game');
         setState(next);
-        showToast('Runner stopped');
       } catch (err) {
         setErrorMsg(String(err?.message || err || 'Failed stopping game.'));
       } finally {
@@ -350,7 +338,6 @@ export function Gta6View({ isActive = false }) {
       const next = await invoke('gta6_launch_game');
       setState(next);
       setSetupOpen(false);
-      showToast(`Starting Grand Theft Auto VI via ${activeRunner?.name || 'runner'}...`);
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed launching GTA VI.'));
     } finally {
@@ -369,7 +356,6 @@ export function Gta6View({ isActive = false }) {
       });
       setState(next);
       syncDraftsFromState(next);
-      showToast(removeCustom ? 'Custom runner removed' : 'Runner uninstalled');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed uninstalling runner.'));
     } finally {
@@ -434,7 +420,6 @@ export function Gta6View({ isActive = false }) {
         components: componentKey ? [componentKey] : null,
       });
       setVodkaRuntimes(Array.isArray(updated) ? updated : []);
-      showToast(componentKey ? `Installed ${componentKey} runtime` : 'Vodka runtime DLLs installed');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed installing Vodka runtime DLLs.'));
     } finally {
@@ -449,7 +434,6 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_install_community_save', { fileName });
       setState(next);
-      showToast(`Installed save: ${fileName.replace(/\.zip$/i, '')}`);
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed installing save.'));
     } finally {
@@ -464,7 +448,6 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_import_local_save');
       setState(next);
-      showToast('Save imported');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed importing save.'));
     } finally {
@@ -479,7 +462,6 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_import_mod');
       setState(next);
-      showToast('Mod added');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed adding mod.'));
     } finally {
@@ -493,7 +475,6 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_delete_mod', { path: modPath });
       setState(next);
-      showToast('Mod removed');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed removing mod.'));
     } finally {
@@ -512,7 +493,7 @@ export function Gta6View({ isActive = false }) {
 
   const copyText = (text) => {
     if (!text) return;
-    navigator.clipboard?.writeText(text).then(() => showToast('Path copied to clipboard')).catch(() => {});
+    navigator.clipboard?.writeText(text).catch(() => {});
   };
 
   const openSetupWizard = () => {
@@ -589,12 +570,12 @@ export function Gta6View({ isActive = false }) {
                   </button>
                 </div>
 
-                <div className="hidden sm:flex items-center gap-2 text-xs text-zinc-400">
-                  <span className="text-zinc-500">Runner:</span>
-                  <span className="font-medium text-zinc-200">
-                    {activeRunner?.name || 'Not selected'}
-                  </span>
-                </div>
+                {state?.config?.selectedRunnerId && activeRunner?.isInstalled && (
+                  <div className="hidden sm:flex items-center gap-2 text-xs text-zinc-400">
+                    <span className="text-zinc-500">Runner:</span>
+                    <span className="font-medium text-zinc-200">{activeRunner.name}</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1247,7 +1228,7 @@ export function Gta6View({ isActive = false }) {
                     onClick={() =>
                       navigator.clipboard
                         ?.writeText(logs.map((l) => l.text).join('\n'))
-                        .then(() => showToast('Logs copied'))
+                        .catch(() => {})
                     }
                     className="text-xs text-zinc-400 hover:text-white transition-colors"
                   >
@@ -1620,16 +1601,6 @@ export function Gta6View({ isActive = false }) {
             </div>
         </form>
       </DialogShell>
-
-      {/* Minimal Toast Notification */}
-      {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-50 pointer-events-none">
-          <div className="px-3.5 py-2 rounded-lg bg-[#222324] border border-[#38383c] text-xs font-medium text-zinc-100 shadow-lg flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-            <span>{toastMsg}</span>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
