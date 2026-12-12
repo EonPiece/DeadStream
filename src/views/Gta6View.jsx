@@ -3,11 +3,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   Activity,
-  Check,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  FileCode,
+  Folder,
+  FolderGit2,
   FolderOpen,
   Gamepad2,
   Hammer,
@@ -15,7 +17,7 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Settings2,
+  SlidersHorizontal,
   Square,
   Terminal,
   Trash2,
@@ -24,7 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
-import { typeClass } from '../components/ui/Button';
+import gta6HeroImg from '../assets/gta6-hero.jpg';
+import gta6LogoSvg from '../assets/gta6-logo.svg';
 
 const DEFAULT_CUSTOM_RUNNER = {
   name: '',
@@ -47,14 +50,14 @@ export function Gta6View({ isActive = false }) {
 
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [section, setSection] = useState('overview'); // 'overview' | 'mods_saves' | 'logs'
+  const [section, setSection] = useState('launch'); // 'launch' | 'mods' | 'portwatch' | 'logs'
   const [errorMsg, setErrorMsg] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
   const [busyAction, setBusyAction] = useState('');
 
   // Setup wizard state
   const [setupOpen, setSetupOpen] = useState(false);
-  const [setupStep, setSetupStep] = useState(1); // 1: Game Files, 2: Runners, 3: Success
+  const [setupStep, setSetupStep] = useState(1);
   const [draftFolder, setDraftFolder] = useState('');
   const [draftExe, setDraftExe] = useState('');
   const [draftRunnerId, setDraftRunnerId] = useState('vodka');
@@ -73,6 +76,13 @@ export function Gta6View({ isActive = false }) {
   const [loadingPortwatch, setLoadingPortwatch] = useState(false);
   const [logs, setLogs] = useState([]);
   const logsEndRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 2600);
+  }, []);
 
   const syncDraftsFromState = useCallback((nextState) => {
     if (!nextState?.config) return;
@@ -81,24 +91,27 @@ export function Gta6View({ isActive = false }) {
     setDraftRunnerId(nextState.config.selectedRunnerId || 'vodka');
   }, []);
 
-  const refreshState = useCallback(async (syncDrafts = false) => {
-    if (!window.__TAURI_INTERNALS__) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const next = await invoke('gta6_get_state');
-      setState(next);
-      if (syncDrafts) syncDraftsFromState(next);
-      invoke('gta6_get_vodka_runtime_status')
-        .then((items) => setVodkaRuntimes(Array.isArray(items) ? items : []))
-        .catch(() => {});
-    } catch (err) {
-      setErrorMsg(String(err?.message || err || 'Failed loading GTA VI state.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [syncDraftsFromState]);
+  const refreshState = useCallback(
+    async (syncDrafts = false) => {
+      if (!window.__TAURI_INTERNALS__) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const next = await invoke('gta6_get_state');
+        setState(next);
+        if (syncDrafts) syncDraftsFromState(next);
+        invoke('gta6_get_vodka_runtime_status')
+          .then((items) => setVodkaRuntimes(Array.isArray(items) ? items : []))
+          .catch(() => {});
+      } catch (err) {
+        setErrorMsg(String(err?.message || err || 'Failed loading GTA VI state.'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [syncDraftsFromState]
+  );
 
   useEffect(() => {
     refreshState(true);
@@ -115,7 +128,10 @@ export function Gta6View({ isActive = false }) {
     listen('gta6-log', (event) => {
       const payload = event?.payload;
       if (!payload?.line) return;
-      setLogs((prev) => [...prev.slice(-240), { text: payload.line, level: payload.level || 'info' }]);
+      setLogs((prev) => [
+        ...prev.slice(-240),
+        { text: payload.line, level: payload.level || 'info' },
+      ]);
     })
       .then((fn) => {
         unlisten = fn;
@@ -167,31 +183,21 @@ export function Gta6View({ isActive = false }) {
   }, []);
 
   useEffect(() => {
-    if (section === 'mods_saves' && communitySaves.length === 0 && !loadingSaves) {
+    if (section === 'mods' && communitySaves.length === 0 && !loadingSaves) {
       loadCommunitySaves();
     }
     if (section === 'portwatch' && !portwatch && !loadingPortwatch) {
       loadPortwatch();
     }
-  }, [section, communitySaves.length, loadingSaves, loadCommunitySaves, portwatch, loadingPortwatch, loadPortwatch]);
-
-  const handleInstallVodkaRuntimes = async (componentKey = null) => {
-    if (!window.__TAURI_INTERNALS__) return;
-    setInstallingRuntime(componentKey || 'all');
-    setErrorMsg('');
-    try {
-      const updated = await invoke('gta6_install_vodka_runtimes', {
-        components: componentKey ? [componentKey] : null,
-      });
-      setVodkaRuntimes(Array.isArray(updated) ? updated : []);
-      setStatusMsg(componentKey ? `Installed ${componentKey} runtime.` : 'Vodka runtime DLLs installed.');
-      setTimeout(() => setStatusMsg(''), 3500);
-    } catch (err) {
-      setErrorMsg(String(err?.message || err || 'Failed installing Vodka runtime DLLs.'));
-    } finally {
-      setInstallingRuntime('');
-    }
-  };
+  }, [
+    section,
+    communitySaves.length,
+    loadingSaves,
+    loadCommunitySaves,
+    portwatch,
+    loadingPortwatch,
+    loadPortwatch,
+  ]);
 
   const activeRunner = useMemo(() => {
     if (!state?.runners?.length) return null;
@@ -214,10 +220,7 @@ export function Gta6View({ isActive = false }) {
       });
       setState(next);
       syncDraftsFromState(next);
-      if (successText) {
-        setStatusMsg(successText);
-        setTimeout(() => setStatusMsg(''), 3500);
-      }
+      if (successText) showToast(successText);
       return next;
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed saving configuration.'));
@@ -233,7 +236,7 @@ export function Gta6View({ isActive = false }) {
       });
       if (selected) {
         setDraftFolder(selected);
-        await saveConfigPatch({ gameFolder: selected });
+        await saveConfigPatch({ gameFolder: selected }, 'Game folder updated');
       }
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Could not pick folder.'));
@@ -254,7 +257,10 @@ export function Gta6View({ isActive = false }) {
           if (idx > 0) nextFolder = selected.slice(0, idx);
           setDraftFolder(nextFolder);
         }
-        await saveConfigPatch({ gameFolder: nextFolder, gameExe: selected });
+        await saveConfigPatch(
+          { gameFolder: nextFolder, gameExe: selected },
+          'Game executable updated'
+        );
       }
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Could not pick executable.'));
@@ -276,8 +282,7 @@ export function Gta6View({ isActive = false }) {
       });
       setState(next);
       syncDraftsFromState(next);
-      setStatusMsg('Runner linked and selected.');
-      setTimeout(() => setStatusMsg(''), 3500);
+      showToast('Runner linked and selected');
       if (setupOpen && next.isSetupComplete) {
         setSetupStep(3);
       }
@@ -292,13 +297,11 @@ export function Gta6View({ isActive = false }) {
     if (!window.__TAURI_INTERNALS__) return;
     setBusyAction(`build:${runnerId}`);
     setErrorMsg('');
-    setStatusMsg('');
     try {
       const next = await invoke('gta6_setup_runner_from_repo', { runnerId });
       setState(next);
       syncDraftsFromState(next);
-      setStatusMsg('Runner built and ready.');
-      setTimeout(() => setStatusMsg(''), 3500);
+      showToast('Runner built and ready');
       if (setupOpen && next.isSetupComplete) {
         setSetupStep(3);
       }
@@ -309,9 +312,9 @@ export function Gta6View({ isActive = false }) {
     }
   };
 
-  const handleSelectRunner = async (runnerId) => {
+  const handleSelectRunner = async (runnerId, runnerName) => {
     setDraftRunnerId(runnerId);
-    const next = await saveConfigPatch({ selectedRunnerId: runnerId });
+    const next = await saveConfigPatch({ selectedRunnerId: runnerId }, `Selected ${runnerName}`);
     if (setupOpen && next?.isSetupComplete) {
       setSetupStep(3);
     }
@@ -325,6 +328,7 @@ export function Gta6View({ isActive = false }) {
       try {
         const next = await invoke('gta6_stop_game');
         setState(next);
+        showToast('Runner stopped');
       } catch (err) {
         setErrorMsg(String(err?.message || err || 'Failed stopping game.'));
       } finally {
@@ -344,6 +348,7 @@ export function Gta6View({ isActive = false }) {
       const next = await invoke('gta6_launch_game');
       setState(next);
       setSetupOpen(false);
+      showToast(`Starting Grand Theft Auto VI via ${activeRunner?.name || 'runner'}...`);
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed launching GTA VI.'));
     } finally {
@@ -359,7 +364,12 @@ export function Gta6View({ isActive = false }) {
       setErrorMsg('Provide either a local runner .exe path or a GitHub repo URL.');
       return;
     }
-    const id = `custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || Date.now()}`;
+    const id = `custom-${
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || Date.now()
+    }`;
     const nextRunner = {
       id,
       name,
@@ -379,12 +389,29 @@ export function Gta6View({ isActive = false }) {
         runnerExeOverrides: nextOverrides,
         selectedRunnerId: id,
       },
-      `${name} added.`
+      `${name} added`
     );
     if (next) {
       setCustomDraft(DEFAULT_CUSTOM_RUNNER);
       setCustomModalOpen(false);
       if (setupOpen && next.isSetupComplete) setSetupStep(3);
+    }
+  };
+
+  const handleInstallVodkaRuntimes = async (componentKey = null) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    setInstallingRuntime(componentKey || 'all');
+    setErrorMsg('');
+    try {
+      const updated = await invoke('gta6_install_vodka_runtimes', {
+        components: componentKey ? [componentKey] : null,
+      });
+      setVodkaRuntimes(Array.isArray(updated) ? updated : []);
+      showToast(componentKey ? `Installed ${componentKey} runtime` : 'Vodka runtime DLLs installed');
+    } catch (err) {
+      setErrorMsg(String(err?.message || err || 'Failed installing Vodka runtime DLLs.'));
+    } finally {
+      setInstallingRuntime('');
     }
   };
 
@@ -395,8 +422,7 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_install_community_save', { fileName });
       setState(next);
-      setStatusMsg(`Installed save: ${fileName.replace(/\.zip$/i, '')}`);
-      setTimeout(() => setStatusMsg(''), 3500);
+      showToast(`Installed save: ${fileName.replace(/\.zip$/i, '')}`);
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed installing save.'));
     } finally {
@@ -411,8 +437,7 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_import_local_save');
       setState(next);
-      setStatusMsg('Save imported.');
-      setTimeout(() => setStatusMsg(''), 3500);
+      showToast('Save imported');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed importing save.'));
     } finally {
@@ -427,8 +452,7 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_import_mod');
       setState(next);
-      setStatusMsg('Mod added.');
-      setTimeout(() => setStatusMsg(''), 3500);
+      showToast('Mod added');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed adding mod.'));
     } finally {
@@ -442,6 +466,7 @@ export function Gta6View({ isActive = false }) {
     try {
       const next = await invoke('gta6_delete_mod', { path: modPath });
       setState(next);
+      showToast('Mod removed');
     } catch (err) {
       setErrorMsg(String(err?.message || err || 'Failed removing mod.'));
     } finally {
@@ -458,6 +483,11 @@ export function Gta6View({ isActive = false }) {
     }
   };
 
+  const copyText = (text) => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => showToast('Path copied to clipboard')).catch(() => {});
+  };
+
   const openSetupWizard = () => {
     syncDraftsFromState(state);
     setSetupStep(state?.config?.gameExe ? 2 : 1);
@@ -465,229 +495,279 @@ export function Gta6View({ isActive = false }) {
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#161616]">
-      <div
-        ref={scrollRef}
-        className="h-full w-full overflow-y-auto px-6 pb-12 pt-6 sm:px-10 no-scrollbar"
-      >
-        <div className="mx-auto max-w-5xl space-y-6">
-          {/* Hero Banner */}
-          <div className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#1c1d1e]">
-            <div
-              className="absolute inset-0 bg-gradient-to-br from-[#2b2030]/85 via-[#1a1c24]/92 to-[#161616]"
-              aria-hidden="true"
-            />
-            <div
-              className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-white/[0.04] blur-3xl"
-              aria-hidden="true"
-            />
+    <div className="relative h-full w-full overflow-hidden bg-[#161616] text-zinc-100">
+      <div ref={scrollRef} className="h-full w-full overflow-y-auto no-scrollbar">
+        {/* Full-Bleed Edge-to-Edge Hero Wallpaper */}
+        <header className="relative w-full h-[38vw] min-h-[290px] max-h-[480px] overflow-hidden select-none">
+          <img
+            src={gta6HeroImg}
+            alt="Grand Theft Auto VI Artwork"
+            draggable={false}
+            className="w-full h-full object-cover object-top"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#161616] via-[#161616]/35 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#161616]/60 via-transparent to-transparent" />
 
-            <div className="relative z-10 flex flex-col justify-between gap-6 p-7 sm:flex-row sm:items-end sm:p-8">
-              <div className="max-w-xl space-y-3">
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-[11px] font-medium text-gray-200">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      state?.isRunning
-                        ? 'bg-[#98E650] animate-pulse'
-                        : state?.isSetupComplete
-                        ? 'bg-emerald-400'
-                        : 'bg-amber-400'
-                    }`}
-                  />
-                  <span>
-                    {state?.isRunning
-                      ? 'Running'
-                      : state?.isSetupComplete
-                      ? `Ready · ${activeRunner?.name || 'Runner configured'}`
-                      : 'Setup required'}
-                  </span>
-                </div>
-
-                <h1 className={`${typeClass('display')} text-3xl font-bold tracking-tight text-white sm:text-4xl`}>
-                  Grand Theft Auto VI
-                </h1>
-                <p className="text-sm leading-relaxed text-gray-300">
-                  Manage your local game files, compatibility runners, saves, and mods in one place.
-                </p>
+          {/* Wordmark & Action Bar Aligned with Content Grid */}
+          <div className="absolute inset-x-0 bottom-0">
+            <div className="max-w-4xl mx-auto px-5 sm:px-8 pb-6 space-y-5">
+              <div>
+                <img
+                  src={gta6LogoSvg}
+                  alt="Grand Theft Auto VI"
+                  draggable={false}
+                  className="h-20 sm:h-24 w-auto object-contain drop-shadow-[0_6px_24px_rgba(0,0,0,0.9)]"
+                />
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleLaunchOrStop}
-                  disabled={loading || busyAction === 'launch' || busyAction === 'stop'}
-                  className={`inline-flex h-11 items-center justify-center gap-2.5 rounded-full px-6 text-sm font-semibold transition-all disabled:opacity-50 ${
-                    state?.isRunning
-                      ? 'bg-red-500 text-white hover:bg-red-600'
-                      : 'bg-white text-black hover:bg-gray-200'
-                  }`}
-                >
-                  {busyAction === 'launch' || busyAction === 'stop' ? (
-                    <LoaderCircle size={17} className="animate-spin" />
-                  ) : state?.isRunning ? (
-                    <Square size={15} fill="currentColor" />
-                  ) : state?.isSetupComplete ? (
-                    <Play size={16} fill="currentColor" />
-                  ) : (
-                    <Wrench size={16} />
-                  )}
-                  <span>
-                    {state?.isRunning
-                      ? 'Stop'
-                      : state?.isSetupComplete
-                      ? 'Launch'
-                      : 'Setup Runner & Game Files'}
-                  </span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleLaunchOrStop}
+                    disabled={loading || busyAction === 'launch' || busyAction === 'stop'}
+                    className={`group inline-flex items-center justify-center gap-2.5 px-7 py-2.5 rounded-[5px] border font-semibold text-sm tracking-wide uppercase active:scale-[0.99] transition-all shadow-lg shadow-black/40 disabled:opacity-50 ${
+                      state?.isRunning
+                        ? 'bg-red-600 hover:bg-red-700 border-red-400/60 text-white'
+                        : state?.isSetupComplete
+                        ? 'bg-[#197236] hover:bg-[#1e833f] border-[#3aa35b] text-white'
+                        : 'bg-white hover:bg-zinc-200 border-white text-[#161616]'
+                    }`}
+                  >
+                    {busyAction === 'launch' || busyAction === 'stop' ? (
+                      <LoaderCircle className="w-4 h-4 animate-spin" />
+                    ) : state?.isRunning ? (
+                      <Square className="w-3.5 h-3.5 fill-white text-white" />
+                    ) : state?.isSetupComplete ? (
+                      <Play className="w-4 h-4 fill-white text-white transition-transform group-hover:translate-x-0.5" />
+                    ) : (
+                      <Wrench className="w-4 h-4" />
+                    )}
+                    <span>
+                      {state?.isRunning
+                        ? 'STOP'
+                        : state?.isSetupComplete
+                        ? 'LAUNCH'
+                        : 'SETUP RUNNER & GAME FILES'}
+                    </span>
+                  </button>
 
-                {state?.isSetupComplete && (
                   <button
                     type="button"
                     onClick={openSetupWizard}
-                    className="inline-flex h-11 items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 text-xs font-medium text-gray-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[5px] bg-[#222324]/90 backdrop-blur-sm hover:bg-[#2d2e30] text-zinc-200 hover:text-white border border-[#38383c] text-sm font-medium transition-colors"
                   >
-                    <Settings2 size={15} />
+                    <SlidersHorizontal className="w-4 h-4 text-zinc-300" />
                     <span>Setup / Runners</span>
                   </button>
-                )}
+                </div>
+
+                <div className="hidden sm:flex items-center gap-2 text-xs text-zinc-400">
+                  <span className="text-zinc-500">Runner:</span>
+                  <span className="font-medium text-zinc-200">
+                    {activeRunner?.name || 'Not selected'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
+        </header>
 
-          {/* Alerts */}
+        {/* Main Centered Container */}
+        <main className="w-full max-w-4xl mx-auto px-5 sm:px-8 pt-2 pb-12">
           {errorMsg && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-red-400/25 bg-red-500/10 px-4 py-3 text-xs text-red-200">
               <span>{errorMsg}</span>
-              <button type="button" onClick={() => setErrorMsg('')} className="text-red-200/70 hover:text-white">
-                <X size={14} />
+              <button
+                type="button"
+                onClick={() => setErrorMsg('')}
+                className="text-red-200/70 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
-          {statusMsg && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-              <CheckCircle2 size={14} />
-              <span>{statusMsg}</span>
-            </div>
-          )}
 
-          {/* Section Switcher */}
-          <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.07] pb-3">
+          {/* Clean Navigation Tabs */}
+          <nav
+            className="border-b border-[#2e2e32] flex items-center gap-6 sm:gap-8 overflow-x-auto no-scrollbar mb-8"
+            aria-label="Tabs"
+          >
             {[
-              { id: 'overview', label: 'Launch & Runners', icon: Gamepad2 },
-              { id: 'mods_saves', label: 'Mods & Saves', icon: FolderOpen },
+              { id: 'launch', label: 'Launch & Runners', icon: Gamepad2 },
+              { id: 'mods', label: 'Mods & Saves', icon: FolderGit2 },
               { id: 'portwatch', label: 'Portwatch VI', icon: Activity },
-              { id: 'logs', label: `Logs${logs.length ? ` (${logs.length})` : ''}`, icon: Terminal },
+              { id: 'logs', label: 'Logs', icon: Terminal, badge: logs.length },
             ].map((tab) => {
               const Icon = tab.icon;
-              const active = section === tab.id;
+              const isActiveTab = section === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setSection(tab.id)}
-                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
-                    active
-                      ? 'bg-white/10 text-white'
-                      : 'text-gray-400 hover:bg-white/[0.05] hover:text-gray-200'
+                  className={`relative py-3 text-sm font-medium whitespace-nowrap flex items-center gap-2 transition-colors ${
+                    isActiveTab ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <Icon size={14} />
+                  <Icon className={`w-4 h-4 ${isActiveTab ? 'text-zinc-200' : ''}`} />
                   <span>{tab.label}</span>
+                  {tab.id === 'logs' && (
+                    <span className="px-1.5 py-0.5 text-[11px] rounded-md bg-[#28282b] text-zinc-300 font-mono">
+                      {tab.badge}
+                    </span>
+                  )}
+                  {isActiveTab && (
+                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-white rounded-full" />
+                  )}
                 </button>
               );
             })}
-          </div>
+          </nav>
 
           {/* TAB 1: LAUNCH & RUNNERS */}
-          {section === 'overview' && (
-            <div className="space-y-6">
-              {/* Game Files & Settings */}
-              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+          {section === 'launch' && (
+            <div className="space-y-9">
+              {/* Group 1: Game Files & Launch */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between px-1">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">Game Files & Launch</h2>
-                    <p className="text-xs text-gray-400">Point DeadStream at your local unpacked game files.</p>
+                    <h2 className="text-sm font-medium text-zinc-100">Game Files & Launch</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Point DeadStream at your local unpacked game files.
+                    </p>
                   </div>
                   {state?.config?.gameFolder && (
                     <button
                       type="button"
                       onClick={() => handleOpenFolder('game')}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#28282b] hover:bg-[#313135] border border-[#38383c] transition-colors"
                     >
-                      <ExternalLink size={13} />
+                      <ExternalLink className="w-3.5 h-3.5 text-zinc-300" />
                       <span>Open Folder</span>
                     </button>
                   )}
                 </div>
 
-                <div className="divide-y divide-white/[0.06] px-5">
-                  <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-gray-200">Game Folder</div>
-                      <div className="mt-0.5 truncate font-mono text-xs text-gray-400">
-                        {state?.config?.gameFolder || 'Not selected'}
+                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
+                  {/* Row 1: Game Folder */}
+                  <div className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-zinc-100">Game Folder</div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <code className="text-xs font-mono text-zinc-400 truncate block">
+                          {state?.config?.gameFolder || 'Not selected'}
+                        </code>
+                        {state?.config?.gameFolder && (
+                          <button
+                            type="button"
+                            onClick={() => copyText(state.config.gameFolder)}
+                            className="text-zinc-500 hover:text-zinc-300 transition-colors shrink-0"
+                            title="Copy path"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={handlePickGameFolder}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
+                      className="shrink-0 self-start sm:self-center inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40] transition-colors"
                     >
-                      <FolderOpen size={13} />
+                      <Folder className="w-3.5 h-3.5 text-zinc-300" />
                       <span>Browse Folder</span>
                     </button>
                   </div>
 
-                  <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-gray-200">Game Executable (.exe)</div>
-                      <div className="mt-0.5 truncate font-mono text-xs text-gray-400">
-                        {state?.config?.gameExe || 'Not selected'}
+                  {/* Row 2: Game Executable */}
+                  <div className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-zinc-100">Game Executable (.exe)</div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <code className="text-xs font-mono text-zinc-400 truncate block">
+                          {state?.config?.gameExe || 'Not selected'}
+                        </code>
+                        {state?.config?.gameExe && (
+                          <button
+                            type="button"
+                            onClick={() => copyText(state.config.gameExe)}
+                            className="text-zinc-500 hover:text-zinc-300 transition-colors shrink-0"
+                            title="Copy path"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={handlePickGameExe}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
+                      className="shrink-0 self-start sm:self-center inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40] transition-colors"
                     >
-                      <FolderOpen size={13} />
+                      <FileCode className="w-3.5 h-3.5 text-zinc-300" />
                       <span>Browse .exe</span>
                     </button>
                   </div>
 
-                  <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  {/* Row 3: Disable Mods Toggle */}
+                  <div className="p-4 sm:px-5 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-xs font-medium text-gray-200">Disable Mods on Launch</div>
-                      <div className="text-xs text-gray-400">Sets LARP_NO_MODS=1 when launching with Vodka.</div>
+                      <div className="text-sm font-medium text-zinc-100">Disable Mods on Launch</div>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Sets <span className="font-mono text-zinc-300">LARP_NO_MODS=1</span> when
+                        launching with Vodka.
+                      </p>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(state?.config?.disableMods)}
-                      onChange={(e) => saveConfigPatch({ disableMods: e.target.checked })}
-                      className="h-4 w-4 accent-white cursor-pointer"
-                    />
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(state?.config?.disableMods)}
+                      onClick={() => {
+                        const nextVal = !state?.config?.disableMods;
+                        saveConfigPatch(
+                          { disableMods: nextVal },
+                          nextVal
+                            ? 'Mods disabled on launch (LARP_NO_MODS=1)'
+                            : 'Mods enabled on launch'
+                        );
+                      }}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        state?.config?.disableMods ? 'bg-white' : 'bg-[#333337]'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow ring-0 transition duration-200 ease-in-out ${
+                          state?.config?.disableMods
+                            ? 'translate-x-4 bg-[#161616]'
+                            : 'translate-x-0 bg-zinc-400'
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
               </div>
 
-              {/* Runners List */}
+              {/* Group 2: Compatibility Runners */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between px-1">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">Compatibility Runners</h2>
-                    <p className="text-xs text-gray-400">Select a built-in runner, link an existing .exe, or add your own.</p>
+                    <h2 className="text-sm font-medium text-zinc-100">Compatibility Runners</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Select a built-in runner, link an existing .exe, or add your own.
+                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setCustomModalOpen(true)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-white hover:bg-white/[0.12]"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#28282b] hover:bg-[#313135] border border-[#38383c] transition-colors"
                   >
-                    <Plus size={13} />
+                    <Plus className="w-3.5 h-3.5 text-zinc-300" />
                     <span>Add Custom Runner</span>
                   </button>
                 </div>
 
-                <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06]">
+                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
                   {(state?.runners || []).map((runner) => {
                     const isSelected = state?.config?.selectedRunnerId === runner.id;
                     const isBuilding = busyAction === `build:${runner.id}`;
@@ -695,61 +775,89 @@ export function Gta6View({ isActive = false }) {
                     return (
                       <div
                         key={runner.id}
-                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                        onClick={() => handleSelectRunner(runner.id, runner.name)}
+                        className={`cursor-pointer p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+                          isSelected ? 'bg-[#27282a]' : 'hover:bg-[#27282a]'
+                        }`}
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-white">{runner.name}</span>
-                            {isSelected && (
-                              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium text-white">
-                                Selected
-                              </span>
-                            )}
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                runner.isInstalled
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-white/[0.06] text-gray-400'
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <div
+                            className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                              isSelected ? 'border-white' : 'border-zinc-500'
+                            }`}
+                          >
+                            <div
+                              className={`w-2 h-2 rounded-full ${
+                                isSelected ? 'bg-white' : 'bg-transparent'
                               }`}
-                            >
-                              {runner.isInstalled ? 'Ready' : 'Not set up'}
-                            </span>
+                            />
                           </div>
-                          <p className="text-xs text-gray-400">{runner.notes}</p>
-                          {runner.exePath && (
-                            <p className="truncate font-mono text-[11px] text-gray-500">{runner.exePath}</p>
-                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`text-sm font-medium ${
+                                  isSelected ? 'text-white' : 'text-zinc-200'
+                                }`}
+                              >
+                                {runner.name}
+                              </span>
+                              {runner.isInstalled ? (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-500/15 text-emerald-400">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                  Ready
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#2e2e32] text-zinc-400">
+                                  Not set up
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-zinc-400">{runner.notes}</p>
+                            {runner.exePath && (
+                              <code className="text-[11px] font-mono text-zinc-400/80 truncate block pt-0.5">
+                                {runner.exePath}
+                              </code>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {!isSelected && (
-                            <button
-                              type="button"
-                              onClick={() => handleSelectRunner(runner.id)}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
-                            >
-                              <Check size={13} />
-                              <span>Select</span>
-                            </button>
-                          )}
+                        <div
+                          className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             onClick={() => handleLinkRunnerExe(runner.id)}
                             disabled={Boolean(busyAction)}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1] disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40] transition-colors disabled:opacity-50"
                           >
-                            {isLinking ? <LoaderCircle size={13} className="animate-spin" /> : <FolderOpen size={13} />}
+                            {isLinking ? (
+                              <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Folder className="w-3.5 h-3.5 text-zinc-300" />
+                            )}
                             <span>Browse .exe</span>
                           </button>
+
                           {runner.canBuildFromSource && (
                             <button
                               type="button"
                               onClick={() => handleBuildRunner(runner.id)}
                               disabled={Boolean(busyAction)}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-gray-200 disabled:opacity-50"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 ${
+                                runner.isInstalled
+                                  ? 'bg-white hover:bg-zinc-200 text-[#161616]'
+                                  : 'text-zinc-200 hover:text-white bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40]'
+                              }`}
                             >
-                              {isBuilding ? <LoaderCircle size={13} className="animate-spin" /> : <Hammer size={13} />}
-                              <span>{runner.isInstalled ? 'Update' : 'Build'}</span>
+                              {isBuilding ? (
+                                <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                              ) : runner.isInstalled ? (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>{runner.isInstalled ? 'Update' : 'Install'}</span>
                             </button>
                           )}
                         </div>
@@ -759,62 +867,65 @@ export function Gta6View({ isActive = false }) {
                 </div>
               </div>
 
-              {/* Vodka Runtime DLLs */}
-              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                <div className="flex flex-col gap-2 border-b border-white/[0.06] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              {/* Group 3: Vodka Runtime DLLs */}
+              <div className="space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center justify-between px-1">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">Vodka Runtime DLLs</h2>
-                    <p className="text-xs text-gray-400">
-                      Download DLSS, Streamline, FSR, XeSS, D3D12, and MFG-Unlocker ({vodkaRuntimes.filter((r) => r.installed).length}/{vodkaRuntimes.length} ready).
+                    <h2 className="text-sm font-medium text-zinc-100">Vodka Runtime DLLs</h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      DLSS, Streamline, FSR, XeSS, D3D12, and MFG-Unlocker (
+                      {vodkaRuntimes.filter((r) => r.installed).length}/{vodkaRuntimes.length} ready).
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleInstallVodkaRuntimes(null)}
                     disabled={Boolean(installingRuntime) || Boolean(busyAction)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-gray-200 disabled:opacity-50"
+                    className="inline-flex self-start sm:self-center items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-200 text-[#161616] transition-colors disabled:opacity-50"
                   >
                     {installingRuntime === 'all' ? (
-                      <LoaderCircle size={13} className="animate-spin" />
+                      <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Download size={13} />
+                      <Download className="w-3.5 h-3.5" />
                     )}
                     <span>Install All Runtimes</span>
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 divide-y divide-white/[0.06] sm:grid-cols-2 sm:divide-y-0 sm:gap-px sm:bg-white/[0.06]">
+                <div className="rounded-xl bg-[#222324] border border-[#323236] grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#323236] overflow-hidden">
                   {vodkaRuntimes.map((item) => (
                     <div
                       key={item.key}
-                      className="flex items-center justify-between gap-3 bg-[#222324] px-5 py-3"
+                      className="flex items-center justify-between gap-3 bg-[#222324] p-4 sm:px-5"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium text-gray-200">{item.label}</span>
+                          <span className="text-xs font-medium text-zinc-100">{item.label}</span>
                           <span
-                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
                               item.installed
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-white/[0.06] text-gray-400'
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-[#2e2e32] text-zinc-400'
                             }`}
                           >
-                            {item.installed ? 'Installed' : 'Missing'}
+                            {item.installed ? 'Ready' : 'Missing'}
                           </span>
                         </div>
-                        <div className="truncate font-mono text-[11px] text-gray-500">{item.marker}</div>
+                        <div className="truncate font-mono text-[11px] text-zinc-500 mt-0.5">
+                          {item.marker}
+                        </div>
                       </div>
                       {!item.installed && (
                         <button
                           type="button"
                           onClick={() => handleInstallVodkaRuntimes(item.key)}
                           disabled={Boolean(installingRuntime) || Boolean(busyAction)}
-                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] text-gray-200 hover:bg-white/[0.1] disabled:opacity-50"
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] px-2.5 text-[11px] font-medium text-zinc-200 disabled:opacity-50"
                         >
                           {installingRuntime === item.key ? (
-                            <LoaderCircle size={11} className="animate-spin" />
+                            <LoaderCircle className="w-3 h-3 animate-spin" />
                           ) : (
-                            <Download size={11} />
+                            <Download className="w-3 h-3" />
                           )}
                           <span>Install</span>
                         </button>
@@ -826,250 +937,145 @@ export function Gta6View({ isActive = false }) {
             </div>
           )}
 
-          {/* TAB: PORTWATCH VI */}
-          {section === 'portwatch' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Portwatch VI Live Progress</h2>
-                  <p className="text-xs text-gray-400">
-                    Community runner compatibility rankings from portwatch-vi.xyz
-                    {portwatch?.updatedAt ? ` · Updated ${portwatch.updatedAt}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={loadPortwatch}
-                  disabled={loadingPortwatch}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-gray-200 hover:bg-white/[0.1]"
-                >
-                  <RefreshCw size={12} className={loadingPortwatch ? 'animate-spin' : ''} />
-                  <span>Refresh</span>
-                </button>
-              </div>
-
-              {portwatch && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="rounded-lg border border-white/[0.07] bg-[#222324] p-4">
-                    <div className="text-xs text-gray-400">Leading Runner</div>
-                    <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-base font-semibold text-white">
-                        {portwatch.leader?.name || '—'}
-                      </span>
-                      <span className="font-mono text-sm font-semibold text-emerald-300">
-                        {portwatch.leader?.scoreText || '—'}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs text-gray-400">
-                      Reached: {portwatch.leader?.reached || '—'} · {portwatch.leader?.fpsText || '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#222324] p-4">
-                    <div className="text-xs text-gray-400">Top 3 Average Score</div>
-                    <div className="mt-1 font-mono text-2xl font-bold text-white">
-                      {portwatch.top3Average ? `${portwatch.top3Average.toFixed(1)}%` : '—'}
-                    </div>
-                    <div className="mt-1 text-xs text-gray-400">
-                      Based on {portwatch.race?.length || 0} verified builds
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06]">
-                {(portwatch?.race || []).map((entry) => (
-                  <div
-                    key={`${entry.rank}-${entry.name}`}
-                    className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 flex items-center gap-3">
-                      <span className="w-6 shrink-0 font-mono text-xs text-gray-500">#{entry.rank}</span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-white">{entry.name}</div>
-                        <div className="text-xs text-gray-400">
-                          Reached: {entry.reached} · {entry.fpsText} · {entry.gpuText}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="rounded-full bg-white/[0.08] px-2.5 py-0.5 font-mono text-xs font-semibold text-white">
-                        {entry.scoreText}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => invoke('open_external_url', { url: entry.reportUrl }).catch(() => {})}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-gray-300 hover:text-white"
-                      >
-                        <ExternalLink size={11} />
-                        <span>Report</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {!loadingPortwatch && (!portwatch?.race || portwatch.race.length === 0) && (
-                  <div className="p-6 text-center text-xs text-gray-400">
-                    No Portwatch VI entries available right now.
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* TAB 2: MODS & SAVES */}
-          {section === 'mods_saves' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {section === 'mods' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Saves Card */}
-              <div className="flex flex-col overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+              <div className="rounded-xl bg-[#222324] border border-[#323236] p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold text-white">Saves</h2>
-                    <p className="truncate font-mono text-[11px] text-gray-400">
-                      {state?.savesFolder || 'Saves folder auto-created on import'}
-                    </p>
+                    <div className="text-sm font-medium text-zinc-100">Saves</div>
+                    <div className="truncate font-mono text-[11px] text-zinc-500 mt-0.5">
+                      {state?.savesFolder || 'Auto-created on import'}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={handleImportLocalSave}
                       disabled={Boolean(busyAction)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-white hover:bg-white/[0.12]"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-200 bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40]"
                     >
-                      <Upload size={13} />
+                      <Upload className="w-3 h-3" />
                       <span>Import</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenFolder('saves')}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-gray-200 hover:bg-white/[0.1]"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] text-zinc-300"
                       title="Open Saves Folder"
                     >
-                      <ExternalLink size={13} />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="p-5 space-y-4">
-                  <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-medium text-gray-300">Community Saves (Americas Launcher)</span>
-                      <button
-                        type="button"
-                        onClick={loadCommunitySaves}
-                        disabled={loadingSaves}
-                        className="text-xs text-gray-400 hover:text-white inline-flex items-center gap-1"
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
+                    <span>Community Saves (Americas Launcher)</span>
+                    <button
+                      type="button"
+                      onClick={loadCommunitySaves}
+                      disabled={loadingSaves}
+                      className="hover:text-white inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingSaves ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {communitySaves.map((fileName) => (
+                      <div
+                        key={fileName}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[#323236] bg-[#1c1c1d] px-3 py-2"
                       >
-                        <RefreshCw size={11} className={loadingSaves ? 'animate-spin' : ''} />
-                        <span>Refresh</span>
-                      </button>
-                    </div>
-                    <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
-                      {communitySaves.map((fileName) => (
-                        <div
-                          key={fileName}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#1c1d1e] px-3 py-2"
+                        <span className="truncate text-xs text-zinc-200">
+                          {fileName.replace(/\.zip$/i, '')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleInstallCommunitySave(fileName)}
+                          disabled={Boolean(installingSave)}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-[#2a2a2d] hover:bg-[#353538] border border-[#3b3b40] px-2.5 text-[11px] font-medium text-zinc-100 disabled:opacity-50"
                         >
-                          <span className="truncate text-xs text-gray-200">
-                            {fileName.replace(/\.zip$/i, '')}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleInstallCommunitySave(fileName)}
-                            disabled={Boolean(installingSave)}
-                            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-white/[0.08] px-2.5 text-[11px] font-medium text-white hover:bg-white/[0.16] disabled:opacity-50"
-                          >
-                            {installingSave === fileName ? (
-                              <LoaderCircle size={12} className="animate-spin" />
-                            ) : (
-                              <Download size={12} />
-                            )}
-                            <span>Install</span>
-                          </button>
-                        </div>
-                      ))}
-                      {!loadingSaves && communitySaves.length === 0 && (
-                        <p className="text-xs text-gray-500">No community saves loaded yet.</p>
-                      )}
-                    </div>
+                          {installingSave === fileName ? (
+                            <LoaderCircle className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Download className="w-3 h-3" />
+                          )}
+                          <span>Install</span>
+                        </button>
+                      </div>
+                    ))}
                   </div>
+                </div>
 
-                  <div>
-                    <div className="mb-2 text-xs font-medium text-gray-300">
-                      Local Save Files ({state?.saveFiles?.length || 0})
+                <div className="divide-y divide-[#323236] text-xs">
+                  {(state?.saveFiles || []).map((entry) => (
+                    <div key={entry.path} className="py-2 flex items-center justify-between">
+                      <span className="truncate font-mono text-zinc-300">{entry.name}</span>
+                      <span className="font-mono text-zinc-500">
+                        {entry.isDir ? 'Folder' : formatFileSize(entry.size)}
+                      </span>
                     </div>
-                    <div className="max-h-36 space-y-1 overflow-y-auto">
-                      {(state?.saveFiles || []).map((entry) => (
-                        <div
-                          key={entry.path}
-                          className="flex items-center justify-between rounded-md bg-[#1c1d1e] px-3 py-1.5 text-xs text-gray-300"
-                        >
-                          <span className="truncate font-mono">{entry.name}</span>
-                          <span className="shrink-0 font-mono text-[11px] text-gray-500">
-                            {entry.isDir ? 'Folder' : formatFileSize(entry.size)}
-                          </span>
-                        </div>
-                      ))}
-                      {(state?.saveFiles || []).length === 0 && (
-                        <p className="text-xs text-gray-500">No local save files found yet.</p>
-                      )}
-                    </div>
-                  </div>
+                  ))}
+                  {(state?.saveFiles || []).length === 0 && (
+                    <div className="py-2 text-zinc-500">No local save files yet.</div>
+                  )}
                 </div>
               </div>
 
               {/* Mods Card */}
-              <div className="flex flex-col overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324]">
-                <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+              <div className="rounded-xl bg-[#222324] border border-[#323236] p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold text-white">Mods</h2>
-                    <p className="truncate font-mono text-[11px] text-gray-400">
-                      {state?.modsFolder || 'Mods folder auto-created on import'}
-                    </p>
+                    <div className="text-sm font-medium text-zinc-100">Active Mods</div>
+                    <div className="truncate font-mono text-[11px] text-zinc-500 mt-0.5">
+                      {state?.modsFolder || 'Auto-created on import'}
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={handleImportMod}
                       disabled={Boolean(busyAction)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-gray-200"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-zinc-200 text-[#161616]"
                     >
-                      <Plus size={13} />
+                      <Plus className="w-3 h-3" />
                       <span>Add Mod</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenFolder('mods')}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-gray-200 hover:bg-white/[0.1]"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] text-zinc-300"
                       title="Open Mods Folder"
                     >
-                      <ExternalLink size={13} />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="p-5 space-y-2">
+                <div className="divide-y divide-[#323236] text-xs">
                   {(state?.modFiles || []).map((entry) => (
-                    <div
-                      key={entry.path}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#1c1d1e] px-3 py-2"
-                    >
+                    <div key={entry.path} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate font-mono text-xs text-gray-200">{entry.name}</div>
-                        <div className="text-[11px] text-gray-500">
+                        <div className="truncate font-mono text-zinc-200">{entry.name}</div>
+                        <div className="text-zinc-500 mt-0.5">
                           {entry.isDir ? 'Folder' : formatFileSize(entry.size)}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleDeleteMod(entry.path)}
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-red-500/15 hover:text-red-300"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-red-500/15 hover:text-red-300"
                         title="Remove mod"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ))}
                   {(state?.modFiles || []).length === 0 && (
-                    <div className="rounded-lg border border-dashed border-white/10 py-10 text-center text-xs text-gray-400">
+                    <div className="py-8 text-center text-zinc-500">
                       No mods installed yet. Click Add Mod to import a .zip, .asi, or .dll file.
                     </div>
                   )}
@@ -1078,37 +1084,135 @@ export function Gta6View({ isActive = false }) {
             </div>
           )}
 
-          {/* TAB 3: LOGS */}
+          {/* TAB 3: PORTWATCH VI */}
+          {section === 'portwatch' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between px-1">
+                <div>
+                  <h2 className="text-sm font-medium text-zinc-100">Portwatch VI Live Progress</h2>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Community runner compatibility rankings from portwatch-vi.xyz
+                    {portwatch?.updatedAt ? ` · Updated ${portwatch.updatedAt}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadPortwatch}
+                  disabled={loadingPortwatch}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 bg-[#28282b] hover:bg-[#313135] border border-[#38383c]"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPortwatch ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {portwatch && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-5 rounded-xl bg-[#222324] border border-[#323236]">
+                    <div className="text-xs text-zinc-400">Leading Runner</div>
+                    <div className="mt-1 flex items-baseline justify-between">
+                      <span className="text-base font-medium text-white">
+                        {portwatch.leader?.name || '—'}
+                      </span>
+                      <span className="font-mono text-sm font-semibold text-emerald-400">
+                        {portwatch.leader?.scoreText || '—'}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-zinc-400">
+                      Reached: {portwatch.leader?.reached || '—'} · {portwatch.leader?.fpsText || '—'}
+                    </div>
+                  </div>
+                  <div className="p-5 rounded-xl bg-[#222324] border border-[#323236]">
+                    <div className="text-xs text-zinc-400">Top 3 Average Score</div>
+                    <div className="mt-1 font-mono text-2xl font-semibold text-white">
+                      {portwatch.top3Average ? `${portwatch.top3Average.toFixed(1)}%` : '—'}
+                    </div>
+                    <div className="mt-1 text-xs text-zinc-400">
+                      Based on {portwatch.race?.length || 0} verified builds
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
+                {(portwatch?.race || []).map((entry) => (
+                  <div
+                    key={`${entry.rank}-${entry.name}`}
+                    className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex items-center gap-3">
+                      <span className="w-6 shrink-0 font-mono text-xs text-zinc-500">
+                        #{entry.rank}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-zinc-100">{entry.name}</div>
+                        <div className="text-xs text-zinc-400">
+                          Reached: {entry.reached} · {entry.fpsText} · {entry.gpuText}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="rounded-md bg-[#2e2e32] px-2.5 py-0.5 font-mono text-xs text-zinc-100">
+                        {entry.scoreText}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          invoke('open_external_url', { url: entry.reportUrl }).catch(() => {})
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] px-2.5 text-[11px] text-zinc-200"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Report</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {!loadingPortwatch && (!portwatch?.race || portwatch.race.length === 0) && (
+                  <div className="p-6 text-center text-xs text-zinc-500">
+                    No Portwatch VI entries available right now.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: LOGS */}
           {section === 'logs' && (
-            <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#1c1d1e]">
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-                <span className="text-xs font-medium text-gray-300">Runner & Setup Console</span>
-                <div className="flex items-center gap-2">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs text-zinc-400">Session diagnostic output</span>
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => navigator.clipboard?.writeText(logs.map((l) => l.text).join('\n'))}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-gray-300 hover:text-white"
+                    onClick={() =>
+                      navigator.clipboard
+                        ?.writeText(logs.map((l) => l.text).join('\n'))
+                        .then(() => showToast('Logs copied'))
+                    }
+                    className="text-xs text-zinc-400 hover:text-white transition-colors"
                   >
-                    <Copy size={12} />
-                    <span>Copy</span>
+                    Copy
                   </button>
                   <button
                     type="button"
                     onClick={() => setLogs([])}
-                    className="inline-flex h-7 items-center rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-gray-300 hover:text-white"
+                    className="text-xs text-zinc-400 hover:text-white transition-colors"
                   >
                     Clear
                   </button>
                 </div>
               </div>
-              <div className="h-80 overflow-y-auto p-4 font-mono text-xs leading-relaxed">
+              <div className="p-4 rounded-xl bg-[#222324] border border-[#323236] font-mono text-xs space-y-1.5 text-zinc-300 h-80 overflow-y-auto">
                 {logs.length === 0 ? (
-                  <p className="text-gray-500">No logs yet. Build a runner or launch GTA VI to view output.</p>
+                  <div className="text-zinc-500">
+                    No logs yet. Install a runner or launch GTA VI to view output.
+                  </div>
                 ) : (
                   logs.map((entry, idx) => (
                     <div
                       key={idx}
-                      className={entry.level === 'warn' ? 'text-amber-300/90' : 'text-gray-300'}
+                      className={entry.level === 'warn' ? 'text-amber-300/90' : 'text-zinc-300'}
                     >
                       {entry.text}
                     </div>
@@ -1118,18 +1222,18 @@ export function Gta6View({ isActive = false }) {
               </div>
             </div>
           )}
-        </div>
+        </main>
       </div>
       <OverlayScrollbar {...overlayScrollbar} />
 
       {/* 2-STEP SETUP WIZARD MODAL */}
       {setupOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl overflow-hidden rounded-xl border border-white/10 bg-[#1e1f20] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[#222324] border border-[#353538] shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#323236] px-6 py-4">
               <div>
-                <h2 className="text-base font-semibold text-white">Setup GTA VI</h2>
-                <p className="text-xs text-gray-400">
+                <h2 className="text-base font-medium text-white">Setup GTA VI</h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {setupStep === 1
                     ? 'Step 1 of 2 · Select your local game folder and executable'
                     : setupStep === 2
@@ -1140,17 +1244,19 @@ export function Gta6View({ isActive = false }) {
               <button
                 type="button"
                 onClick={() => setSetupOpen(false)}
-                className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
+                className="text-zinc-400 hover:text-zinc-200 p-1"
               >
-                <X size={16} />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-6 space-y-5">
               {setupStep === 1 && (
                 <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-gray-200">Game Folder</label>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                      Game Folder
+                    </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
@@ -1158,21 +1264,23 @@ export function Gta6View({ isActive = false }) {
                         onChange={(e) => setDraftFolder(e.target.value)}
                         onBlur={() => saveConfigPatch({ gameFolder: draftFolder })}
                         placeholder="e.g. D:\Games\Grand Theft Auto VI"
-                        className="h-9 flex-1 rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none focus:border-white/30"
+                        className="flex-1 px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                       />
                       <button
                         type="button"
                         onClick={handlePickGameFolder}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3.5 text-xs font-medium text-white hover:bg-white/[0.12]"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-zinc-200 bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40]"
                       >
-                        <FolderOpen size={14} />
+                        <FolderOpen className="w-3.5 h-3.5" />
                         <span>Browse</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-gray-200">Game Executable (.exe)</label>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                      Game Executable (.exe)
+                    </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
@@ -1180,20 +1288,20 @@ export function Gta6View({ isActive = false }) {
                         onChange={(e) => setDraftExe(e.target.value)}
                         onBlur={() => saveConfigPatch({ gameExe: draftExe })}
                         placeholder="e.g. D:\Games\Grand Theft Auto VI\game.exe"
-                        className="h-9 flex-1 rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none focus:border-white/30"
+                        className="flex-1 px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                       />
                       <button
                         type="button"
                         onClick={handlePickGameExe}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3.5 text-xs font-medium text-white hover:bg-white/[0.12]"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-zinc-200 bg-[#2a2a2d] hover:bg-[#333337] border border-[#3b3b40]"
                       >
-                        <FolderOpen size={14} />
+                        <FolderOpen className="w-3.5 h-3.5" />
                         <span>Browse</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-2">
+                  <div className="flex justify-end pt-2">
                     <button
                       type="button"
                       onClick={async () => {
@@ -1201,7 +1309,7 @@ export function Gta6View({ isActive = false }) {
                         setSetupStep(2);
                       }}
                       disabled={!draftExe.trim()}
-                      className="inline-flex h-9 items-center rounded-full bg-white px-5 text-xs font-semibold text-black hover:bg-gray-200 disabled:opacity-40"
+                      className="px-5 py-2 rounded-lg text-xs font-medium bg-white text-[#161616] hover:bg-zinc-200 disabled:opacity-40"
                     >
                       Next: Choose Runner
                     </button>
@@ -1212,39 +1320,39 @@ export function Gta6View({ isActive = false }) {
               {setupStep === 2 && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-gray-300">Available Runners</span>
+                    <span className="text-xs font-medium text-zinc-300">Available Runners</span>
                     <button
                       type="button"
                       onClick={() => setCustomModalOpen(true)}
                       className="inline-flex items-center gap-1 text-xs font-medium text-white hover:underline"
                     >
-                      <Plus size={13} />
+                      <Plus className="w-3.5 h-3.5" />
                       <span>Add Custom Runner</span>
                     </button>
                   </div>
 
-                  <div className="max-h-72 overflow-y-auto rounded-lg border border-white/[0.07] bg-[#18191a] divide-y divide-white/[0.06]">
+                  <div className="max-h-72 overflow-y-auto rounded-xl bg-[#1a1a1c] border border-[#323236] divide-y divide-[#323236]">
                     {(state?.runners || []).map((runner) => {
                       const selected = draftRunnerId === runner.id;
                       const isBuilding = busyAction === `build:${runner.id}`;
                       return (
                         <div
                           key={runner.id}
-                          onClick={() => handleSelectRunner(runner.id)}
+                          onClick={() => handleSelectRunner(runner.id, runner.name)}
                           className={`flex cursor-pointer flex-col gap-2 px-4 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                            selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                            selected ? 'bg-[#27282a]' : 'hover:bg-[#232426]'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-white">{runner.name}</span>
                               {runner.isInstalled && (
-                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
+                                <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-400">
                                   Ready
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-gray-400">{runner.notes}</p>
+                            <p className="text-[11px] text-zinc-400">{runner.notes}</p>
                           </div>
 
                           <div
@@ -1255,9 +1363,9 @@ export function Gta6View({ isActive = false }) {
                               type="button"
                               onClick={() => handleLinkRunnerExe(runner.id)}
                               disabled={Boolean(busyAction)}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2.5 text-[11px] text-gray-200 hover:bg-white/[0.1]"
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] px-2.5 text-[11px] text-zinc-200"
                             >
-                              <FolderOpen size={12} />
+                              <Folder className="w-3 h-3" />
                               <span>Browse .exe</span>
                             </button>
                             {runner.canBuildFromSource && (
@@ -1265,10 +1373,14 @@ export function Gta6View({ isActive = false }) {
                                 type="button"
                                 onClick={() => handleBuildRunner(runner.id)}
                                 disabled={Boolean(busyAction)}
-                                className="inline-flex h-7 items-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-semibold text-black hover:bg-gray-200 disabled:opacity-50"
+                                className="inline-flex h-7 items-center gap-1 rounded-md bg-white hover:bg-zinc-200 px-2.5 text-[11px] font-medium text-[#161616] disabled:opacity-50"
                               >
-                                {isBuilding ? <LoaderCircle size={12} className="animate-spin" /> : <Hammer size={12} />}
-                                <span>{runner.isInstalled ? 'Rebuild' : 'Build'}</span>
+                                {isBuilding ? (
+                                  <LoaderCircle className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Hammer className="w-3 h-3" />
+                                )}
+                                <span>{runner.isInstalled ? 'Update' : 'Install'}</span>
                               </button>
                             )}
                           </div>
@@ -1281,7 +1393,7 @@ export function Gta6View({ isActive = false }) {
                     <button
                       type="button"
                       onClick={() => setSetupStep(1)}
-                      className="text-xs text-gray-400 hover:text-white"
+                      className="text-xs text-zinc-400 hover:text-white"
                     >
                       Back
                     </button>
@@ -1289,7 +1401,7 @@ export function Gta6View({ isActive = false }) {
                       <button
                         type="button"
                         onClick={() => setSetupStep(3)}
-                        className="inline-flex h-9 items-center rounded-full bg-white px-5 text-xs font-semibold text-black hover:bg-gray-200"
+                        className="px-5 py-2 rounded-lg text-xs font-medium bg-white text-[#161616] hover:bg-zinc-200"
                       >
                         Finish
                       </button>
@@ -1301,11 +1413,11 @@ export function Gta6View({ isActive = false }) {
               {setupStep === 3 && (
                 <div className="py-4 text-center space-y-4">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-                    <CheckCircle2 size={24} />
+                    <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
                     <h3 className="text-lg font-semibold text-white">GTA 6 Setup successful!</h3>
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-zinc-400">
                       Ready to launch using {activeRunner?.name || 'selected runner'}.
                     </p>
                   </div>
@@ -1313,17 +1425,17 @@ export function Gta6View({ isActive = false }) {
                     <button
                       type="button"
                       onClick={() => setSetupOpen(false)}
-                      className="inline-flex h-10 items-center rounded-full border border-white/15 px-5 text-xs font-medium text-gray-200 hover:bg-white/[0.08]"
+                      className="px-4 py-2 rounded-lg border border-[#38383c] text-xs font-medium text-zinc-300 hover:text-white"
                     >
                       Close
                     </button>
                     <button
                       type="button"
                       onClick={handleLaunchOrStop}
-                      className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-6 text-xs font-semibold text-black hover:bg-gray-200"
+                      className="inline-flex items-center gap-2 px-6 py-2 rounded-[5px] bg-[#197236] hover:bg-[#1e833f] border border-[#3aa35b] text-xs font-semibold uppercase text-white"
                     >
-                      <Play size={14} fill="currentColor" />
-                      <span>Launch Game</span>
+                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <span>LAUNCH</span>
                     </button>
                   </div>
                 </div>
@@ -1333,95 +1445,111 @@ export function Gta6View({ isActive = false }) {
         </div>
       )}
 
-      {/* ADD CUSTOM RUNNER MODAL */}
+      {/* Custom Runner Minimal Modal */}
       {customModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <form
             onSubmit={handleAddCustomRunner}
-            className="w-full max-w-md overflow-hidden rounded-xl border border-white/10 bg-[#1e1f20] p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl bg-[#222324] border border-[#353538] p-6 space-y-5 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Add Custom Runner</h3>
+              <h3 className="text-base font-medium text-white">Add Custom Runner</h3>
               <button
                 type="button"
                 onClick={() => setCustomModalOpen(false)}
-                className="text-gray-400 hover:text-white"
+                className="text-zinc-400 hover:text-zinc-200"
               >
-                <X size={15} />
+                <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="text-xs text-gray-300">Runner Name</label>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">Runner Name</label>
                 <input
                   type="text"
                   required
                   value={customDraft.name}
                   onChange={(e) => setCustomDraft((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="e.g. My Custom Runner"
-                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 text-xs text-gray-200 outline-none focus:border-white/30"
+                  placeholder="e.g., My Custom Runner"
+                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                 />
               </div>
               <div>
-                <label className="text-xs text-gray-300">Runner Executable (.exe)</label>
-                <div className="mt-1 flex items-center gap-2">
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Executable Path
+                </label>
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
                     value={customDraft.exePath}
                     onChange={(e) => setCustomDraft((p) => ({ ...p, exePath: e.target.value }))}
-                    placeholder="Optional if building from GitHub"
-                    className="h-9 flex-1 rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none focus:border-white/30"
+                    placeholder="C:\Runners\custom\runner.exe"
+                    className="flex-1 px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                   />
                   <button
                     type="button"
                     onClick={async () => {
-                      const picked = await invoke('pick_game_executable', { defaultPath: null }).catch(() => null);
+                      const picked = await invoke('pick_game_executable', {
+                        defaultPath: null,
+                      }).catch(() => null);
                       if (picked) setCustomDraft((p) => ({ ...p, exePath: picked }));
                     }}
-                    className="h-9 rounded-lg border border-white/10 bg-white/[0.06] px-3 text-xs text-white hover:bg-white/[0.12]"
+                    className="px-3 py-2 rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] text-xs text-zinc-200"
                   >
                     Browse
                   </button>
                 </div>
               </div>
               <div>
-                <label className="text-xs text-gray-300">GitHub Repo URL (optional)</label>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  GitHub Repo URL (optional)
+                </label>
                 <input
                   type="text"
                   value={customDraft.gitUrl}
                   onChange={(e) => setCustomDraft((p) => ({ ...p, gitUrl: e.target.value }))}
                   placeholder="https://github.com/..."
-                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none focus:border-white/30"
+                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                 />
               </div>
               <div>
-                <label className="text-xs text-gray-300">Launch Arguments</label>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Launch Arguments
+                </label>
                 <input
                   type="text"
                   value={customDraft.launchArgs}
                   onChange={(e) => setCustomDraft((p) => ({ ...p, launchArgs: e.target.value }))}
-                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#161616] px-3 font-mono text-xs text-gray-200 outline-none focus:border-white/30"
+                  className="w-full px-3 py-2 rounded-lg bg-[#161616] border border-[#353538] text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
                 />
               </div>
             </div>
-
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setCustomModalOpen(false)}
-                className="h-9 rounded-lg border border-white/10 px-4 text-xs text-gray-300 hover:bg-white/[0.06]"
+                className="px-4 py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-9 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-gray-200"
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-white text-[#161616] hover:bg-zinc-200 transition-colors"
               >
-                Save Runner
+                Add Runner
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Minimal Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 pointer-events-none">
+          <div className="px-3.5 py-2 rounded-lg bg-[#222324] border border-[#38383c] text-xs font-medium text-zinc-100 shadow-lg flex items-center gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+            <span>{toastMsg}</span>
+          </div>
         </div>
       )}
     </div>
