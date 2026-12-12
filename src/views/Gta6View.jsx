@@ -593,7 +593,7 @@ export function Gta6View({ isActive = false }) {
                     ) : state?.isRunning ? (
                       <Square className="w-3.5 h-3.5 fill-white text-white" />
                     ) : state?.isSetupComplete ? (
-                      <Play className="w-4 h-4 fill-white text-white transition-transform group-hover:translate-x-0.5" />
+                      <Play className="w-4 h-4 fill-white text-white" />
                     ) : (
                       <Wrench className="w-4 h-4" />
                     )}
@@ -644,7 +644,7 @@ export function Gta6View({ isActive = false }) {
 
           {/* Clean Navigation Tabs */}
           <nav
-            className="border-b border-[#2e2e32] flex items-center gap-6 sm:gap-8 overflow-x-auto no-scrollbar mb-8"
+            className="relative flex items-center gap-6 sm:gap-8 overflow-x-auto no-scrollbar mb-8 before:content-[''] before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-[#2e2e32]"
             aria-label="Tabs"
           >
             {[
@@ -811,14 +811,16 @@ export function Gta6View({ isActive = false }) {
                       Select a built-in runner, link an existing .exe, or add your own.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setCustomModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#28282b] hover:bg-[#313135] border border-[#38383c] transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Add Custom Runner</span>
-                  </button>
+                  {!busyAction && !runnerProgress && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 hover:text-white bg-[#28282b] hover:bg-[#313135] border border-[#38383c] transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-zinc-300" />
+                      <span>Add Custom Runner</span>
+                    </button>
+                  )}
                 </div>
 
                 {renderRunnerProgress()}
@@ -1412,14 +1414,16 @@ export function Gta6View({ isActive = false }) {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-zinc-300">Available Runners</span>
-                    <button
-                      type="button"
-                      onClick={() => setCustomModalOpen(true)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-white hover:underline"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Custom Runner</span>
-                    </button>
+                    {!busyAction && !runnerProgress && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomModalOpen(true)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-white hover:underline"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Custom Runner</span>
+                      </button>
+                    )}
                   </div>
 
                   {renderRunnerProgress()}
