@@ -381,6 +381,21 @@ fn find_saves_in_data(data_dir: &Path) -> Option<PathBuf> {
     candidates.into_iter().next().map(|(_, p)| p)
 }
 
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            let _ = fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn vodka_home_dir(app: &AppHandle, config: &Gta6Config) -> Option<PathBuf> {
     if let Some(exe) = resolve_runner_exe(app, config, "vodka") {
         if let Some(parent) = exe.parent() {
@@ -1185,6 +1200,11 @@ pub async fn gta6_setup_runner_from_repo(
                         "cargo build --release -p larp",
                         Some((&runner_id, "Building runner...", 50, 88)),
                     )?;
+                    let shader_src = src_dir.join("target").join("shader-replace");
+                    if shader_src.is_dir() {
+                        let shader_dst = src_dir.join("target").join("release").join("shader-replace");
+                        let _ = copy_dir_recursive(&shader_src, &shader_dst);
+                    }
                     let script_path = src_dir.join("scripts").join("get-runtimes.ps1");
                     if script_path.is_file() {
                         emit_runner_progress(
@@ -1323,10 +1343,23 @@ pub async fn gta6_launch_game(app: AppHandle) -> Result<Gta6State, String> {
         cmd.args(&args);
 
         restore_disabled_mods_folders(&app, &config);
+        cmd.env("VICTORY_NO_WATCHDOG", "1");
         cmd.env("LARP_NO_MODS", if config.disable_mods { "1" } else { "0" });
         cmd.env("VICTORY_NO_MODS", if config.disable_mods { "1" } else { "0" });
         if config.disable_mods {
             temporarily_disable_mods_folders(&app, &config);
+        }
+
+        if config.selected_runner_id == "vodka" || config.selected_runner_id == "larpcity" {
+            if !config.disable_mods {
+                if let Some(mods_dir) = resolve_mods_folder(&app, &config, false) {
+                    cmd.env("LARP_MODS_DIR", mods_dir);
+                }
+            }
+            if let Some(vh) = vodka_home_dir(&app, &config) {
+                cmd.env("LARP_DATA_DIR", vh.join("data"));
+                cmd.env("LARP_CACHE_DIR", vh.join("cache"));
+            }
         }
 
         if config.selected_runner_id == "vodka" {
