@@ -76,6 +76,8 @@ pub struct Gta6Config {
     pub runner_exe_overrides: HashMap<String, String>,
     #[serde(default)]
     pub custom_runners: Vec<Gta6CustomRunner>,
+    #[serde(default)]
+    pub installing_runner_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -113,6 +115,7 @@ pub struct Gta6State {
     pub save_files: Vec<Gta6FileEntry>,
     pub mods_folder: Option<String>,
     pub mod_files: Vec<Gta6FileEntry>,
+    pub interrupted_install_runner: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -568,8 +571,80 @@ fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<usize, String> {
     Ok(count)
 }
 
-fn build_state(app: &AppHandle) -> Gta6State {
+fn mod_dirs_for_config(config: &Gta6Config) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !dirs.iter().any(|existing: &PathBuf| existing.eq(&p)) {
+            dirs.push(p);
+        }
+    };
+    if let Some(p) = resolve_mods_folder(config, false) {
+        push_unique(p);
+    }
+    if let Some(local) = local_app_data_root() {
+        push_unique(local.join("victory").join("mods"));
+        push_unique(local.join("larp").join("mods"));
+    }
+    let game_folder = config.game_folder.trim();
+    if !game_folder.is_empty() {
+        push_unique(PathBuf::from(game_folder).join("mods"));
+    }
+    dirs
+}
+
+fn temporarily_disable_mods_folders(config: &Gta6Config) {
+    for mods_dir in mod_dirs_for_config(config) {
+        let disabled = mods_dir.with_file_name("mods.disabled_by_deadstream");
+        if mods_dir.is_dir() && !disabled.exists() {
+            let _ = fs::rename(&mods_dir, &disabled);
+        }
+    }
+}
+
+fn restore_disabled_mods_folders(config: &Gta6Config) {
+    for mods_dir in mod_dirs_for_config(config) {
+        let disabled = mods_dir.with_file_name("mods.disabled_by_deadstream");
+        if disabled.is_dir() && !mods_dir.exists() {
+            let _ = fs::rename(&disabled, &mods_dir);
+        }
+    }
+}
+
+static ACTIVE_RUNNER_INSTALL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct ActiveInstallGuard;
+impl Drop for ActiveInstallGuard {
+    fn drop(&mut self) {
+        ACTIVE_RUNNER_INSTALL.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn cleanup_failed_runner_install(app: &AppHandle, runner_id: &str) {
+    let src_dir = runner_source_dir(app, runner_id);
+    if src_dir.is_dir() {
+        let _ = fs::remove_dir_all(&src_dir);
+    }
+    let mut cfg = load_config(app);
+    cfg.runner_exe_overrides.remove(runner_id);
+    if cfg.installing_runner_id.as_deref() == Some(runner_id) {
+        cfg.installing_runner_id = None;
+    }
+    if let Some(custom) = cfg.custom_runners.iter_mut().find(|r| r.id == runner_id) {
+        custom.exe_path.clear();
+    }
+    let _ = save_config_to_disk(app, &cfg);
+}
+
+fn build_state_with_interrupted(
+    app: &AppHandle,
+    interrupted_install_runner: Option<String>,
+) -> Gta6State {
     let config = load_config(app);
+    let is_running = check_is_running();
+    if !is_running {
+        restore_disabled_mods_folders(&config);
+    }
     let runners = build_runner_list(app, &config);
     let game_exe_valid = !config.game_exe.trim().is_empty() && Path::new(config.game_exe.trim()).is_file();
     let active_runner_ready = runners
@@ -587,15 +662,43 @@ fn build_state(app: &AppHandle) -> Gta6State {
         config,
         runners,
         is_setup_complete,
-        is_running: check_is_running(),
+        is_running,
+        interrupted_install_runner,
     }
+}
+
+fn build_state(app: &AppHandle) -> Gta6State {
+    build_state_with_interrupted(app, None)
 }
 
 #[tauri::command]
 pub async fn gta6_get_state(app: AppHandle) -> Result<Gta6State, String> {
-    tauri::async_runtime::spawn_blocking(move || build_state(&app))
-        .await
-        .map_err(|e| format!("Failed reading GTA VI state: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut interrupted_name = None;
+        if !ACTIVE_RUNNER_INSTALL.load(std::sync::atomic::Ordering::SeqCst) {
+            let cfg = load_config(&app);
+            if let Some(ref interrupted_id) = cfg.installing_runner_id {
+                if !interrupted_id.trim().is_empty() {
+                    let runners = build_runner_list(&app, &cfg);
+                    let display_name = runners
+                        .iter()
+                        .find(|r| r.id == *interrupted_id)
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| interrupted_id.clone());
+                    cleanup_failed_runner_install(&app, interrupted_id);
+                    emit_log(
+                        &app,
+                        "warn",
+                        format!("Cleaned up interrupted installation for {display_name}."),
+                    );
+                    interrupted_name = Some(display_name);
+                }
+            }
+        }
+        build_state_with_interrupted(&app, interrupted_name)
+    })
+    .await
+    .map_err(|e| format!("Failed reading GTA VI state: {e}"))
 }
 
 #[tauri::command]
@@ -838,7 +941,7 @@ fn run_logged_cmd_with_progress(
                     if let Some((ref rid, ref stage, min_p, max_p)) = p_cfg {
                         let n = p_cnt.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let span = (max_p.saturating_sub(min_p)) as usize;
-                        let pct = min_p + ((n / 3).min(span) as u8);
+                        let pct = min_p + (n.min(span) as u8);
                         emit_runner_progress(&app_c, rid, stage, pct, trimmed);
                     }
                     emit_log(&app_c, "info", line);
@@ -858,7 +961,7 @@ fn run_logged_cmd_with_progress(
                     if let Some((ref rid, ref stage, min_p, max_p)) = p_cfg {
                         let n = p_cnt.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let span = (max_p.saturating_sub(min_p)) as usize;
-                        let pct = min_p + ((n / 3).min(span) as u8);
+                        let pct = min_p + (n.min(span) as u8);
                         emit_runner_progress(&app_c, rid, stage, pct, trimmed);
                     }
                     emit_log(&app_c, "warn", line);
@@ -886,157 +989,176 @@ pub async fn gta6_setup_runner_from_repo(
     runner_id: String,
 ) -> Result<Gta6State, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        ensure_build_toolchain(&app, &runner_id, runner_id == "victory-bogdy")?;
+        ACTIVE_RUNNER_INSTALL.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _guard = ActiveInstallGuard;
 
-        let config = load_config(&app);
-        let runners = build_runner_list(&app, &config);
-        let runner = runners
-            .into_iter()
-            .find(|r| r.id == runner_id)
-            .ok_or_else(|| "Selected runner was not found.".to_owned())?;
-
-        if runner.git_url.trim().is_empty() {
-            return Err("This runner does not have a source repository URL. Use Browse .exe to link it.".to_owned());
+        {
+            let mut cfg = load_config(&app);
+            cfg.installing_runner_id = Some(runner_id.clone());
+            save_config_to_disk(&app, &cfg)?;
         }
 
-        emit_runner_progress(
-            &app,
-            &runner_id,
-            "Downloading source...",
-            35,
-            format!("Fetching {} from repository...", runner.name),
-        );
-        let src_dir = runner_source_dir(&app, &runner_id);
-        if src_dir.join(".git").is_dir() {
-            let mut pull = Command::new("git");
-            pull.current_dir(&src_dir).args(["pull", "--ff-only"]);
-            run_logged_cmd_with_progress(
-                &app,
-                pull,
-                "git pull --ff-only",
-                Some((&runner_id, "Updating source...", 35, 48)),
-            )?;
-        } else {
-            if let Some(parent) = src_dir.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("Failed creating runners folder: {e}"))?;
-            }
-            let mut clone = Command::new("git");
-            clone.args(["clone", "--depth", "1"]);
-            if !runner.branch.trim().is_empty() {
-                clone.args(["--branch", runner.branch.trim()]);
-            }
-            clone.arg(runner.git_url.trim()).arg(&src_dir);
-            run_logged_cmd_with_progress(
-                &app,
-                clone,
-                &format!("git clone {}", runner.name),
-                Some((&runner_id, "Cloning repository...", 35, 48)),
-            )?;
-        }
+        let setup_result: Result<(), String> = (|| {
+            ensure_build_toolchain(&app, &runner_id, runner_id == "victory-bogdy")?;
 
-        emit_runner_progress(
-            &app,
-            &runner_id,
-            "Building runner...",
-            50,
-            "Compiling release binary (first build takes 2-5 min)...",
-        );
-        match runner_id.as_str() {
-            "victory-sandbar" => {
-                let mut build = Command::new("cargo");
-                build
-                    .current_dir(&src_dir)
-                    .args(["build", "--release", "--locked", "-p", "victory"]);
+            let config = load_config(&app);
+            let runners = build_runner_list(&app, &config);
+            let runner = runners
+                .into_iter()
+                .find(|r| r.id == runner_id)
+                .ok_or_else(|| "Selected runner was not found.".to_owned())?;
+
+            if runner.git_url.trim().is_empty() {
+                return Err("This runner does not have a source repository URL. Use Browse .exe to link it.".to_owned());
+            }
+
+            emit_runner_progress(
+                &app,
+                &runner_id,
+                "Downloading source...",
+                35,
+                format!("Fetching {} from repository...", runner.name),
+            );
+            let src_dir = runner_source_dir(&app, &runner_id);
+            if src_dir.join(".git").is_dir() {
+                let mut pull = Command::new("git");
+                pull.current_dir(&src_dir).args(["pull", "--ff-only"]);
                 run_logged_cmd_with_progress(
                     &app,
-                    build,
-                    "cargo build --release -p victory",
-                    Some((&runner_id, "Building runner...", 50, 92)),
+                    pull,
+                    "git pull --ff-only",
+                    Some((&runner_id, "Updating source...", 35, 48)),
                 )?;
-            }
-            "victory-bogdy" => {
-                if !command_exists("pwsh") {
-                    return Err("PowerShell 7 (pwsh) is required to run VIctory-bogdy's build script.".to_owned());
+            } else {
+                if let Some(parent) = src_dir.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("Failed creating runners folder: {e}"))?;
                 }
-                let mut build = Command::new("pwsh");
-                build.current_dir(&src_dir).args([
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    "./scripts/BUILD_AMD.ps1",
-                    "-CpuTarget",
-                    "generic",
-                ]);
+                let mut clone = Command::new("git");
+                clone.args(["clone", "--depth", "1"]);
+                if !runner.branch.trim().is_empty() {
+                    clone.args(["--branch", runner.branch.trim()]);
+                }
+                clone.arg(runner.git_url.trim()).arg(&src_dir);
                 run_logged_cmd_with_progress(
                     &app,
-                    build,
-                    "pwsh ./scripts/BUILD_AMD.ps1",
-                    Some((&runner_id, "Building runner...", 50, 92)),
+                    clone,
+                    &format!("git clone {}", runner.name),
+                    Some((&runner_id, "Cloning repository...", 35, 48)),
                 )?;
             }
-            "vodka" => {
-                let mut build = Command::new("cargo");
-                build
-                    .current_dir(&src_dir)
-                    .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
-                    .args(["build", "--release", "--locked", "-p", "larp"]);
-                run_logged_cmd_with_progress(
-                    &app,
-                    build,
-                    "cargo build --release -p larp",
-                    Some((&runner_id, "Building runner...", 50, 88)),
-                )?;
-                let script_path = src_dir.join("scripts").join("get-runtimes.ps1");
-                if script_path.is_file() {
-                    emit_runner_progress(
+
+            emit_runner_progress(
+                &app,
+                &runner_id,
+                "Building runner...",
+                50,
+                "Compiling release binary (first build takes 2-5 min)...",
+            );
+            match runner_id.as_str() {
+                "victory-sandbar" => {
+                    let mut build = Command::new("cargo");
+                    build
+                        .current_dir(&src_dir)
+                        .args(["build", "--release", "--locked", "-p", "victory"]);
+                    run_logged_cmd_with_progress(
                         &app,
-                        &runner_id,
-                        "Installing runtime DLLs...",
-                        90,
-                        "Downloading Vodka upscaler & D3D12 runtime DLLs...",
-                    );
-                    let mut ps = Command::new("powershell.exe");
-                    ps.current_dir(&src_dir).args([
+                        build,
+                        "cargo build --release -p victory",
+                        Some((&runner_id, "Building runner...", 50, 92)),
+                    )?;
+                }
+                "victory-bogdy" => {
+                    if !command_exists("pwsh") {
+                        return Err("PowerShell 7 (pwsh) is required to run VIctory-bogdy's build script.".to_owned());
+                    }
+                    let mut build = Command::new("pwsh");
+                    build.current_dir(&src_dir).args([
                         "-NoProfile",
                         "-ExecutionPolicy",
                         "Bypass",
                         "-File",
-                        "./scripts/get-runtimes.ps1",
+                        "./scripts/BUILD_AMD.ps1",
+                        "-CpuTarget",
+                        "generic",
                     ]);
-                    let _ = run_logged_cmd_with_progress(
+                    run_logged_cmd_with_progress(
                         &app,
-                        ps,
-                        "scripts/get-runtimes.ps1",
-                        Some((&runner_id, "Installing runtime DLLs...", 90, 97)),
-                    );
+                        build,
+                        "pwsh ./scripts/BUILD_AMD.ps1",
+                        Some((&runner_id, "Building runner...", 50, 92)),
+                    )?;
+                }
+                "vodka" => {
+                    let mut build = Command::new("cargo");
+                    build
+                        .current_dir(&src_dir)
+                        .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
+                        .args(["build", "--release", "--locked", "-p", "larp"]);
+                    run_logged_cmd_with_progress(
+                        &app,
+                        build,
+                        "cargo build --release -p larp",
+                        Some((&runner_id, "Building runner...", 50, 88)),
+                    )?;
+                    let script_path = src_dir.join("scripts").join("get-runtimes.ps1");
+                    if script_path.is_file() {
+                        emit_runner_progress(
+                            &app,
+                            &runner_id,
+                            "Installing runtime DLLs...",
+                            90,
+                            "Downloading Vodka upscaler & D3D12 runtime DLLs...",
+                        );
+                        let mut ps = Command::new("powershell.exe");
+                        ps.current_dir(&src_dir).args([
+                            "-NoProfile",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-File",
+                            "./scripts/get-runtimes.ps1",
+                        ]);
+                        let _ = run_logged_cmd_with_progress(
+                            &app,
+                            ps,
+                            "scripts/get-runtimes.ps1",
+                            Some((&runner_id, "Installing runtime DLLs...", 90, 97)),
+                        );
+                    }
+                }
+                _ => {
+                    let mut build = Command::new("cargo");
+                    build.current_dir(&src_dir).args(["build", "--release", "--workspace"]);
+                    run_logged_cmd_with_progress(
+                        &app,
+                        build,
+                        "cargo build --release --workspace",
+                        Some((&runner_id, "Building runner...", 50, 92)),
+                    )?;
                 }
             }
-            _ => {
-                let mut build = Command::new("cargo");
-                build.current_dir(&src_dir).args(["build", "--release", "--workspace"]);
-                run_logged_cmd_with_progress(
-                    &app,
-                    build,
-                    "cargo build --release --workspace",
-                    Some((&runner_id, "Building runner...", 50, 92)),
-                )?;
+
+            emit_runner_progress(&app, &runner_id, "Finalizing...", 98, "Saving runner configuration...");
+            let mut next_cfg = load_config(&app);
+            next_cfg.installing_runner_id = None;
+            next_cfg.selected_runner_id = runner_id.clone();
+            if let Some(exe) = resolve_runner_exe(&app, &next_cfg, &runner_id) {
+                let exe_str = exe.to_string_lossy().into_owned();
+                if let Some(custom) = next_cfg.custom_runners.iter_mut().find(|r| r.id == runner_id) {
+                    custom.exe_path = exe_str.clone();
+                }
+                next_cfg.runner_exe_overrides.insert(runner_id.clone(), exe_str);
             }
+            save_config_to_disk(&app, &next_cfg)?;
+            emit_runner_progress(&app, &runner_id, "Ready", 100, format!("{} is ready", runner.name));
+            emit_log(&app, "info", format!("{} is ready.", runner.name));
+            Ok(())
+        })();
+
+        if let Err(err) = setup_result {
+            cleanup_failed_runner_install(&app, &runner_id);
+            return Err(err);
         }
 
-        emit_runner_progress(&app, &runner_id, "Finalizing...", 98, "Saving runner configuration...");
-        let mut next_cfg = load_config(&app);
-        next_cfg.selected_runner_id = runner_id.clone();
-        if let Some(exe) = resolve_runner_exe(&app, &next_cfg, &runner_id) {
-            let exe_str = exe.to_string_lossy().into_owned();
-            if let Some(custom) = next_cfg.custom_runners.iter_mut().find(|r| r.id == runner_id) {
-                custom.exe_path = exe_str.clone();
-            }
-            next_cfg.runner_exe_overrides.insert(runner_id.clone(), exe_str);
-        }
-        save_config_to_disk(&app, &next_cfg)?;
-        emit_runner_progress(&app, &runner_id, "Ready", 100, format!("{} is ready", runner.name));
-        emit_log(&app, "info", format!("{} is ready.", runner.name));
         Ok(build_state(&app))
     })
     .await
@@ -1113,8 +1235,14 @@ pub async fn gta6_launch_game(app: AppHandle) -> Result<Gta6State, String> {
         }
         cmd.args(&args);
 
+        restore_disabled_mods_folders(&config);
+        cmd.env("LARP_NO_MODS", if config.disable_mods { "1" } else { "0" });
+        cmd.env("VICTORY_NO_MODS", if config.disable_mods { "1" } else { "0" });
+        if config.disable_mods {
+            temporarily_disable_mods_folders(&config);
+        }
+
         if config.selected_runner_id == "vodka" {
-            cmd.env("LARP_NO_MODS", if config.disable_mods { "1" } else { "0" });
             if let Some(runner_dir) = runner_exe.parent() {
                 let mfg = runner_dir.join("mfg").join("MFGUnlocker.dll");
                 if mfg.is_file() {
@@ -1192,6 +1320,7 @@ pub async fn gta6_stop_game(app: AppHandle) -> Result<Gta6State, String> {
                 emit_log(&app, "info", "Runner process stopped.");
             }
         }
+        restore_disabled_mods_folders(&load_config(&app));
         Ok(build_state(&app))
     })
     .await

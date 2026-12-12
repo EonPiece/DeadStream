@@ -56,6 +56,7 @@ export function Gta6View({ isActive = false }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [runnerProgress, setRunnerProgress] = useState(null);
+  const [interruptedRunnerName, setInterruptedRunnerName] = useState('');
 
   // Setup wizard state
   const [setupOpen, setSetupOpen] = useState(false);
@@ -95,6 +96,9 @@ export function Gta6View({ isActive = false }) {
       try {
         const next = await invoke('gta6_get_state');
         setState(next);
+        if (next?.interruptedInstallRunner) {
+          setInterruptedRunnerName(next.interruptedInstallRunner);
+        }
         if (syncDrafts) syncDraftsFromState(next);
         invoke('gta6_get_vodka_runtime_status')
           .then((items) => setVodkaRuntimes(Array.isArray(items) ? items : []))
@@ -643,41 +647,42 @@ export function Gta6View({ isActive = false }) {
           )}
 
           {/* Clean Navigation Tabs */}
-          <nav
-            className="relative flex items-center gap-6 sm:gap-8 overflow-x-auto no-scrollbar mb-8 before:content-[''] before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-[#2e2e32]"
-            aria-label="Tabs"
-          >
-            {[
-              { id: 'launch', label: 'Launch & Runners', icon: Gamepad2 },
-              { id: 'mods', label: 'Mods & Saves', icon: FolderGit2 },
-              { id: 'portwatch', label: 'Portwatch VI', icon: Activity },
-              { id: 'logs', label: 'Logs', icon: Terminal, badge: logs.length },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActiveTab = section === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setSection(tab.id)}
-                  className={`relative py-3 text-sm font-medium whitespace-nowrap flex items-center gap-2 transition-colors ${
-                    isActiveTab ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActiveTab ? 'text-zinc-200' : ''}`} />
-                  <span>{tab.label}</span>
-                  {tab.id === 'logs' && (
-                    <span className="px-1.5 py-0.5 text-[11px] rounded-md bg-[#28282b] text-zinc-300 font-mono">
-                      {tab.badge}
-                    </span>
-                  )}
-                  {isActiveTab && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-white rounded-full" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          <div className="border-b border-[#2e2e32] mb-8">
+            <nav
+              className="-mb-px flex items-center gap-6 sm:gap-8 overflow-x-auto no-scrollbar"
+              aria-label="Tabs"
+            >
+              {[
+                { id: 'launch', label: 'Launch & Runners', icon: Gamepad2 },
+                { id: 'mods', label: 'Mods & Saves', icon: FolderGit2 },
+                { id: 'portwatch', label: 'Portwatch VI', icon: Activity },
+                { id: 'logs', label: 'Logs', icon: Terminal, badge: logs.length },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const isActiveTab = section === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSection(tab.id)}
+                    className={`py-3 text-sm font-medium whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${
+                      isActiveTab
+                        ? 'border-white text-white'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isActiveTab ? 'text-zinc-200' : ''}`} />
+                    <span>{tab.label}</span>
+                    {tab.id === 'logs' && (
+                      <span className="px-1.5 py-0.5 text-[11px] rounded-md bg-[#28282b] text-zinc-300 font-mono">
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
           {/* TAB 1: LAUNCH & RUNNERS */}
           {section === 'launch' && (
@@ -769,8 +774,7 @@ export function Gta6View({ isActive = false }) {
                     <div>
                       <div className="text-sm font-medium text-zinc-100">Disable Mods on Launch</div>
                       <p className="text-xs text-zinc-400 mt-0.5">
-                        Sets <span className="font-mono text-zinc-300">LARP_NO_MODS=1</span> when
-                        launching with Vodka.
+                        Launches without loading mods across all runners.
                       </p>
                     </div>
                     <button
@@ -1651,6 +1655,43 @@ export function Gta6View({ isActive = false }) {
               </button>
             </div>
         </form>
+      </DialogShell>
+
+      {/* Interrupted Runner Install Dialog */}
+      <DialogShell
+        open={Boolean(interruptedRunnerName)}
+        onDismiss={() => setInterruptedRunnerName('')}
+        labelledBy="gta6-interrupted-install-title"
+        className="w-full max-w-md rounded-xl border border-white/[0.08] bg-[#222324] p-6 shadow-2xl shadow-black/60"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 id="gta6-interrupted-install-title" className="text-base font-semibold text-white">
+              Installing runner failed
+            </h3>
+            <button
+              type="button"
+              onClick={() => setInterruptedRunnerName('')}
+              className="text-gray-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs leading-relaxed text-zinc-300">
+            Installing <span className="font-medium text-white">{interruptedRunnerName}</span> was
+            interrupted before it finished. Any partial files have been uninstalled — please restart
+            the installation.
+          </p>
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => setInterruptedRunnerName('')}
+              className="px-4 py-2 rounded-lg text-xs font-medium bg-white text-[#161616] hover:bg-zinc-200 transition-colors"
+            >
+              OK
+            </button>
+          </div>
+        </div>
       </DialogShell>
     </div>
   );
