@@ -578,11 +578,11 @@ export function Gta6View({ isActive = false }) {
                     type="button"
                     onClick={handleLaunchOrStop}
                     disabled={loading || busyAction === 'launch' || busyAction === 'stop'}
-                    className={`group inline-flex items-center justify-center gap-2.5 px-7 py-2.5 rounded-[5px] border font-semibold text-sm tracking-wide uppercase active:scale-[0.99] transition-all shadow-lg shadow-black/40 disabled:opacity-50 ${
+                    className={`group inline-flex items-center justify-center gap-2.5 px-7 py-2.5 rounded-[5px] border font-semibold text-sm active:scale-[0.99] transition-all shadow-lg shadow-black/40 disabled:opacity-50 ${
                       state?.isRunning
-                        ? 'bg-red-600 hover:bg-red-700 border-red-400/60 text-white'
+                        ? 'tracking-wide uppercase bg-red-600 hover:bg-red-700 border-red-400/60 text-white'
                         : state?.isSetupComplete
-                        ? 'bg-[#197236] hover:bg-[#1e833f] border-[#3aa35b] text-white'
+                        ? 'tracking-wide uppercase bg-[#197236] hover:bg-[#1e833f] border-[#3aa35b] text-white'
                         : 'bg-white hover:bg-zinc-200 border-white text-[#161616]'
                     }`}
                   >
@@ -600,7 +600,7 @@ export function Gta6View({ isActive = false }) {
                         ? 'STOP'
                         : state?.isSetupComplete
                         ? 'LAUNCH'
-                        : 'SETUP RUNNER & GAME FILES'}
+                        : 'Setup runner & Game files'}
                     </span>
                   </button>
 
