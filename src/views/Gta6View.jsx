@@ -55,6 +55,7 @@ export function Gta6View({ isActive = false }) {
   const [section, setSection] = useState('launch'); // 'launch' | 'mods' | 'portwatch' | 'logs'
   const [errorMsg, setErrorMsg] = useState('');
   const [busyAction, setBusyAction] = useState('');
+  const [runnerProgress, setRunnerProgress] = useState(null);
 
   // Setup wizard state
   const [setupOpen, setSetupOpen] = useState(false);
@@ -118,7 +119,8 @@ export function Gta6View({ isActive = false }) {
 
   useEffect(() => {
     if (!window.__TAURI_INTERNALS__) return undefined;
-    let unlisten = null;
+    let unlistenLog = null;
+    let unlistenProgress = null;
     listen('gta6-log', (event) => {
       const payload = event?.payload;
       if (!payload?.line) return;
@@ -128,11 +130,21 @@ export function Gta6View({ isActive = false }) {
       ]);
     })
       .then((fn) => {
-        unlisten = fn;
+        unlistenLog = fn;
+      })
+      .catch(() => {});
+    listen('gta6-runner-progress', (event) => {
+      const payload = event?.payload;
+      if (!payload?.runnerId) return;
+      setRunnerProgress(payload);
+    })
+      .then((fn) => {
+        unlistenProgress = fn;
       })
       .catch(() => {});
     return () => {
-      unlisten?.();
+      unlistenLog?.();
+      unlistenProgress?.();
     };
   }, []);
 
@@ -288,6 +300,12 @@ export function Gta6View({ isActive = false }) {
   const handleBuildRunner = async (runnerId) => {
     if (!window.__TAURI_INTERNALS__) return;
     setBusyAction(`build:${runnerId}`);
+    setRunnerProgress({
+      runnerId,
+      stage: 'Starting...',
+      percent: 2,
+      detail: 'Preparing runner setup...',
+    });
     setErrorMsg('');
     try {
       const next = await invoke('gta6_setup_runner_from_repo', { runnerId });
@@ -300,6 +318,7 @@ export function Gta6View({ isActive = false }) {
       setErrorMsg(String(err?.message || err || 'Runner build failed.'));
     } finally {
       setBusyAction('');
+      setRunnerProgress(null);
     }
   };
 
@@ -500,6 +519,33 @@ export function Gta6View({ isActive = false }) {
     syncDraftsFromState(state);
     setSetupStep(state?.config?.gameExe ? 2 : 1);
     setSetupOpen(true);
+  };
+
+  const renderRunnerProgress = () => {
+    if (!runnerProgress) return null;
+    const pct = Math.max(0, Math.min(100, Number(runnerProgress.percent || 0)));
+    return (
+      <div className="rounded-xl border border-[#323236] bg-[#1a1a1c] p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 font-medium text-zinc-100">
+            <LoaderCircle className="w-3.5 h-3.5 animate-spin text-zinc-300" />
+            <span>{runnerProgress.stage || 'Installing runner...'}</span>
+          </div>
+          <span className="font-mono text-[11px] text-zinc-400">{pct}%</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2a2a2d]">
+          <div
+            className="h-full rounded-full bg-white transition-all duration-300 ease-out"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        {runnerProgress.detail && (
+          <p className="truncate font-mono text-[11px] text-zinc-400">
+            {runnerProgress.detail}
+          </p>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -774,6 +820,8 @@ export function Gta6View({ isActive = false }) {
                     <span>Add Custom Runner</span>
                   </button>
                 </div>
+
+                {renderRunnerProgress()}
 
                 <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
                   {(state?.runners || []).map((runner) => {
@@ -1374,17 +1422,16 @@ export function Gta6View({ isActive = false }) {
                     </button>
                   </div>
 
+                  {renderRunnerProgress()}
+
                   <div className="max-h-72 overflow-y-auto rounded-xl bg-[#1a1a1c] border border-[#323236] divide-y divide-[#323236]">
                     {(state?.runners || []).map((runner) => {
-                      const selected = draftRunnerId === runner.id;
                       const isBuilding = busyAction === `build:${runner.id}`;
                       return (
                         <div
                           key={runner.id}
                           onClick={() => handleSelectRunner(runner.id, runner.name)}
-                          className={`flex cursor-pointer flex-col gap-2 px-4 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
-                            selected ? 'bg-[#27282a]' : 'hover:bg-[#232426]'
-                          }`}
+                          className="flex cursor-pointer flex-col gap-2 px-4 py-3 transition-colors hover:bg-[#232426] sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
