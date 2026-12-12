@@ -20,6 +20,9 @@ import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
 );
+const Gta6View = lazy(() =>
+  import('../views/Gta6View').then((m) => ({ default: m.Gta6View }))
+);
 const SettingsView = lazy(() =>
   import('../views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
@@ -416,6 +419,15 @@ export default function AppShell({
               <Suspense fallback={null}>
                 <DownloadsView
                   isActive={activeTab === 'downloads'}
+                />
+              </Suspense>
+            </div>
+          )}
+          {mountedTabs.has('gta6') && (
+            <div className={activeTab === 'gta6' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'gta6'} ref={bindInert(activeTab !== 'gta6')}>
+              <Suspense fallback={null}>
+                <Gta6View
+                  isActive={activeTab === 'gta6'}
                 />
               </Suspense>
             </div>

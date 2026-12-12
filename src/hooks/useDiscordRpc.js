@@ -78,6 +78,8 @@ const resolveBrowsingDetails = (activeTab, settings) => {
       return settings.libraryText?.trim() || 'Browsing Library';
     case 'downloads':
       return settings.downloadsText?.trim() || 'Managing Downloads';
+    case 'gta6':
+      return 'Managing GTA VI';
     case 'settings':
       return settings.settingsText?.trim() || 'Configuring Settings';
     default:

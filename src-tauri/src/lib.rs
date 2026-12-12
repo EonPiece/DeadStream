@@ -20,6 +20,7 @@ mod discord_rpc;
 mod drive_sync;
 mod game_bypasses;
 mod game_runtime;
+mod gta6_runner;
 mod installer;
 mod aria2_engine;
 mod single_instance;
@@ -3180,6 +3181,18 @@ pub fn run() {
             pick_steam_folder,
             pick_game_directory,
             pick_game_executable,
+            gta6_runner::gta6_get_state,
+            gta6_runner::gta6_save_config,
+            gta6_runner::gta6_link_runner_exe,
+            gta6_runner::gta6_setup_runner_from_repo,
+            gta6_runner::gta6_launch_game,
+            gta6_runner::gta6_stop_game,
+            gta6_runner::gta6_list_community_saves,
+            gta6_runner::gta6_install_community_save,
+            gta6_runner::gta6_import_local_save,
+            gta6_runner::gta6_import_mod,
+            gta6_runner::gta6_delete_mod,
+            gta6_runner::gta6_open_folder,
             fetch_steam_artwork_links,
             fetch_steam_artwork_links_batch,
             cache_artwork_image,

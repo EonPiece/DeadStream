@@ -1,0 +1,1069 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Component, Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Mutex, OnceLock},
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const COMMUNITY_SAVES_INDEX_URL: &str =
+    "https://raw.githubusercontent.com/isaac-btw/AmericasLauncher/main/saves/index.json";
+const COMMUNITY_SAVES_BASE_URL: &str =
+    "https://raw.githubusercontent.com/isaac-btw/AmericasLauncher/main/saves";
+
+static GTA6_PROCESS: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+
+fn running_process() -> &'static Mutex<Option<Child>> {
+    GTA6_PROCESS.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gta6CustomRunner {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub git_url: String,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub exe_path: String,
+    #[serde(default)]
+    pub launch_args: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gta6Config {
+    #[serde(default)]
+    pub game_folder: String,
+    #[serde(default)]
+    pub game_exe: String,
+    #[serde(default)]
+    pub selected_runner_id: String,
+    #[serde(default)]
+    pub launch_args: String,
+    #[serde(default)]
+    pub show_console: bool,
+    #[serde(default)]
+    pub disable_mods: bool,
+    #[serde(default)]
+    pub custom_saves_folder: String,
+    #[serde(default)]
+    pub custom_mods_folder: String,
+    #[serde(default)]
+    pub runner_exe_overrides: HashMap<String, String>,
+    #[serde(default)]
+    pub custom_runners: Vec<Gta6CustomRunner>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gta6RunnerInfo {
+    pub id: String,
+    pub name: String,
+    pub git_url: String,
+    pub branch: String,
+    pub launch_args: String,
+    pub notes: String,
+    pub is_custom: bool,
+    pub is_installed: bool,
+    pub exe_path: Option<String>,
+    pub can_build_from_source: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gta6FileEntry {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub is_dir: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gta6State {
+    pub config: Gta6Config,
+    pub runners: Vec<Gta6RunnerInfo>,
+    pub is_setup_complete: bool,
+    pub is_running: bool,
+    pub saves_folder: Option<String>,
+    pub save_files: Vec<Gta6FileEntry>,
+    pub mods_folder: Option<String>,
+    pub mod_files: Vec<Gta6FileEntry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Gta6LogEvent {
+    line: String,
+    level: String,
+}
+
+struct BuiltinRunnerSpec {
+    id: &'static str,
+    name: &'static str,
+    git_url: &'static str,
+    branch: &'static str,
+    rel_exe: &'static str,
+    launch_args: &'static str,
+    notes: &'static str,
+}
+
+const BUILTIN_RUNNERS: &[BuiltinRunnerSpec] = &[
+    BuiltinRunnerSpec {
+        id: "vodka",
+        name: "Vodka",
+        git_url: "https://github.com/skuza-oss/vodka",
+        branch: "",
+        rel_exe: "target\\release\\vodka.exe",
+        launch_args: "run \"{gameExe}\" --execute",
+        notes: "Popular GDK runner with built-in mod and upscaler support.",
+    },
+    BuiltinRunnerSpec {
+        id: "victory-sandbar",
+        name: "VIctory (SandBar)",
+        git_url: "https://github.com/SandBar-developer/VIctory-SandBar.git",
+        branch: "",
+        rel_exe: "target\\release\\victory.exe",
+        launch_args: "play \"{gameExe}\"",
+        notes: "SandBar's VIctory runner.",
+    },
+    BuiltinRunnerSpec {
+        id: "victory-bogdy",
+        name: "VIctory-bogdy (AMD)",
+        git_url: "https://github.com/ByBogdy/victory-bogdy.git",
+        branch: "engine/v1",
+        rel_exe: "target\\release\\victory.exe",
+        launch_args: "run \"{gameExe}\" --execute",
+        notes: "Best compatibility for AMD GPUs (engine/v1).",
+    },
+    BuiltinRunnerSpec {
+        id: "larpcity",
+        name: "Larpcity (CNF)",
+        git_url: "",
+        branch: "",
+        rel_exe: "bin\\larp.exe",
+        launch_args: "run \"{gameExe}\" --execute",
+        notes: "Link your local Larpcity / CNF runner executable.",
+    },
+    BuiltinRunnerSpec {
+        id: "darner",
+        name: "Darner",
+        git_url: "https://git.gtahub.st/TrustNo1/Darner.git",
+        branch: "",
+        rel_exe: "darner.exe",
+        launch_args: "run \"{gameExe}\" --execute",
+        notes: "Classic NVIDIA GDK runner (link executable or clone repo).",
+    },
+];
+
+fn emit_log(app: &AppHandle, level: &str, line: impl Into<String>) {
+    let _ = app.emit(
+        "gta6-log",
+        Gta6LogEvent {
+            line: line.into(),
+            level: level.to_owned(),
+        },
+    );
+}
+
+fn gta6_root_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(local) = app.path().app_local_data_dir() {
+        return local.join("gta6");
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("DeadStream")
+        .join("gta6")
+}
+
+fn config_file_path(app: &AppHandle) -> PathBuf {
+    gta6_root_dir(app).join("config.json")
+}
+
+fn runner_source_dir(app: &AppHandle, runner_id: &str) -> PathBuf {
+    let safe_id: String = runner_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    gta6_root_dir(app).join("runners").join(safe_id)
+}
+
+fn load_config(app: &AppHandle) -> Gta6Config {
+    let path = config_file_path(app);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Gta6Config::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_config_to_disk(app: &AppHandle, config: &Gta6Config) -> Result<(), String> {
+    let path = config_file_path(app);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating GTA VI config folder: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(config)
+        .map_err(|e| format!("Failed serializing GTA VI config: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("Failed saving GTA VI config: {e}"))
+}
+
+fn resolve_runner_exe(app: &AppHandle, config: &Gta6Config, runner_id: &str) -> Option<PathBuf> {
+    if let Some(override_exe) = config
+        .runner_exe_overrides
+        .get(runner_id)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        let p = PathBuf::from(override_exe);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
+    if let Some(custom) = config.custom_runners.iter().find(|r| r.id == runner_id) {
+        let p = PathBuf::from(custom.exe_path.trim());
+        if !custom.exe_path.trim().is_empty() && p.is_file() {
+            return Some(p);
+        }
+        let built = runner_source_dir(app, runner_id)
+            .join("target")
+            .join("release")
+            .join("victory.exe");
+        if built.is_file() {
+            return Some(built);
+        }
+        return None;
+    }
+
+    if let Some(spec) = BUILTIN_RUNNERS.iter().find(|r| r.id == runner_id) {
+        let built = runner_source_dir(app, spec.id).join(spec.rel_exe);
+        if built.is_file() {
+            return Some(built);
+        }
+    }
+
+    None
+}
+
+fn build_runner_list(app: &AppHandle, config: &Gta6Config) -> Vec<Gta6RunnerInfo> {
+    let mut list: Vec<Gta6RunnerInfo> = BUILTIN_RUNNERS
+        .iter()
+        .map(|spec| {
+            let exe = resolve_runner_exe(app, config, spec.id);
+            Gta6RunnerInfo {
+                id: spec.id.to_owned(),
+                name: spec.name.to_owned(),
+                git_url: spec.git_url.to_owned(),
+                branch: spec.branch.to_owned(),
+                launch_args: spec.launch_args.to_owned(),
+                notes: spec.notes.to_owned(),
+                is_custom: false,
+                is_installed: exe.is_some(),
+                exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
+                can_build_from_source: !spec.git_url.is_empty() && spec.id != "darner",
+            }
+        })
+        .collect();
+
+    for custom in &config.custom_runners {
+        let exe = resolve_runner_exe(app, config, &custom.id);
+        list.push(Gta6RunnerInfo {
+            id: custom.id.clone(),
+            name: custom.name.clone(),
+            git_url: custom.git_url.clone(),
+            branch: custom.branch.clone(),
+            launch_args: if custom.launch_args.trim().is_empty() {
+                "run \"{gameExe}\" --execute".to_owned()
+            } else {
+                custom.launch_args.clone()
+            },
+            notes: custom.notes.clone(),
+            is_custom: true,
+            is_installed: exe.is_some(),
+            exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
+            can_build_from_source: !custom.git_url.trim().is_empty(),
+        });
+    }
+
+    list
+}
+
+fn local_app_data_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+}
+
+fn find_saves_in_data(data_dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(data_dir).ok()?;
+    let mut candidates: Vec<(bool, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let saves = entry.path().join("saves");
+        if saves.is_dir() {
+            let has_files = fs::read_dir(&saves)
+                .map(|mut it| it.next().is_some())
+                .unwrap_or(false);
+            candidates.push((has_files, saves));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().next().map(|(_, p)| p)
+}
+
+fn resolve_saves_folder(config: &Gta6Config, create_if_missing: bool) -> Option<PathBuf> {
+    let custom = config.custom_saves_folder.trim();
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if create_if_missing {
+            let _ = fs::create_dir_all(&p);
+        }
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+
+    let local = local_app_data_root()?;
+    for base_name in ["victory", "darner"] {
+        let data_dir = local.join(base_name).join("data");
+        if let Some(found) = find_saves_in_data(&data_dir) {
+            return Some(found);
+        }
+    }
+
+    if create_if_missing {
+        let fallback = local.join("victory").join("data").join("default").join("saves");
+        if fs::create_dir_all(&fallback).is_ok() {
+            return Some(fallback);
+        }
+    }
+
+    None
+}
+
+fn resolve_mods_folder(config: &Gta6Config, create_if_missing: bool) -> Option<PathBuf> {
+    let custom = config.custom_mods_folder.trim();
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if create_if_missing {
+            let _ = fs::create_dir_all(&p);
+        }
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+
+    if let Some(local) = local_app_data_root() {
+        let victory_mods = local.join("victory").join("mods");
+        if victory_mods.is_dir() {
+            return Some(victory_mods);
+        }
+    }
+
+    let game_folder = config.game_folder.trim();
+    if !game_folder.is_empty() {
+        let gf_mods = PathBuf::from(game_folder).join("mods");
+        if gf_mods.is_dir() {
+            return Some(gf_mods);
+        }
+        if create_if_missing && fs::create_dir_all(&gf_mods).is_ok() {
+            return Some(gf_mods);
+        }
+    }
+
+    if create_if_missing {
+        if let Some(local) = local_app_data_root() {
+            let fallback = local.join("victory").join("mods");
+            if fs::create_dir_all(&fallback).is_ok() {
+                return Some(fallback);
+            }
+        }
+    }
+
+    None
+}
+
+fn list_folder_entries(folder: Option<&Path>) -> Vec<Gta6FileEntry> {
+    let Some(dir) = folder.filter(|d| d.is_dir()) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        out.push(Gta6FileEntry {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            size,
+            is_dir,
+        });
+    }
+    out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
+fn check_is_running() -> bool {
+    let Ok(mut guard) = running_process().lock() else {
+        return false;
+    };
+    if let Some(child) = guard.as_mut() {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => {
+                *guard = None;
+                false
+            }
+            Ok(None) => true,
+        }
+    } else {
+        false
+    }
+}
+
+pub fn substitute_launch_args(template: &str, game_exe: &str) -> Vec<String> {
+    let replaced = template.replace("{gameExe}", game_exe);
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+
+    for ch in replaced.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
+fn safe_relative_zip_path(raw: &str) -> Option<PathBuf> {
+    let clean = raw.replace('\\', "/");
+    let path = Path::new(&clean);
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<usize, String> {
+    fs::create_dir_all(dest_dir).map_err(|e| format!("Failed creating target folder: {e}"))?;
+    let reader = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).map_err(|e| format!("Failed reading ZIP entry: {e}"))?;
+        let Ok(entry_name) = file.name().map(|s| s.into_owned()) else {
+            continue;
+        };
+        let Some(rel_path) = safe_relative_zip_path(&entry_name) else {
+            continue;
+        };
+        let out_path = dest_dir.join(rel_path);
+        if file.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("Failed creating folder: {e}"))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating parent folder: {e}"))?;
+        }
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)
+            .map_err(|e| format!("Failed extracting {entry_name}: {e}"))?;
+        fs::write(&out_path, buf).map_err(|e| format!("Failed writing {}: {e}", out_path.display()))?;
+        count += 1;
+    }
+
+    Ok(count)
+}
+
+fn build_state(app: &AppHandle) -> Gta6State {
+    let config = load_config(app);
+    let runners = build_runner_list(app, &config);
+    let game_exe_valid = !config.game_exe.trim().is_empty() && Path::new(config.game_exe.trim()).is_file();
+    let active_runner_ready = runners
+        .iter()
+        .any(|r| r.id == config.selected_runner_id && r.is_installed);
+    let is_setup_complete = game_exe_valid && active_runner_ready;
+    let saves_folder = resolve_saves_folder(&config, false);
+    let mods_folder = resolve_mods_folder(&config, false);
+
+    Gta6State {
+        save_files: list_folder_entries(saves_folder.as_deref()),
+        mod_files: list_folder_entries(mods_folder.as_deref()),
+        saves_folder: saves_folder.map(|p| p.to_string_lossy().into_owned()),
+        mods_folder: mods_folder.map(|p| p.to_string_lossy().into_owned()),
+        config,
+        runners,
+        is_setup_complete,
+        is_running: check_is_running(),
+    }
+}
+
+#[tauri::command]
+pub async fn gta6_get_state(app: AppHandle) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || build_state(&app))
+        .await
+        .map_err(|e| format!("Failed reading GTA VI state: {e}"))
+}
+
+#[tauri::command]
+pub async fn gta6_save_config(app: AppHandle, config: Gta6Config) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_config_to_disk(&app, &config)?;
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Failed saving GTA VI config: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_link_runner_exe(
+    app: AppHandle,
+    runner_id: String,
+    exe_path: String,
+) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = exe_path.trim().to_owned();
+        if !Path::new(&trimmed).is_file() {
+            return Err("Selected runner executable does not exist.".to_owned());
+        }
+        let mut config = load_config(&app);
+        if let Some(custom) = config.custom_runners.iter_mut().find(|r| r.id == runner_id) {
+            custom.exe_path = trimmed.clone();
+        }
+        config.runner_exe_overrides.insert(runner_id.clone(), trimmed);
+        config.selected_runner_id = runner_id;
+        save_config_to_disk(&app, &config)?;
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Failed linking runner executable: {e}"))?
+}
+
+fn command_exists(cmd: &str) -> bool {
+    let mut c = Command::new(cmd);
+    c.arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    c.status().is_ok_and(|s| s.success())
+}
+
+fn run_logged_cmd(app: &AppHandle, mut cmd: Command, label: &str) -> Result<(), String> {
+    emit_log(app, "info", format!("> {label}"));
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd.spawn().map_err(|e| format!("Failed to start '{label}': {e}"))?;
+
+    let stdout_thread = child.stdout.take().map(|out| {
+        let app_c = app.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    emit_log(&app_c, "info", line);
+                }
+            }
+        })
+    });
+
+    let stderr_thread = child.stderr.take().map(|err| {
+        let app_c = app.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    emit_log(&app_c, "warn", line);
+                }
+            }
+        })
+    });
+
+    let status = child.wait().map_err(|e| format!("'{label}' failed: {e}"))?;
+    if let Some(t) = stdout_thread {
+        let _ = t.join();
+    }
+    if let Some(t) = stderr_thread {
+        let _ = t.join();
+    }
+    if !status.success() {
+        return Err(format!("'{label}' exited with code {}", status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn gta6_setup_runner_from_repo(
+    app: AppHandle,
+    runner_id: String,
+) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !command_exists("git") {
+            return Err("Git is required to clone this runner. Install Git or browse for an existing runner .exe instead.".to_owned());
+        }
+        if !command_exists("cargo") {
+            return Err("Rust (cargo) is required to build this runner from source. Install Rust or browse for a prebuilt runner .exe instead.".to_owned());
+        }
+
+        let config = load_config(&app);
+        let runners = build_runner_list(&app, &config);
+        let runner = runners
+            .into_iter()
+            .find(|r| r.id == runner_id)
+            .ok_or_else(|| "Selected runner was not found.".to_owned())?;
+
+        if runner.git_url.trim().is_empty() {
+            return Err("This runner does not have a source repository URL. Use Browse .exe to link it.".to_owned());
+        }
+
+        let src_dir = runner_source_dir(&app, &runner_id);
+        if src_dir.join(".git").is_dir() {
+            let mut pull = Command::new("git");
+            pull.current_dir(&src_dir).args(["pull", "--ff-only"]);
+            run_logged_cmd(&app, pull, "git pull --ff-only")?;
+        } else {
+            if let Some(parent) = src_dir.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed creating runners folder: {e}"))?;
+            }
+            let mut clone = Command::new("git");
+            clone.arg("clone");
+            if !runner.branch.trim().is_empty() {
+                clone.args(["--branch", runner.branch.trim()]);
+            }
+            clone.arg(runner.git_url.trim()).arg(&src_dir);
+            run_logged_cmd(&app, clone, &format!("git clone {}", runner.name))?;
+        }
+
+        match runner_id.as_str() {
+            "victory-sandbar" => {
+                let mut build = Command::new("cargo");
+                build
+                    .current_dir(&src_dir)
+                    .args(["build", "--release", "--locked", "-p", "victory"]);
+                run_logged_cmd(&app, build, "cargo build --release -p victory")?;
+            }
+            "victory-bogdy" => {
+                if !command_exists("pwsh") {
+                    return Err("PowerShell 7 (pwsh) is required to run VIctory-bogdy's build script.".to_owned());
+                }
+                let mut build = Command::new("pwsh");
+                build.current_dir(&src_dir).args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "./scripts/BUILD_AMD.ps1",
+                    "-CpuTarget",
+                    "generic",
+                ]);
+                run_logged_cmd(&app, build, "pwsh ./scripts/BUILD_AMD.ps1")?;
+            }
+            "vodka" => {
+                let mut build = Command::new("cargo");
+                build
+                    .current_dir(&src_dir)
+                    .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
+                    .args(["build", "--release", "--locked", "-p", "larp"]);
+                run_logged_cmd(&app, build, "cargo build --release -p larp")?;
+            }
+            _ => {
+                let mut build = Command::new("cargo");
+                build.current_dir(&src_dir).args(["build", "--release"]);
+                run_logged_cmd(&app, build, "cargo build --release")?;
+            }
+        }
+
+        let mut next_cfg = load_config(&app);
+        next_cfg.selected_runner_id = runner_id.clone();
+        if let Some(exe) = resolve_runner_exe(&app, &next_cfg, &runner_id) {
+            next_cfg
+                .runner_exe_overrides
+                .insert(runner_id, exe.to_string_lossy().into_owned());
+        }
+        save_config_to_disk(&app, &next_cfg)?;
+        emit_log(&app, "info", format!("{} is ready.", runner.name));
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Runner setup task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_launch_game(app: AppHandle) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if check_is_running() {
+            return Err("GTA VI runner is already running.".to_owned());
+        }
+
+        let config = load_config(&app);
+        let game_exe = config.game_exe.trim();
+        if game_exe.is_empty() || !Path::new(game_exe).is_file() {
+            return Err("Game executable (.exe) is not configured or missing.".to_owned());
+        }
+        if config.selected_runner_id.trim().is_empty() {
+            return Err("No runner is selected.".to_owned());
+        }
+
+        let runner_exe = resolve_runner_exe(&app, &config, &config.selected_runner_id)
+            .ok_or_else(|| "Selected runner executable was not found. Complete runner setup first.".to_owned())?;
+
+        let runners = build_runner_list(&app, &config);
+        let runner_info = runners.iter().find(|r| r.id == config.selected_runner_id);
+        let template = if !config.launch_args.trim().is_empty() {
+            config.launch_args.as_str()
+        } else {
+            runner_info
+                .map(|r| r.launch_args.as_str())
+                .unwrap_or("run \"{gameExe}\" --execute")
+        };
+
+        let args = substitute_launch_args(template, game_exe);
+        let mut cmd = Command::new(&runner_exe);
+        if let Some(parent) = runner_exe.parent() {
+            cmd.current_dir(parent);
+        }
+        cmd.args(&args);
+
+        if config.selected_runner_id == "vodka" {
+            cmd.env("LARP_NO_MODS", if config.disable_mods { "1" } else { "0" });
+            if let Some(runner_dir) = runner_exe.parent() {
+                let mfg = runner_dir.join("mfg").join("MFGUnlocker.dll");
+                if mfg.is_file() {
+                    cmd.env("LARP_MFG_UNLOCKER", &mfg);
+                }
+                for (env_key, sub) in [
+                    ("LARP_DLSS_PATH", "dlss"),
+                    ("LARP_STREAMLINE_DIR", "streamline"),
+                    ("LARP_FSR_PATH", "fsr"),
+                    ("LARP_XESS_PATH", "xess"),
+                ] {
+                    let sub_dir = runner_dir.join(sub);
+                    if sub_dir.is_dir() {
+                        cmd.env(env_key, sub_dir);
+                    }
+                }
+            }
+        }
+
+        if config.show_console {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        } else {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        emit_log(
+            &app,
+            "info",
+            format!("Launching {} ({})...", runner_exe.display(), args.join(" ")),
+        );
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed launching runner '{}': {e}", runner_exe.display()))?;
+
+        if let Some(stdout) = child.stdout.take() {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    emit_log(&app_c, "info", line);
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            let app_c = app.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    emit_log(&app_c, "warn", line);
+                }
+            });
+        }
+
+        {
+            let mut guard = running_process()
+                .lock()
+                .map_err(|_| "Process tracker unavailable.".to_owned())?;
+            *guard = Some(child);
+        }
+
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Launch task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_stop_game(app: AppHandle) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(mut guard) = running_process().lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+                emit_log(&app, "info", "Runner process stopped.");
+            }
+        }
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Stop task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_list_community_saves() -> Result<Vec<String>, String> {
+    let client = crate::installer::shared_http_client();
+    let resp = client
+        .get(COMMUNITY_SAVES_INDEX_URL)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching community saves list: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Community saves returned HTTP {}", resp.status()));
+    }
+    resp.json::<Vec<String>>()
+        .await
+        .map_err(|e| format!("Failed parsing community saves list: {e}"))
+}
+
+#[tauri::command]
+pub async fn gta6_install_community_save(
+    app: AppHandle,
+    file_name: String,
+) -> Result<Gta6State, String> {
+    let trimmed = file_name.trim().to_owned();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err("Invalid community save filename.".to_owned());
+    }
+    let parsed_url = reqwest::Url::parse(&format!("{COMMUNITY_SAVES_BASE_URL}/{trimmed}"))
+        .map_err(|e| format!("Invalid community save URL: {e}"))?;
+    let url = parsed_url.to_string();
+
+    let client = crate::installer::shared_http_client();
+    let resp = client
+        .get(&url)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading save '{trimmed}': {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Failed downloading save '{trimmed}': HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading save archive: {e}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let saves_dir = resolve_saves_folder(&config, true)
+            .ok_or_else(|| "Could not determine GTA VI saves folder.".to_owned())?;
+        let extracted = extract_zip_bytes(&bytes, &saves_dir)?;
+        emit_log(
+            &app,
+            "info",
+            format!("Installed save '{trimmed}' ({extracted} file(s)) into {}", saves_dir.display()),
+        );
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Save install failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_import_local_save(app: AppHandle) -> Result<Gta6State, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Select Save ZIP or Save File")
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("File picker failed: {e}"))?;
+
+    let Some(file_path) = picked else {
+        return gta6_get_state(app).await;
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let saves_dir = resolve_saves_folder(&config, true)
+            .ok_or_else(|| "Could not determine GTA VI saves folder.".to_owned())?;
+
+        if file_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        {
+            let bytes = fs::read(&file_path).map_err(|e| format!("Failed reading ZIP: {e}"))?;
+            let count = extract_zip_bytes(&bytes, &saves_dir)?;
+            emit_log(&app, "info", format!("Imported {count} save file(s) from {}", file_path.display()));
+        } else if let Some(name) = file_path.file_name() {
+            let dest = saves_dir.join(name);
+            fs::copy(&file_path, &dest).map_err(|e| format!("Failed copying save file: {e}"))?;
+            emit_log(&app, "info", format!("Imported save file {}", dest.display()));
+        }
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Save import failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_import_mod(app: AppHandle) -> Result<Gta6State, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Select Mod (.zip, .asi, .dll)")
+            .add_filter("Mod files", &["zip", "asi", "dll"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("File picker failed: {e}"))?;
+
+    let Some(file_path) = picked else {
+        return gta6_get_state(app).await;
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let mods_dir = resolve_mods_folder(&config, true)
+            .ok_or_else(|| "Could not determine GTA VI mods folder.".to_owned())?;
+
+        if file_path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        {
+            let bytes = fs::read(&file_path).map_err(|e| format!("Failed reading mod ZIP: {e}"))?;
+            let count = extract_zip_bytes(&bytes, &mods_dir)?;
+            emit_log(&app, "info", format!("Extracted {count} mod file(s) into {}", mods_dir.display()));
+        } else if let Some(name) = file_path.file_name() {
+            let dest = mods_dir.join(name);
+            fs::copy(&file_path, &dest).map_err(|e| format!("Failed copying mod file: {e}"))?;
+            emit_log(&app, "info", format!("Added mod {}", dest.display()));
+        }
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Mod import failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_delete_mod(app: AppHandle, path: String) -> Result<Gta6State, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let mods_dir = resolve_mods_folder(&config, false)
+            .ok_or_else(|| "Mods folder does not exist.".to_owned())?;
+        let target = PathBuf::from(&path);
+        let canon_mods = fs::canonicalize(&mods_dir).map_err(|e| format!("Invalid mods folder: {e}"))?;
+        let canon_target = fs::canonicalize(&target).map_err(|e| format!("Mod not found: {e}"))?;
+        if !canon_target.starts_with(&canon_mods) || canon_target == canon_mods {
+            return Err("Refusing to remove file outside the mods folder.".to_owned());
+        }
+        if canon_target.is_dir() {
+            fs::remove_dir_all(&canon_target).map_err(|e| format!("Failed deleting mod folder: {e}"))?;
+        } else {
+            fs::remove_file(&canon_target).map_err(|e| format!("Failed deleting mod file: {e}"))?;
+        }
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Delete mod failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_open_folder(app: AppHandle, kind: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let target = match kind.as_str() {
+            "saves" => resolve_saves_folder(&config, true),
+            "mods" => resolve_mods_folder(&config, true),
+            "game" => {
+                let p = PathBuf::from(config.game_folder.trim());
+                p.is_dir().then_some(p)
+            }
+            "runner" => resolve_runner_exe(&app, &config, &config.selected_runner_id)
+                .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+            _ => None,
+        }
+        .ok_or_else(|| format!("The {kind} folder is not available yet."))?;
+
+        #[cfg(windows)]
+        {
+            Command::new("explorer")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Open folder failed: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_substitute_launch_args_preserves_spaces() {
+        let args = substitute_launch_args(
+            "run \"{gameExe}\" --execute",
+            "C:\\Games\\Grand Theft Auto VI\\game.exe",
+        );
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "C:\\Games\\Grand Theft Auto VI\\game.exe",
+                "--execute",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_safe_relative_zip_path_blocks_traversal() {
+        assert_eq!(
+            safe_relative_zip_path("saves/slot1.dat"),
+            Some(PathBuf::from("saves").join("slot1.dat"))
+        );
+        assert!(safe_relative_zip_path("../evil.dll").is_none());
+        assert!(safe_relative_zip_path("C:/Windows/System32/cmd.exe").is_none());
+    }
+}
