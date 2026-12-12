@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  Activity,
   CheckCircle2,
   Copy,
   Download,
@@ -26,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
+import { useScrollFade } from '../hooks/useScrollFade';
 import { DialogShell } from '../components/modals/DialogShell';
 import gta6HeroImg from '../assets/gta6-hero.jpg';
 import gta6LogoSvg from '../assets/gta6-logo.svg';
@@ -75,10 +75,14 @@ export function Gta6View({ isActive = false }) {
   const [installingSave, setInstallingSave] = useState('');
   const [vodkaRuntimes, setVodkaRuntimes] = useState([]);
   const [installingRuntime, setInstallingRuntime] = useState('');
-  const [portwatch, setPortwatch] = useState(null);
-  const [loadingPortwatch, setLoadingPortwatch] = useState(false);
   const [logs, setLogs] = useState([]);
   const logsEndRef = useRef(null);
+
+  const communitySavesFadeRef = useScrollFade([communitySaves.length, section]);
+  const localSavesFadeRef = useScrollFade([state?.saveFiles?.length, section]);
+  const modsListFadeRef = useScrollFade([state?.modFiles?.length, section]);
+  const logsFadeRef = useScrollFade([logs.length, section]);
+  const setupRunnersFadeRef = useScrollFade([state?.runners?.length, setupOpen, setupStep]);
 
   const syncDraftsFromState = useCallback((nextState) => {
     if (!nextState?.config) return;
@@ -179,35 +183,11 @@ export function Gta6View({ isActive = false }) {
     }
   }, []);
 
-  const loadPortwatch = useCallback(async () => {
-    if (!window.__TAURI_INTERNALS__) return;
-    setLoadingPortwatch(true);
-    try {
-      const report = await invoke('gta6_fetch_portwatch');
-      setPortwatch(report);
-    } catch (err) {
-      setErrorMsg(String(err?.message || err || 'Could not load Portwatch VI data.'));
-    } finally {
-      setLoadingPortwatch(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (section === 'mods' && communitySaves.length === 0 && !loadingSaves) {
       loadCommunitySaves();
     }
-    if (section === 'portwatch' && !portwatch && !loadingPortwatch) {
-      loadPortwatch();
-    }
-  }, [
-    section,
-    communitySaves.length,
-    loadingSaves,
-    loadCommunitySaves,
-    portwatch,
-    loadingPortwatch,
-    loadPortwatch,
-  ]);
+  }, [section, communitySaves.length, loadingSaves, loadCommunitySaves]);
 
   const activeRunner = useMemo(() => {
     if (!state?.runners?.length) return null;
@@ -655,7 +635,6 @@ export function Gta6View({ isActive = false }) {
               {[
                 { id: 'launch', label: 'Launch & Runners', icon: Gamepad2 },
                 { id: 'mods', label: 'Mods & Saves', icon: FolderGit2 },
-                { id: 'portwatch', label: 'Portwatch VI', icon: Activity },
                 { id: 'logs', label: 'Logs', icon: Terminal, badge: logs.length },
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -986,10 +965,14 @@ export function Gta6View({ isActive = false }) {
                 </div>
 
                 <div className="rounded-xl bg-[#222324] border border-[#323236] grid grid-cols-1 sm:grid-cols-2 gap-px bg-[#323236] overflow-hidden">
-                  {vodkaRuntimes.map((item) => (
+                  {vodkaRuntimes.map((item, idx) => (
                     <div
                       key={item.key}
-                      className="flex items-center justify-between gap-3 bg-[#222324] p-4 sm:px-5"
+                      className={`flex items-center justify-between gap-3 bg-[#222324] p-4 sm:px-5 ${
+                        vodkaRuntimes.length % 2 === 1 && idx === vodkaRuntimes.length - 1
+                          ? 'sm:col-span-2'
+                          : ''
+                      }`}
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -1039,7 +1022,11 @@ export function Gta6View({ isActive = false }) {
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-zinc-100">Saves</div>
-                    <div className="truncate font-mono text-[11px] text-zinc-500 mt-0.5">
+                    <div
+                      className={`truncate text-xs text-zinc-500 mt-0.5 ${
+                        state?.savesFolder ? 'font-mono text-[11px]' : ''
+                      }`}
+                    >
                       {state?.savesFolder || 'Auto-created on import'}
                     </div>
                   </div>
@@ -1077,7 +1064,10 @@ export function Gta6View({ isActive = false }) {
                       <span>Refresh</span>
                     </button>
                   </div>
-                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  <div
+                    ref={communitySavesFadeRef}
+                    className="max-h-56 space-y-1.5 overflow-y-auto pr-1"
+                  >
                     {communitySaves.map((fileName) => (
                       <div
                         key={fileName}
@@ -1104,7 +1094,10 @@ export function Gta6View({ isActive = false }) {
                   </div>
                 </div>
 
-                <div className="divide-y divide-[#323236] text-xs">
+                <div
+                  ref={localSavesFadeRef}
+                  className="max-h-44 overflow-y-auto divide-y divide-[#323236] text-xs pr-1"
+                >
                   {(state?.saveFiles || []).map((entry) => (
                     <div key={entry.path} className="py-2 flex items-center justify-between">
                       <span className="truncate font-mono text-zinc-300">{entry.name}</span>
@@ -1124,7 +1117,11 @@ export function Gta6View({ isActive = false }) {
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-zinc-100">Active Mods</div>
-                    <div className="truncate font-mono text-[11px] text-zinc-500 mt-0.5">
+                    <div
+                      className={`truncate text-xs text-zinc-500 mt-0.5 ${
+                        state?.modsFolder ? 'font-mono text-[11px]' : ''
+                      }`}
+                    >
                       {state?.modsFolder || 'Auto-created on import'}
                     </div>
                   </div>
@@ -1149,7 +1146,10 @@ export function Gta6View({ isActive = false }) {
                   </div>
                 </div>
 
-                <div className="divide-y divide-[#323236] text-xs">
+                <div
+                  ref={modsListFadeRef}
+                  className="max-h-72 overflow-y-auto divide-y divide-[#323236] text-xs pr-1"
+                >
                   {(state?.modFiles || []).map((entry) => (
                     <div key={entry.path} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -1178,100 +1178,7 @@ export function Gta6View({ isActive = false }) {
             </div>
           )}
 
-          {/* TAB 3: PORTWATCH VI */}
-          {section === 'portwatch' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between px-1">
-                <div>
-                  <h2 className="text-sm font-medium text-zinc-100">Portwatch VI Live Progress</h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Community runner compatibility rankings from portwatch-vi.xyz
-                    {portwatch?.updatedAt ? ` · Updated ${portwatch.updatedAt}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={loadPortwatch}
-                  disabled={loadingPortwatch}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-200 bg-[#28282b] hover:bg-[#313135] border border-[#38383c]"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPortwatch ? 'animate-spin' : ''}`} />
-                  <span>Refresh</span>
-                </button>
-              </div>
-
-              {portwatch && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="p-5 rounded-xl bg-[#222324] border border-[#323236]">
-                    <div className="text-xs text-zinc-400">Leading Runner</div>
-                    <div className="mt-1 flex items-baseline justify-between">
-                      <span className="text-base font-medium text-white">
-                        {portwatch.leader?.name || '—'}
-                      </span>
-                      <span className="font-mono text-sm font-semibold text-emerald-400">
-                        {portwatch.leader?.scoreText || '—'}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs text-zinc-400">
-                      Reached: {portwatch.leader?.reached || '—'} · {portwatch.leader?.fpsText || '—'}
-                    </div>
-                  </div>
-                  <div className="p-5 rounded-xl bg-[#222324] border border-[#323236]">
-                    <div className="text-xs text-zinc-400">Top 3 Average Score</div>
-                    <div className="mt-1 font-mono text-2xl font-semibold text-white">
-                      {portwatch.top3Average ? `${portwatch.top3Average.toFixed(1)}%` : '—'}
-                    </div>
-                    <div className="mt-1 text-xs text-zinc-400">
-                      Based on {portwatch.race?.length || 0} verified builds
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
-                {(portwatch?.race || []).map((entry) => (
-                  <div
-                    key={`${entry.rank}-${entry.name}`}
-                    className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0 flex items-center gap-3">
-                      <span className="w-6 shrink-0 font-mono text-xs text-zinc-500">
-                        #{entry.rank}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-zinc-100">{entry.name}</div>
-                        <div className="text-xs text-zinc-400">
-                          Reached: {entry.reached} · {entry.fpsText} · {entry.gpuText}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="rounded-md bg-[#2e2e32] px-2.5 py-0.5 font-mono text-xs text-zinc-100">
-                        {entry.scoreText}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          invoke('open_external_url', { url: entry.reportUrl }).catch(() => {})
-                        }
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#3b3b40] bg-[#2a2a2d] hover:bg-[#333337] px-2.5 text-[11px] text-zinc-200"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Report</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {!loadingPortwatch && (!portwatch?.race || portwatch.race.length === 0) && (
-                  <div className="p-6 text-center text-xs text-zinc-500">
-                    No Portwatch VI entries available right now.
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: LOGS */}
+          {/* TAB 3: LOGS */}
           {section === 'logs' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between px-1">
@@ -1297,7 +1204,10 @@ export function Gta6View({ isActive = false }) {
                   </button>
                 </div>
               </div>
-              <div className="p-4 rounded-xl bg-[#222324] border border-[#323236] font-mono text-xs space-y-1.5 text-zinc-300 h-80 overflow-y-auto">
+              <div
+                ref={logsFadeRef}
+                className="p-4 rounded-xl bg-[#222324] border border-[#323236] font-mono text-xs space-y-1.5 text-zinc-300 h-80 overflow-y-auto"
+              >
                 {logs.length === 0 ? (
                   <div className="text-zinc-500">
                     No logs yet. Install a runner or launch GTA VI to view output.
@@ -1327,25 +1237,36 @@ export function Gta6View({ isActive = false }) {
         labelledBy="gta6-setup-title"
         className="w-full max-w-2xl rounded-xl border border-white/[0.08] bg-[#222324] shadow-2xl shadow-black/60 overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
-          <div>
-            <h2 id="gta6-setup-title" className="text-base font-semibold text-white">Setup GTA VI</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              {setupStep === 1
-                ? 'Step 1 of 2 · Select your local game folder and executable'
-                : setupStep === 2
-                ? 'Step 2 of 2 · Choose or add a compatibility runner'
-                : 'Setup complete'}
-            </p>
+        {setupStep !== 3 ? (
+          <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+            <div>
+              <h2 id="gta6-setup-title" className="text-base font-semibold text-white">Setup GTA VI</h2>
+              <p className="text-xs text-gray-400 mt-0.5">
+                {setupStep === 1
+                  ? 'Step 1 of 2 · Select your local game folder and executable'
+                  : 'Step 2 of 2 · Choose or add a compatibility runner'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSetupOpen(false)}
+              className="text-gray-400 hover:text-white p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setSetupOpen(false)}
-            className="text-gray-400 hover:text-white p-1"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        ) : (
+          <div className="relative flex justify-end px-5 pt-4">
+            <h2 id="gta6-setup-title" className="sr-only">GTA 6 Setup successful</h2>
+            <button
+              type="button"
+              onClick={() => setSetupOpen(false)}
+              className="text-gray-400 hover:text-white p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         <div className="p-6 space-y-5">
               {setupStep === 1 && (
@@ -1432,7 +1353,10 @@ export function Gta6View({ isActive = false }) {
 
                   {renderRunnerProgress()}
 
-                  <div className="max-h-72 overflow-y-auto rounded-xl bg-[#1a1a1c] border border-[#323236] divide-y divide-[#323236]">
+                  <div
+                    ref={setupRunnersFadeRef}
+                    className="max-h-72 overflow-y-auto rounded-xl bg-[#1a1a1c] border border-[#323236] divide-y divide-[#323236]"
+                  >
                     {(state?.runners || []).map((runner) => {
                       const isBuilding = busyAction === `build:${runner.id}`;
                       return (
@@ -1509,17 +1433,17 @@ export function Gta6View({ isActive = false }) {
               )}
 
               {setupStep === 3 && (
-                <div className="py-4 text-center space-y-4">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-                    <CheckCircle2 className="w-6 h-6" />
+                <div className="pb-4 pt-1 text-center space-y-5">
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+                    <CheckCircle2 className="w-9 h-9" />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <h3 className="text-lg font-semibold text-white">GTA 6 Setup successful!</h3>
                     <p className="text-xs text-zinc-400">
                       Ready to launch using {activeRunner?.name || 'selected runner'}.
                     </p>
                   </div>
-                  <div className="flex justify-center gap-3 pt-2">
+                  <div className="flex justify-center gap-3 pt-1">
                     <button
                       type="button"
                       onClick={() => setSetupOpen(false)}

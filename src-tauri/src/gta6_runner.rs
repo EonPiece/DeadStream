@@ -394,7 +394,7 @@ fn resolve_saves_folder(config: &Gta6Config, create_if_missing: bool) -> Option<
     }
 
     let local = local_app_data_root()?;
-    for base_name in ["victory", "darner"] {
+    for base_name in ["victory", "larp", "darner"] {
         let data_dir = local.join(base_name).join("data");
         if let Some(found) = find_saves_in_data(&data_dir) {
             return Some(found);
@@ -1109,6 +1109,8 @@ pub async fn gta6_setup_runner_from_repo(
                             90,
                             "Downloading Vodka upscaler & D3D12 runtime DLLs...",
                         );
+                        let dest_dir = src_dir.join("target").join("release");
+                        let _ = fs::create_dir_all(&dest_dir);
                         let mut ps = Command::new("powershell.exe");
                         ps.current_dir(&src_dir).args([
                             "-NoProfile",
@@ -1116,6 +1118,10 @@ pub async fn gta6_setup_runner_from_repo(
                             "Bypass",
                             "-File",
                             "./scripts/get-runtimes.ps1",
+                            "-Destination",
+                            &dest_dir.to_string_lossy(),
+                            "-Components",
+                            "D3D12,DLSS,DLSSRR,DLSSINT8,Streamline,MFG,FSR,XeSS,SDL3",
                         ]);
                         let _ = run_logged_cmd_with_progress(
                             &app,
@@ -1595,7 +1601,7 @@ pub async fn gta6_install_vodka_runtimes(
                     fs::create_dir_all(parent).map_err(|e| format!("Failed creating vodka folder: {e}"))?;
                 }
                 let mut clone = Command::new("git");
-                clone.args(["clone", "https://github.com/skuza-oss/vodka"]).arg(&src_dir);
+                clone.args(["clone", "--depth", "1", "https://github.com/skuza-oss/vodka"]).arg(&src_dir);
                 run_logged_cmd(&app, clone, "git clone Vodka runtime scripts")?;
             }
         }
@@ -1607,6 +1613,11 @@ pub async fn gta6_install_vodka_runtimes(
         let out_dir = vodka_runtime_base_dir(&app, &config);
         fs::create_dir_all(&out_dir).map_err(|e| format!("Failed creating runtime target folder: {e}"))?;
 
+        let comp_arg = match components {
+            Some(list) if !list.is_empty() => list.join(","),
+            _ => "D3D12,DLSS,DLSSRR,DLSSINT8,Streamline,MFG,FSR,XeSS,SDL3".to_owned(),
+        };
+
         let mut ps = Command::new("powershell.exe");
         ps.current_dir(&src_dir).args([
             "-NoProfile",
@@ -1614,11 +1625,11 @@ pub async fn gta6_install_vodka_runtimes(
             "Bypass",
             "-File",
             "./scripts/get-runtimes.ps1",
+            "-Destination",
+            &out_dir.to_string_lossy(),
+            "-Components",
+            &comp_arg,
         ]);
-        if let Some(list) = components.filter(|v| !v.is_empty()) {
-            ps.arg("-Components");
-            ps.args(list);
-        }
         run_logged_cmd(&app, ps, "scripts/get-runtimes.ps1")?;
 
         let default_release_dir = src_dir.join("target").join("release");
