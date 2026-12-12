@@ -331,7 +331,7 @@ export function Gta6View({ isActive = false }) {
     }
 
     if (!state?.isSetupComplete) {
-      setSetupStep(state?.config?.gameExe ? 2 : 1);
+      setSetupStep(1);
       setSetupOpen(true);
       return;
     }
@@ -501,7 +501,7 @@ export function Gta6View({ isActive = false }) {
 
   const openSetupWizard = () => {
     syncDraftsFromState(state);
-    setSetupStep(state?.config?.gameExe ? 2 : 1);
+    setSetupStep(1);
     setSetupOpen(true);
   };
 
@@ -1169,7 +1169,7 @@ export function Gta6View({ isActive = false }) {
                     </div>
                   ))}
                   {(state?.modFiles || []).length === 0 && (
-                    <div className="py-8 text-center text-zinc-500">
+                    <div className="flex min-h-[160px] items-center justify-center px-4 text-center text-zinc-500">
                       No mods installed yet. Click Add Mod to import a .zip, .asi, or .dll file.
                     </div>
                   )}

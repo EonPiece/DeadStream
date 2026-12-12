@@ -381,7 +381,20 @@ fn find_saves_in_data(data_dir: &Path) -> Option<PathBuf> {
     candidates.into_iter().next().map(|(_, p)| p)
 }
 
-fn resolve_saves_folder(config: &Gta6Config, create_if_missing: bool) -> Option<PathBuf> {
+fn vodka_home_dir(app: &AppHandle, config: &Gta6Config) -> Option<PathBuf> {
+    if let Some(exe) = resolve_runner_exe(app, config, "vodka") {
+        if let Some(parent) = exe.parent() {
+            return Some(parent.to_path_buf());
+        }
+    }
+    local_app_data_root().map(|l| l.join("larp"))
+}
+
+fn resolve_saves_folder(
+    app: &AppHandle,
+    config: &Gta6Config,
+    create_if_missing: bool,
+) -> Option<PathBuf> {
     let custom = config.custom_saves_folder.trim();
     if !custom.is_empty() {
         let p = PathBuf::from(custom);
@@ -393,16 +406,42 @@ fn resolve_saves_folder(config: &Gta6Config, create_if_missing: bool) -> Option<
         }
     }
 
-    let local = local_app_data_root()?;
-    for base_name in ["victory", "larp", "darner"] {
-        let data_dir = local.join(base_name).join("data");
-        if let Some(found) = find_saves_in_data(&data_dir) {
+    let local = local_app_data_root();
+    let mut data_candidates: Vec<PathBuf> = Vec::new();
+    match config.selected_runner_id.as_str() {
+        "vodka" => {
+            if let Some(vh) = vodka_home_dir(app, config) {
+                data_candidates.push(vh.join("data"));
+            }
+            if let Some(ref l) = local {
+                data_candidates.push(l.join("larp").join("data"));
+                data_candidates.push(l.join("victory").join("data"));
+            }
+        }
+        "darner" => {
+            if let Some(ref l) = local {
+                data_candidates.push(l.join("darner").join("data"));
+                data_candidates.push(l.join("victory").join("data"));
+            }
+        }
+        _ => {
+            if let Some(ref l) = local {
+                data_candidates.push(l.join("victory").join("data"));
+                data_candidates.push(l.join("larp").join("data"));
+                data_candidates.push(l.join("darner").join("data"));
+            }
+        }
+    }
+
+    for data_dir in &data_candidates {
+        if let Some(found) = find_saves_in_data(data_dir) {
             return Some(found);
         }
     }
 
     if create_if_missing {
-        let fallback = local.join("victory").join("data").join("default").join("saves");
+        let base_data = data_candidates.into_iter().next()?;
+        let fallback = base_data.join("default").join("saves");
         if fs::create_dir_all(&fallback).is_ok() {
             return Some(fallback);
         }
@@ -411,7 +450,11 @@ fn resolve_saves_folder(config: &Gta6Config, create_if_missing: bool) -> Option<
     None
 }
 
-fn resolve_mods_folder(config: &Gta6Config, create_if_missing: bool) -> Option<PathBuf> {
+fn resolve_mods_folder(
+    app: &AppHandle,
+    config: &Gta6Config,
+    create_if_missing: bool,
+) -> Option<PathBuf> {
     let custom = config.custom_mods_folder.trim();
     if !custom.is_empty() {
         let p = PathBuf::from(custom);
@@ -423,29 +466,47 @@ fn resolve_mods_folder(config: &Gta6Config, create_if_missing: bool) -> Option<P
         }
     }
 
-    if let Some(local) = local_app_data_root() {
-        let victory_mods = local.join("victory").join("mods");
-        if victory_mods.is_dir() {
-            return Some(victory_mods);
+    let local = local_app_data_root();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    match config.selected_runner_id.as_str() {
+        "vodka" => {
+            if let Some(vh) = vodka_home_dir(app, config) {
+                candidates.push(vh.join("mods"));
+            }
+            if let Some(ref l) = local {
+                candidates.push(l.join("larp").join("mods"));
+                candidates.push(l.join("victory").join("mods"));
+            }
+        }
+        "darner" => {
+            if let Some(ref l) = local {
+                candidates.push(l.join("darner").join("mods"));
+                candidates.push(l.join("victory").join("mods"));
+            }
+        }
+        _ => {
+            if let Some(ref l) = local {
+                candidates.push(l.join("victory").join("mods"));
+                candidates.push(l.join("larp").join("mods"));
+            }
         }
     }
 
     let game_folder = config.game_folder.trim();
     if !game_folder.is_empty() {
-        let gf_mods = PathBuf::from(game_folder).join("mods");
-        if gf_mods.is_dir() {
-            return Some(gf_mods);
-        }
-        if create_if_missing && fs::create_dir_all(&gf_mods).is_ok() {
-            return Some(gf_mods);
+        candidates.push(PathBuf::from(game_folder).join("mods"));
+    }
+
+    for c in &candidates {
+        if c.is_dir() {
+            return Some(c.clone());
         }
     }
 
     if create_if_missing {
-        if let Some(local) = local_app_data_root() {
-            let fallback = local.join("victory").join("mods");
-            if fs::create_dir_all(&fallback).is_ok() {
-                return Some(fallback);
+        if let Some(first) = candidates.into_iter().next() {
+            if fs::create_dir_all(&first).is_ok() {
+                return Some(first);
             }
         }
     }
@@ -539,7 +600,11 @@ fn safe_relative_zip_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
-fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<usize, String> {
+fn extract_zip_bytes(
+    bytes: &[u8],
+    dest_dir: &Path,
+    strip_top_dir: Option<&str>,
+) -> Result<usize, String> {
     fs::create_dir_all(dest_dir).map_err(|e| format!("Failed creating target folder: {e}"))?;
     let reader = std::io::Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
@@ -550,9 +615,25 @@ fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<usize, String> {
         let Ok(entry_name) = file.name().map(|s| s.into_owned()) else {
             continue;
         };
-        let Some(rel_path) = safe_relative_zip_path(&entry_name) else {
+        let Some(mut rel_path) = safe_relative_zip_path(&entry_name) else {
             continue;
         };
+        if let Some(prefix) = strip_top_dir {
+            if let Ok(stripped) = rel_path.strip_prefix(prefix) {
+                rel_path = stripped.to_path_buf();
+            } else {
+                let first = rel_path.components().next().and_then(|c| match c {
+                    Component::Normal(s) => s.to_str(),
+                    _ => None,
+                });
+                if first.is_some_and(|s| s.eq_ignore_ascii_case(prefix)) {
+                    rel_path = rel_path.components().skip(1).collect();
+                }
+            }
+            if rel_path.as_os_str().is_empty() {
+                continue;
+            }
+        }
         let out_path = dest_dir.join(rel_path);
         if file.is_dir() {
             fs::create_dir_all(&out_path).map_err(|e| format!("Failed creating folder: {e}"))?;
@@ -571,19 +652,23 @@ fn extract_zip_bytes(bytes: &[u8], dest_dir: &Path) -> Result<usize, String> {
     Ok(count)
 }
 
-fn mod_dirs_for_config(config: &Gta6Config) -> Vec<PathBuf> {
+fn mod_dirs_for_config(app: &AppHandle, config: &Gta6Config) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut push_unique = |p: PathBuf| {
         if !dirs.iter().any(|existing: &PathBuf| existing.eq(&p)) {
             dirs.push(p);
         }
     };
-    if let Some(p) = resolve_mods_folder(config, false) {
+    if let Some(p) = resolve_mods_folder(app, config, false) {
         push_unique(p);
+    }
+    if let Some(vh) = vodka_home_dir(app, config) {
+        push_unique(vh.join("mods"));
     }
     if let Some(local) = local_app_data_root() {
         push_unique(local.join("victory").join("mods"));
         push_unique(local.join("larp").join("mods"));
+        push_unique(local.join("darner").join("mods"));
     }
     let game_folder = config.game_folder.trim();
     if !game_folder.is_empty() {
@@ -592,8 +677,8 @@ fn mod_dirs_for_config(config: &Gta6Config) -> Vec<PathBuf> {
     dirs
 }
 
-fn temporarily_disable_mods_folders(config: &Gta6Config) {
-    for mods_dir in mod_dirs_for_config(config) {
+fn temporarily_disable_mods_folders(app: &AppHandle, config: &Gta6Config) {
+    for mods_dir in mod_dirs_for_config(app, config) {
         let disabled = mods_dir.with_file_name("mods.disabled_by_deadstream");
         if mods_dir.is_dir() && !disabled.exists() {
             let _ = fs::rename(&mods_dir, &disabled);
@@ -601,8 +686,8 @@ fn temporarily_disable_mods_folders(config: &Gta6Config) {
     }
 }
 
-fn restore_disabled_mods_folders(config: &Gta6Config) {
-    for mods_dir in mod_dirs_for_config(config) {
+fn restore_disabled_mods_folders(app: &AppHandle, config: &Gta6Config) {
+    for mods_dir in mod_dirs_for_config(app, config) {
         let disabled = mods_dir.with_file_name("mods.disabled_by_deadstream");
         if disabled.is_dir() && !mods_dir.exists() {
             let _ = fs::rename(&disabled, &mods_dir);
@@ -643,7 +728,7 @@ fn build_state_with_interrupted(
     let config = load_config(app);
     let is_running = check_is_running();
     if !is_running {
-        restore_disabled_mods_folders(&config);
+        restore_disabled_mods_folders(app, &config);
     }
     let runners = build_runner_list(app, &config);
     let game_exe_valid = !config.game_exe.trim().is_empty() && Path::new(config.game_exe.trim()).is_file();
@@ -651,8 +736,8 @@ fn build_state_with_interrupted(
         .iter()
         .any(|r| r.id == config.selected_runner_id && r.is_installed);
     let is_setup_complete = game_exe_valid && active_runner_ready;
-    let saves_folder = resolve_saves_folder(&config, false);
-    let mods_folder = resolve_mods_folder(&config, false);
+    let saves_folder = resolve_saves_folder(app, &config, false);
+    let mods_folder = resolve_mods_folder(app, &config, false);
 
     Gta6State {
         save_files: list_folder_entries(saves_folder.as_deref()),
@@ -1237,11 +1322,11 @@ pub async fn gta6_launch_game(app: AppHandle) -> Result<Gta6State, String> {
         }
         cmd.args(&args);
 
-        restore_disabled_mods_folders(&config);
+        restore_disabled_mods_folders(&app, &config);
         cmd.env("LARP_NO_MODS", if config.disable_mods { "1" } else { "0" });
         cmd.env("VICTORY_NO_MODS", if config.disable_mods { "1" } else { "0" });
         if config.disable_mods {
-            temporarily_disable_mods_folders(&config);
+            temporarily_disable_mods_folders(&app, &config);
         }
 
         if config.selected_runner_id == "vodka" {
@@ -1322,7 +1407,7 @@ pub async fn gta6_stop_game(app: AppHandle) -> Result<Gta6State, String> {
                 emit_log(&app, "info", "Runner process stopped.");
             }
         }
-        restore_disabled_mods_folders(&load_config(&app));
+        restore_disabled_mods_folders(&app, &load_config(&app));
         Ok(build_state(&app))
     })
     .await
@@ -1376,9 +1461,9 @@ pub async fn gta6_install_community_save(
 
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config(&app);
-        let saves_dir = resolve_saves_folder(&config, true)
+        let saves_dir = resolve_saves_folder(&app, &config, true)
             .ok_or_else(|| "Could not determine GTA VI saves folder.".to_owned())?;
-        let extracted = extract_zip_bytes(&bytes, &saves_dir)?;
+        let extracted = extract_zip_bytes(&bytes, &saves_dir, Some("saves"))?;
         emit_log(
             &app,
             "info",
@@ -1406,7 +1491,7 @@ pub async fn gta6_import_local_save(app: AppHandle) -> Result<Gta6State, String>
 
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config(&app);
-        let saves_dir = resolve_saves_folder(&config, true)
+        let saves_dir = resolve_saves_folder(&app, &config, true)
             .ok_or_else(|| "Could not determine GTA VI saves folder.".to_owned())?;
 
         if file_path
@@ -1414,7 +1499,7 @@ pub async fn gta6_import_local_save(app: AppHandle) -> Result<Gta6State, String>
             .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         {
             let bytes = fs::read(&file_path).map_err(|e| format!("Failed reading ZIP: {e}"))?;
-            let count = extract_zip_bytes(&bytes, &saves_dir)?;
+            let count = extract_zip_bytes(&bytes, &saves_dir, Some("saves"))?;
             emit_log(&app, "info", format!("Imported {count} save file(s) from {}", file_path.display()));
         } else if let Some(name) = file_path.file_name() {
             let dest = saves_dir.join(name);
@@ -1444,7 +1529,7 @@ pub async fn gta6_import_mod(app: AppHandle) -> Result<Gta6State, String> {
 
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config(&app);
-        let mods_dir = resolve_mods_folder(&config, true)
+        let mods_dir = resolve_mods_folder(&app, &config, true)
             .ok_or_else(|| "Could not determine GTA VI mods folder.".to_owned())?;
 
         if file_path
@@ -1452,7 +1537,7 @@ pub async fn gta6_import_mod(app: AppHandle) -> Result<Gta6State, String> {
             .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         {
             let bytes = fs::read(&file_path).map_err(|e| format!("Failed reading mod ZIP: {e}"))?;
-            let count = extract_zip_bytes(&bytes, &mods_dir)?;
+            let count = extract_zip_bytes(&bytes, &mods_dir, Some("mods"))?;
             emit_log(&app, "info", format!("Extracted {count} mod file(s) into {}", mods_dir.display()));
         } else if let Some(name) = file_path.file_name() {
             let dest = mods_dir.join(name);
@@ -1469,7 +1554,7 @@ pub async fn gta6_import_mod(app: AppHandle) -> Result<Gta6State, String> {
 pub async fn gta6_delete_mod(app: AppHandle, path: String) -> Result<Gta6State, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config(&app);
-        let mods_dir = resolve_mods_folder(&config, false)
+        let mods_dir = resolve_mods_folder(&app, &config, false)
             .ok_or_else(|| "Mods folder does not exist.".to_owned())?;
         let target = PathBuf::from(&path);
         let canon_mods = fs::canonicalize(&mods_dir).map_err(|e| format!("Invalid mods folder: {e}"))?;
@@ -1493,8 +1578,8 @@ pub async fn gta6_open_folder(app: AppHandle, kind: String) -> Result<(), String
     tauri::async_runtime::spawn_blocking(move || {
         let config = load_config(&app);
         let target = match kind.as_str() {
-            "saves" => resolve_saves_folder(&config, true),
-            "mods" => resolve_mods_folder(&config, true),
+            "saves" => resolve_saves_folder(&app, &config, true),
+            "mods" => resolve_mods_folder(&app, &config, true),
             "game" => {
                 let p = PathBuf::from(config.game_folder.trim());
                 p.is_dir().then_some(p)
