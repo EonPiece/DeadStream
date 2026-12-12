@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Download, Home, Search, Library, Gamepad2 } from 'lucide-react';
+import { Download, Home, Search, Library } from 'lucide-react';
+import gta6LogoSvg from '../../assets/gta6-logo.svg';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../../fluidHover.jsx';
 import { typeClass } from '../ui/Button';
 
@@ -85,7 +86,13 @@ export const SidebarNavigation = ({ activeTab, setActiveTab, sidebarCollapsed, s
         className={`-mx-1 relative z-10 flex w-[calc(100%+8px)] items-center rounded-lg transition-colors group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${sidebarCollapsed ? 'justify-center py-3' : 'gap-3 px-3 py-2.5'} ${activeTab === 'gta6' ? 'text-white' : 'text-gray-300 hover:text-white'}`}
       >
         {activeTab === 'gta6' && !suppressActiveHighlight && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 inset-y-[3px] z-0 rounded-lg bg-white/10" />}
-        <Gamepad2 className={`relative z-10 w-[18px] h-[18px] transition-colors flex-shrink-0 ${activeTab === 'gta6' ? 'text-white' : 'text-gray-400 group-hover:text-white'}`} />
+        <img
+          src={gta6LogoSvg}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className={`relative z-10 w-[18px] h-[18px] object-contain grayscale transition-opacity flex-shrink-0 ${activeTab === 'gta6' ? 'opacity-100 brightness-110' : 'opacity-70 group-hover:opacity-100'}`}
+        />
         {!sidebarCollapsed && <span className={`${typeClass("caption")} relative z-10 animate-in fade-in duration-150 whitespace-nowrap`}>GTA VI</span>}
       </button>
     </div>
