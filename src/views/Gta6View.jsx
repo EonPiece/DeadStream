@@ -701,7 +701,7 @@ export function Gta6View({ isActive = false }) {
                   )}
                 </div>
 
-                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
+                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236] overflow-hidden">
                   {/* Row 1: Game Folder */}
                   <div className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -822,7 +822,7 @@ export function Gta6View({ isActive = false }) {
 
                 {renderRunnerProgress()}
 
-                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236]">
+                <div className="rounded-xl bg-[#222324] border border-[#323236] divide-y divide-[#323236] overflow-hidden">
                   {(state?.runners || []).map((runner) => {
                     const isSelected = state?.config?.selectedRunnerId === runner.id;
                     const isBuilding = busyAction === `build:${runner.id}`;
