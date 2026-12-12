@@ -193,20 +193,20 @@ const BUILTIN_RUNNERS: &[BuiltinRunnerSpec] = &[
     BuiltinRunnerSpec {
         id: "larpcity",
         name: "Larpcity (CNF)",
-        git_url: "",
+        git_url: "https://github.com/larpcity/larp.git",
         branch: "",
-        rel_exe: "bin\\larp.exe",
+        rel_exe: "target\\release\\larp.exe",
         launch_args: "run \"{gameExe}\" --execute",
-        notes: "Link your local Larpcity / CNF runner executable.",
+        notes: "LarpCity (CNF / LARP) upstream compatibility runner.",
     },
     BuiltinRunnerSpec {
         id: "darner",
         name: "Darner",
         git_url: "https://git.gtahub.st/TrustNo1/Darner.git",
         branch: "",
-        rel_exe: "darner.exe",
+        rel_exe: "target\\release\\darner.exe",
         launch_args: "run \"{gameExe}\" --execute",
-        notes: "Classic NVIDIA GDK runner (link executable or clone repo).",
+        notes: "Classic NVIDIA GDK runner (link executable or install from repo).",
     },
 ];
 
@@ -333,7 +333,7 @@ fn build_runner_list(app: &AppHandle, config: &Gta6Config) -> Vec<Gta6RunnerInfo
                 is_custom: false,
                 is_installed: exe.is_some(),
                 exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
-                can_build_from_source: !spec.git_url.is_empty() && spec.id != "darner",
+                can_build_from_source: !spec.git_url.is_empty(),
             }
         })
         .collect();
@@ -1571,6 +1571,146 @@ pub async fn gta6_delete_mod(app: AppHandle, path: String) -> Result<Gta6State, 
     })
     .await
     .map_err(|e| format!("Delete mod failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn gta6_install_builtin_mod(app: AppHandle, mod_id: String) -> Result<Gta6State, String> {
+    #[derive(Deserialize)]
+    struct ReleaseAsset {
+        name: String,
+        browser_download_url: String,
+    }
+    #[derive(Deserialize)]
+    struct ReleasePayload {
+        #[serde(default)]
+        tag_name: String,
+        #[serde(default)]
+        assets: Vec<ReleaseAsset>,
+    }
+
+    let client = crate::installer::shared_http_client();
+    let (api_url, target_file, is_zip_mfg) = match mod_id.as_str() {
+        "worldsmith" => (
+            "https://git.gtahub.st/api/v1/repos/WorldSmith/WorldSmithTrainerVI/releases/latest",
+            "worldsmith.dll",
+            false,
+        ),
+        "mfg-unlocker" => (
+            "https://api.github.com/repos/dashdogy/MFG-Unlocker/releases/latest",
+            "MFGUnlocker.dll",
+            true,
+        ),
+        _ => return Err("Unknown built-in mod.".to_owned()),
+    };
+
+    let resp = client
+        .get(api_url)
+        .header("User-Agent", "DeadStream")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format!("Failed checking {target_file} release: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Failed checking {target_file} release: HTTP {}",
+            resp.status()
+        ));
+    }
+    let release: ReleasePayload = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed parsing {target_file} release: {e}"))?;
+
+    let asset = if is_zip_mfg {
+        release.assets.into_iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.starts_with("mfgunlocker") && lower.ends_with(".zip")
+        })
+    } else {
+        release
+            .assets
+            .into_iter()
+            .find(|a| a.name.eq_ignore_ascii_case("worldsmith.dll"))
+    }
+    .ok_or_else(|| format!("Latest release did not include {target_file}."))?;
+
+    let dl = client
+        .get(&asset.browser_download_url)
+        .header("User-Agent", "DeadStream")
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading {target_file}: {e}"))?;
+    if !dl.status().is_success() {
+        return Err(format!(
+            "Failed downloading {target_file}: HTTP {}",
+            dl.status()
+        ));
+    }
+    let bytes = dl
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading {target_file} download: {e}"))?;
+
+    let tag = release.tag_name;
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = load_config(&app);
+        let mods_dir = resolve_mods_folder(&app, &config, true)
+            .ok_or_else(|| "Could not determine GTA VI mods folder.".to_owned())?;
+        fs::create_dir_all(&mods_dir)
+            .map_err(|e| format!("Failed creating mods folder: {e}"))?;
+
+        let dest = mods_dir.join(target_file);
+        if is_zip_mfg {
+            let reader = std::io::Cursor::new(&bytes);
+            let mut archive = zip::ZipArchive::new(reader)
+                .map_err(|e| format!("Invalid MFGUnlocker archive: {e}"))?;
+            let mut extracted = false;
+            for i in 0..archive.len() {
+                let mut file = archive
+                    .by_index(i)
+                    .map_err(|e| format!("Failed reading archive entry: {e}"))?;
+                if file.is_dir() {
+                    continue;
+                }
+                let Ok(entry_name) = file.name() else {
+                    continue;
+                };
+                if entry_name
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("MFGUnlocker.dll"))
+                {
+                    let mut buf = Vec::new();
+                    file.read_to_end(&mut buf)
+                        .map_err(|e| format!("Failed reading MFGUnlocker.dll: {e}"))?;
+                    fs::write(&dest, buf)
+                        .map_err(|e| format!("Failed writing MFGUnlocker.dll: {e}"))?;
+                    extracted = true;
+                    break;
+                }
+            }
+            if !extracted {
+                return Err("MFGUnlocker.dll was not found inside the release archive.".to_owned());
+            }
+        } else {
+            fs::write(&dest, &bytes)
+                .map_err(|e| format!("Failed writing {target_file}: {e}"))?;
+        }
+
+        emit_log(
+            &app,
+            "info",
+            format!(
+                "Installed {target_file}{} into {}",
+                if tag.is_empty() { String::new() } else { format!(" ({tag})") },
+                mods_dir.display()
+            ),
+        );
+        Ok(build_state(&app))
+    })
+    .await
+    .map_err(|e| format!("Mod install failed: {e}"))?
 }
 
 #[tauri::command]

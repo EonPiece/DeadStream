@@ -485,6 +485,20 @@ export function Gta6View({ isActive = false }) {
     }
   };
 
+  const handleInstallBuiltinMod = async (modId) => {
+    if (!window.__TAURI_INTERNALS__) return;
+    setBusyAction(`mod:${modId}`);
+    setErrorMsg('');
+    try {
+      const next = await invoke('gta6_install_builtin_mod', { modId });
+      setState(next);
+    } catch (err) {
+      setErrorMsg(String(err?.message || err || 'Failed installing mod.'));
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleOpenFolder = async (kind) => {
     if (!window.__TAURI_INTERNALS__) return;
     try {
@@ -1143,6 +1157,70 @@ export function Gta6View({ isActive = false }) {
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs text-zinc-400">
+                    Featured Mods (Americas Launcher)
+                  </div>
+                  <div className="space-y-1.5">
+                    {[
+                      {
+                        id: 'worldsmith',
+                        name: 'World Smith Trainer VI',
+                        fileName: 'worldsmith.dll',
+                        desc: 'In-game trainer & mod menu (press F8).',
+                      },
+                      {
+                        id: 'mfg-unlocker',
+                        name: 'MFG Unlocker for Nvidia',
+                        fileName: 'MFGUnlocker.dll',
+                        desc: 'Multi Frame Generation unlocker (NVIDIA only).',
+                      },
+                    ].map((mod) => {
+                      const isInstalled = (state?.modFiles || []).some(
+                        (f) => f.name?.toLowerCase() === mod.fileName.toLowerCase()
+                      );
+                      const isInstalling = busyAction === `mod:${mod.id}`;
+                      return (
+                        <div
+                          key={mod.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#323236] bg-[#1c1c1d] px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-xs font-medium text-zinc-200">
+                                {mod.name}
+                              </span>
+                              {isInstalled && (
+                                <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                                  Installed
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-[11px] text-zinc-500 mt-0.5">
+                              {mod.desc}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleInstallBuiltinMod(mod.id)}
+                            disabled={Boolean(busyAction)}
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-[#2a2a2d] hover:bg-[#353538] border border-[#3b3b40] px-2.5 text-[11px] font-medium text-zinc-100 disabled:opacity-50"
+                          >
+                            {isInstalling ? (
+                              <LoaderCircle className="w-3 h-3 animate-spin" />
+                            ) : isInstalled ? (
+                              <RefreshCw className="w-3 h-3" />
+                            ) : (
+                              <Download className="w-3 h-3" />
+                            )}
+                            <span>{isInstalled ? 'Update' : 'Install'}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 

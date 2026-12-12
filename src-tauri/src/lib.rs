@@ -3193,6 +3193,7 @@ pub fn run() {
             gta6_runner::gta6_import_local_save,
             gta6_runner::gta6_import_mod,
             gta6_runner::gta6_delete_mod,
+            gta6_runner::gta6_install_builtin_mod,
             gta6_runner::gta6_open_folder,
             gta6_runner::gta6_get_vodka_runtime_status,
             gta6_runner::gta6_install_vodka_runtimes,
