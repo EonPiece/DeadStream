@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
+import { DialogShell } from '../components/modals/DialogShell';
 import gta6HeroImg from '../assets/gta6-hero.jpg';
 import gta6LogoSvg from '../assets/gta6-logo.svg';
 
@@ -1227,30 +1228,33 @@ export function Gta6View({ isActive = false }) {
       <OverlayScrollbar {...overlayScrollbar} />
 
       {/* 2-STEP SETUP WIZARD MODAL */}
-      {setupOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-[#222324] border border-[#353538] shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[#323236] px-6 py-4">
-              <div>
-                <h2 className="text-base font-medium text-white">Setup GTA VI</h2>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  {setupStep === 1
-                    ? 'Step 1 of 2 · Select your local game folder and executable'
-                    : setupStep === 2
-                    ? 'Step 2 of 2 · Choose or add a compatibility runner'
-                    : 'Setup complete'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSetupOpen(false)}
-                className="text-zinc-400 hover:text-zinc-200 p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <DialogShell
+        open={setupOpen}
+        onDismiss={() => setSetupOpen(false)}
+        labelledBy="gta6-setup-title"
+        className="w-full max-w-2xl rounded-xl border border-white/[0.08] bg-[#222324] shadow-2xl shadow-black/60 overflow-hidden"
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+          <div>
+            <h2 id="gta6-setup-title" className="text-base font-semibold text-white">Setup GTA VI</h2>
+            <p className="text-xs text-gray-400 mt-0.5">
+              {setupStep === 1
+                ? 'Step 1 of 2 · Select your local game folder and executable'
+                : setupStep === 2
+                ? 'Step 2 of 2 · Choose or add a compatibility runner'
+                : 'Setup complete'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSetupOpen(false)}
+            className="text-gray-400 hover:text-white p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
-            <div className="p-6 space-y-5">
+        <div className="p-6 space-y-5">
               {setupStep === 1 && (
                 <div className="space-y-4">
                   <div>
@@ -1440,24 +1444,23 @@ export function Gta6View({ isActive = false }) {
                   </div>
                 </div>
               )}
-            </div>
-          </div>
         </div>
-      )}
+      </DialogShell>
 
       {/* Custom Runner Minimal Modal */}
-      {customModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <form
-            onSubmit={handleAddCustomRunner}
-            className="w-full max-w-md rounded-2xl bg-[#222324] border border-[#353538] p-6 space-y-5 shadow-2xl"
-          >
+      <DialogShell
+        open={customModalOpen}
+        onDismiss={() => setCustomModalOpen(false)}
+        labelledBy="gta6-custom-runner-title"
+        className="w-full max-w-md rounded-xl border border-white/[0.08] bg-[#222324] p-6 shadow-2xl shadow-black/60"
+      >
+        <form onSubmit={handleAddCustomRunner} className="space-y-5">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-medium text-white">Add Custom Runner</h3>
+              <h3 id="gta6-custom-runner-title" className="text-base font-semibold text-white">Add Custom Runner</h3>
               <button
                 type="button"
                 onClick={() => setCustomModalOpen(false)}
-                className="text-zinc-400 hover:text-zinc-200"
+                className="text-gray-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1539,9 +1542,8 @@ export function Gta6View({ isActive = false }) {
                 Add Runner
               </button>
             </div>
-          </form>
-        </div>
-      )}
+        </form>
+      </DialogShell>
 
       {/* Minimal Toast Notification */}
       {toastMsg && (
