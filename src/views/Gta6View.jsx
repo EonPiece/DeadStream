@@ -1235,7 +1235,9 @@ export function Gta6View({ isActive = false }) {
         open={setupOpen}
         onDismiss={() => setSetupOpen(false)}
         labelledBy="gta6-setup-title"
-        className="w-full max-w-2xl rounded-xl border border-white/[0.08] bg-[#222324] shadow-2xl shadow-black/60 overflow-hidden"
+        className={`w-full ${
+          setupStep === 3 ? 'max-w-sm' : 'max-w-2xl'
+        } rounded-xl border border-white/[0.08] bg-[#222324] shadow-2xl shadow-black/60 overflow-hidden`}
       >
         {setupStep !== 3 ? (
           <div className="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
@@ -1434,9 +1436,10 @@ export function Gta6View({ isActive = false }) {
 
               {setupStep === 3 && (
                 <div className="pb-4 pt-1 text-center space-y-5">
-                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-                    <CheckCircle2 className="w-9 h-9" />
-                  </div>
+                  <CheckCircle2
+                    className="mx-auto w-12 h-12 text-emerald-400"
+                    strokeWidth={1.75}
+                  />
                   <div className="space-y-1.5">
                     <h3 className="text-lg font-semibold text-white">GTA 6 Setup successful!</h3>
                     <p className="text-xs text-zinc-400">

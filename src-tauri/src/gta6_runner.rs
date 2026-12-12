@@ -1111,18 +1111,14 @@ pub async fn gta6_setup_runner_from_repo(
                         );
                         let dest_dir = src_dir.join("target").join("release");
                         let _ = fs::create_dir_all(&dest_dir);
-                        let mut ps = Command::new("powershell.exe");
-                        ps.current_dir(&src_dir).args([
-                            "-NoProfile",
-                            "-ExecutionPolicy",
-                            "Bypass",
-                            "-File",
-                            "./scripts/get-runtimes.ps1",
-                            "-Destination",
-                            &dest_dir.to_string_lossy(),
-                            "-Components",
-                            "D3D12,DLSS,DLSSRR,DLSSINT8,Streamline,MFG,FSR,XeSS,SDL3",
-                        ]);
+                        let ps = build_get_runtimes_ps_command(
+                            &src_dir,
+                            &dest_dir,
+                            &[
+                                "D3D12", "DLSS", "DLSSRR", "DLSSINT8", "Streamline", "MFG", "FSR",
+                                "XeSS", "SDL3",
+                            ],
+                        );
                         let _ = run_logged_cmd_with_progress(
                             &app,
                             ps,
@@ -1543,6 +1539,26 @@ const VODKA_RUNTIME_COMPONENTS: &[(&str, &str, &str)] = &[
     ("XeSS", "Intel XeSS", "xess\\libxess.dll"),
 ];
 
+fn build_get_runtimes_ps_command(
+    src_dir: &Path,
+    dest_dir: &Path,
+    components: &[&str],
+) -> Command {
+    let dest_escaped = dest_dir.to_string_lossy().replace('\'', "''");
+    let comps_escaped = components
+        .iter()
+        .map(|c| format!("'{}'", c.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ps_cmd = format!(
+        "& './scripts/get-runtimes.ps1' -Destination '{dest_escaped}' -Components @({comps_escaped})"
+    );
+    let mut ps = Command::new("powershell.exe");
+    ps.current_dir(src_dir)
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd]);
+    ps
+}
+
 fn vodka_runtime_base_dir(app: &AppHandle, config: &Gta6Config) -> PathBuf {
     if let Some(exe) = resolve_runner_exe(app, config, "vodka") {
         if let Some(parent) = exe.parent() {
@@ -1613,23 +1629,16 @@ pub async fn gta6_install_vodka_runtimes(
         let out_dir = vodka_runtime_base_dir(&app, &config);
         fs::create_dir_all(&out_dir).map_err(|e| format!("Failed creating runtime target folder: {e}"))?;
 
-        let comp_arg = match components {
-            Some(list) if !list.is_empty() => list.join(","),
-            _ => "D3D12,DLSS,DLSSRR,DLSSINT8,Streamline,MFG,FSR,XeSS,SDL3".to_owned(),
+        let owned_list = components.unwrap_or_default();
+        let comp_refs: Vec<&str> = if owned_list.is_empty() {
+            vec![
+                "D3D12", "DLSS", "DLSSRR", "DLSSINT8", "Streamline", "MFG", "FSR", "XeSS", "SDL3",
+            ]
+        } else {
+            owned_list.iter().map(String::as_str).collect()
         };
 
-        let mut ps = Command::new("powershell.exe");
-        ps.current_dir(&src_dir).args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            "./scripts/get-runtimes.ps1",
-            "-Destination",
-            &out_dir.to_string_lossy(),
-            "-Components",
-            &comp_arg,
-        ]);
+        let ps = build_get_runtimes_ps_command(&src_dir, &out_dir, &comp_refs);
         run_logged_cmd(&app, ps, "scripts/get-runtimes.ps1")?;
 
         let default_release_dir = src_dir.join("target").join("release");
