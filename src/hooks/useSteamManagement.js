@@ -738,6 +738,15 @@ export function useSteamManagement({
 
         if (receipt && receipt.success) {
           setLibraryGameIds((current) => new Set(current).add(appId));
+          const resolvedTitle =
+            game?.title ||
+            game?.name ||
+            receipt?.gameTitle ||
+            `App ${appId}`;
+          invoke('auto_restore_game_save_on_install', {
+            appId: Number(appId),
+            title: String(resolvedTitle),
+          }).catch(() => {});
         }
         return receipt;
       } catch (err) {

@@ -2692,15 +2692,19 @@ pub async fn check_game_cloud_sync_before_launch(
     let root_dir = sync_root_dir(&app)?;
     let settings = load_sync_settings_from_root(&root_dir);
     let policy = get_game_policy_for_app(&root_dir, app_id);
+    if policy.sync_game && policy.sync_saves {
+        let _ = crate::backup_sync::apply_pending_game_save(app.clone(), app_id, title.clone()).await;
+    }
     let storage = load_all_storage_sync(&app)?;
     let (local_hash, local_file_count, local_total_bytes, local_updated_at) =
         local_game_save_summary(&app, app_id, &storage)?;
 
-    if !settings.auto_sync_saves
-        || !settings.sync_game_saves
-        || !policy.sync_game
-        || !policy.sync_saves
-        || !policy.pre_launch_check
+    let want_prelaunch_prompt =
+        settings.auto_sync_saves && settings.sync_game_saves && policy.sync_game && policy.sync_saves && policy.pre_launch_check;
+    let want_auto_restore_first_launch =
+        settings.sync_game_saves && policy.sync_game && policy.sync_saves && policy.auto_restore_on_install && local_hash.is_empty();
+
+    if (!want_prelaunch_prompt && !want_auto_restore_first_launch)
         || load_drive_tokens(&root_dir).is_none()
     {
         return Ok(LaunchSyncCheckResult {
@@ -2797,6 +2801,71 @@ pub async fn check_game_cloud_sync_before_launch(
     } else {
         "conflict"
     };
+
+    if policy.auto_restore_on_install && local_hash.is_empty() {
+        let _op_guard = sync_op_lock().lock().await;
+        if let Ok(apply_res) = download_and_apply_game_selective(
+            &app,
+            app_id,
+            &title,
+            None,
+            true,
+            policy.sync_goldberg_settings && settings.sync_goldberg_game_settings,
+        )
+        .await
+        {
+            if apply_res.applied_files > 0 && !apply_res.remaining_pending {
+                let _ = app.emit("cloud-sync-status", serde_json::json!({
+                    "appId": app_id,
+                    "uploaded": false,
+                    "autoRestored": true,
+                    "appliedFiles": apply_res.applied_files,
+                }));
+                let refreshed = load_all_storage_sync(&app)
+                    .ok()
+                    .and_then(|st| local_game_save_summary(&app, app_id, &st).ok());
+                let (h, cnt, bytes, upd) = refreshed.unwrap_or((
+                    remote_meta.files_hash.clone(),
+                    apply_res.applied_files,
+                    remote_meta.total_bytes,
+                    Some(now_unix_secs()),
+                ));
+                return Ok(LaunchSyncCheckResult {
+                    outcome: "proceed".to_string(),
+                    app_id,
+                    title,
+                    message: String::new(),
+                    local_hash: h,
+                    local_file_count: cnt,
+                    local_total_bytes: bytes,
+                    local_updated_at: upd,
+                    cloud_hash: remote_meta.files_hash,
+                    cloud_file_count: remote_meta.file_count,
+                    cloud_total_bytes: remote_meta.total_bytes,
+                    cloud_updated_at: Some(remote_meta.updated_at),
+                    cloud_device_name: remote_meta.device_name,
+                });
+            }
+        }
+    }
+
+    if !want_prelaunch_prompt {
+        return Ok(LaunchSyncCheckResult {
+            outcome: "proceed".to_string(),
+            app_id,
+            title,
+            message: String::new(),
+            local_hash,
+            local_file_count,
+            local_total_bytes,
+            local_updated_at,
+            cloud_hash: remote_meta.files_hash,
+            cloud_file_count: remote_meta.file_count,
+            cloud_total_bytes: remote_meta.total_bytes,
+            cloud_updated_at: Some(remote_meta.updated_at),
+            cloud_device_name: remote_meta.device_name,
+        });
+    }
 
     Ok(LaunchSyncCheckResult {
         outcome: outcome.to_string(),
@@ -2964,6 +3033,112 @@ pub async fn upload_game_to_drive(
 ) -> Result<CloudGameSyncResult, String> {
     let _op_guard = sync_op_lock().lock().await;
     upload_game_payload_internal(&app, app_id, &title, "manual-cloud", force.unwrap_or(true)).await
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRestoreInstallResult {
+    pub status: String,
+    pub applied_files: usize,
+    pub remaining_pending: bool,
+}
+
+#[tauri::command]
+pub async fn auto_restore_game_save_on_install(
+    app: AppHandle,
+    app_id: u32,
+    title: String,
+) -> Result<AutoRestoreInstallResult, String> {
+    if app_id == 0 {
+        return Ok(AutoRestoreInstallResult {
+            status: "skipped".to_string(),
+            applied_files: 0,
+            remaining_pending: false,
+        });
+    }
+
+    let _op_guard = sync_op_lock().lock().await;
+    let root_dir = sync_root_dir(&app)?;
+    let settings = load_sync_settings_from_root(&root_dir);
+    let policy = get_game_policy_for_app(&root_dir, app_id);
+
+    if !policy.sync_game
+        || !policy.sync_saves
+        || !policy.auto_restore_on_install
+        || !settings.sync_game_saves
+        || load_drive_tokens(&root_dir).is_none()
+    {
+        return Ok(AutoRestoreInstallResult {
+            status: "skipped".to_string(),
+            applied_files: 0,
+            remaining_pending: false,
+        });
+    }
+
+    let storage = load_all_storage_sync(&app)?;
+    let _ = crate::backup_sync::apply_pending_game_save(app.clone(), app_id, title.clone()).await;
+    let (local_hash, _, _, _) = local_game_save_summary(&app, app_id, &storage)?;
+
+    let mut tokens = ensure_valid_access_token(&root_dir).await?;
+    let remote_meta = run_authed_drive(&root_dir, &mut tokens, |tok| async move {
+        fetch_remote_game_meta(fast_client(), &tok, app_id).await
+    })
+    .await?;
+
+    let Some((_, rmeta)) = remote_meta else {
+        return Ok(AutoRestoreInstallResult {
+            status: "no_cloud_save".to_string(),
+            applied_files: 0,
+            remaining_pending: false,
+        });
+    };
+
+    if rmeta.files_hash.is_empty() {
+        return Ok(AutoRestoreInstallResult {
+            status: "no_cloud_save".to_string(),
+            applied_files: 0,
+            remaining_pending: false,
+        });
+    }
+
+    if !local_hash.is_empty() && local_hash == rmeta.files_hash {
+        return Ok(AutoRestoreInstallResult {
+            status: "up_to_date".to_string(),
+            applied_files: 0,
+            remaining_pending: false,
+        });
+    }
+
+    let apply_res = download_and_apply_game_selective(
+        &app,
+        app_id,
+        &title,
+        None,
+        true,
+        policy.sync_goldberg_settings && settings.sync_goldberg_game_settings,
+    )
+    .await?;
+
+    let _ = app.emit(
+        "cloud-sync-status",
+        serde_json::json!({
+            "appId": app_id,
+            "uploaded": false,
+            "autoRestored": true,
+            "appliedFiles": apply_res.applied_files,
+            "remainingPending": apply_res.remaining_pending,
+        }),
+    );
+
+    Ok(AutoRestoreInstallResult {
+        status: if apply_res.remaining_pending {
+            "staged_until_folder_ready".to_string()
+        } else {
+            "restored".to_string()
+        },
+        applied_files: apply_res.applied_files,
+        remaining_pending: apply_res.remaining_pending,
+    })
 }
 
 #[tauri::command]

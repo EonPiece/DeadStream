@@ -26,6 +26,7 @@ export function useGameRuntime({
   libraryCatalogGames,
   customSteamFolder,
   steamSnapshot,
+  steamScanStatus,
   setLastPlayedAt,
 }) {
   const [runningGameIds, setRunningGameIds] = useState(() => new Set());
@@ -55,6 +56,9 @@ export function useGameRuntime({
   const prevNumericRunningRef = useRef(new Set());
   const recentlyStoppedUntilRef = useRef(new Map());
   const exitSyncTimersRef = useRef(new Map());
+  const installedBaselineReadyRef = useRef(false);
+  const knownInstalledIdsRef = useRef(new Set());
+  const autoRestoreInFlightRef = useRef(new Set());
 
   const resolveGameTitle = useCallback((appId) => {
     const num = Number(appId);
@@ -689,6 +693,49 @@ export function useGameRuntime({
       clearInterval(interval);
     };
   }, []);
+
+  // Auto-restore latest cloud save when a game transitions from uninstalled -> installed
+  useEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return;
+    const scanSettled =
+      steamScanStatus === 'ready' ||
+      steamScanStatus === 'not-found' ||
+      steamScanStatus === 'error';
+    if (!scanSettled) return;
+
+    const currentNumericIds = new Set();
+    for (const id of allInstalledGameIds || []) {
+      const n = Number(id);
+      if (isValidGameId(n)) currentNumericIds.add(n);
+    }
+
+    if (!installedBaselineReadyRef.current) {
+      knownInstalledIdsRef.current = currentNumericIds;
+      installedBaselineReadyRef.current = true;
+      return;
+    }
+
+    const newlyInstalled = [];
+    for (const n of currentNumericIds) {
+      if (!knownInstalledIdsRef.current.has(n)) {
+        newlyInstalled.push(n);
+      }
+    }
+    knownInstalledIdsRef.current = currentNumericIds;
+
+    for (const appId of newlyInstalled) {
+      if (autoRestoreInFlightRef.current.has(appId)) continue;
+      autoRestoreInFlightRef.current.add(appId);
+      invoke('auto_restore_game_save_on_install', {
+        appId,
+        title: resolveGameTitle(appId),
+      })
+        .catch(() => {})
+        .finally(() => {
+          autoRestoreInFlightRef.current.delete(appId);
+        });
+    }
+  }, [allInstalledGameIds, steamScanStatus, resolveGameTitle]);
 
   return {
     runningGameIds,

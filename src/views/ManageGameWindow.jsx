@@ -148,6 +148,7 @@ export const ManageGameWindow = ({ game }) => {
     syncGoldbergSettings: true,
     preLaunchCheck: true,
     postExitUpload: true,
+    autoRestoreOnInstall: false,
   });
 
   const refreshSaveStatus = useCallback(async () => {
@@ -2251,12 +2252,20 @@ export const ManageGameWindow = ({ game }) => {
                       />
                       <SyncBranchNode
                         level={2}
-                        last
                         title="Auto-upload on game exit"
                         description="Snapshot and upload modified saves automatically when the game closes."
                         checked={gamePolicy.postExitUpload}
                         disabled={!gamePolicy.syncGame || !gamePolicy.syncSaves}
                         onChange={(postExitUpload) => updateGamePolicy({ postExitUpload })}
+                      />
+                      <SyncBranchNode
+                        level={2}
+                        last
+                        title="Auto-sync latest backup on install"
+                        description="Automatically pull your latest Google Drive save backup when this game is installed, creating missing save folders before first launch."
+                        checked={Boolean(gamePolicy.autoRestoreOnInstall)}
+                        disabled={!gamePolicy.syncGame || !gamePolicy.syncSaves}
+                        onChange={(autoRestoreOnInstall) => updateGamePolicy({ autoRestoreOnInstall })}
                       />
                     </SyncBranchNode>
 

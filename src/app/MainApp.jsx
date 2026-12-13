@@ -207,6 +207,7 @@ export default function MainApp() {
     libraryCatalogGames,
     customSteamFolder,
     steamSnapshot,
+    steamScanStatus,
     setLastPlayedAt,
   });
 

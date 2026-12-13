@@ -154,6 +154,8 @@ pub struct GameSyncPolicy {
     pub pre_launch_check: bool,
     #[serde(default = "default_true")]
     pub post_exit_upload: bool,
+    #[serde(default)]
+    pub auto_restore_on_install: bool,
 }
 
 impl Default for GameSyncPolicy {
@@ -164,6 +166,7 @@ impl Default for GameSyncPolicy {
             sync_goldberg_settings: true,
             pre_launch_check: true,
             post_exit_upload: true,
+            auto_restore_on_install: false,
         }
     }
 }
@@ -947,25 +950,29 @@ fn resolve_token_root_or_path(
         "@STEAM_USERDATA@" => {
             let steam_root = steam_root_from_storage(storage)?;
             let userdata = steam_root.join("userdata");
-            if !userdata.is_dir() {
+            let accounts = if userdata.is_dir() {
+                collect_userdata_accounts(&userdata)
+            } else {
+                Vec::new()
+            };
+            let active_acct_id = crate::active_steam_account_id(&steam_root);
+            let active_acct_dir = active_acct_id.map(|id| userdata.join(id.to_string()));
+            if !userdata.is_dir() && active_acct_dir.is_none() {
                 return None;
             }
             let tail_str = safe_tail.to_string_lossy().replace('\\', "/");
             let mut segs = tail_str.splitn(2, '/');
             let first_seg = segs.next().unwrap_or("");
             let rest_after_first = segs.next().unwrap_or("");
-            let accounts = collect_userdata_accounts(&userdata);
-            let active_acct_dir = crate::active_steam_account_id(&steam_root)
-                .map(|id| userdata.join(id.to_string()))
-                .filter(|p| p.is_dir());
 
             let pick_account_dir = || {
                 accounts
                     .iter()
                     .find(|a| a.join(app_id.to_string()).is_dir())
                     .cloned()
-                    .or_else(|| active_acct_dir.clone())
+                    .or_else(|| active_acct_dir.as_ref().filter(|p| p.is_dir()).cloned())
                     .or_else(|| accounts.first().cloned())
+                    .or_else(|| active_acct_dir.clone())
             };
 
             if first_seg == app_id.to_string() {
@@ -987,14 +994,19 @@ fn resolve_token_root_or_path(
         "@CUSTOM@" => {
             let custom_key = format!("deadstream:save-path:{app_id}");
             if let Some(p) = storage.get(&custom_key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                if !p.starts_with('@') {
+                if p.starts_with('@') {
+                    if let Some(resolved_base) = resolve_token_root_or_path(p, app_id, storage, manifest) {
+                        return Some(resolved_base.join(safe_tail));
+                    }
+                } else {
                     return Some(PathBuf::from(p).join(safe_tail));
                 }
             }
             if let Some(m) = manifest {
                 if let Some(rec) = m.roots.iter().find(|r| r.token == "@CUSTOM@") {
                     let p = PathBuf::from(&rec.original_path);
-                    if p.exists() || p.parent().map(|par| par.exists()).unwrap_or(false) {
+                    let has_existing_ancestor = p.exists() || p.ancestors().skip(1).any(|a| a.exists());
+                    if has_existing_ancestor {
                         return Some(p.join(safe_tail));
                     }
                 }
@@ -3292,12 +3304,18 @@ mod tests {
             sync_goldberg_settings: false,
             pre_launch_check: false,
             post_exit_upload: true,
+            auto_restore_on_install: true,
         };
         save_game_policy_for_app(&base, 4115450, custom_policy.clone()).unwrap();
         let read_back = get_game_policy_for_app(&base, 4115450);
         assert_eq!(read_back.sync_game, true);
         assert_eq!(read_back.sync_goldberg_settings, false);
         assert_eq!(read_back.pre_launch_check, false);
+        assert_eq!(read_back.auto_restore_on_install, true);
+        assert_eq!(GameSyncPolicy::default().auto_restore_on_install, false);
+        let legacy_policy: GameSyncPolicy =
+            serde_json::from_str(r#"{"syncGame":true,"syncSaves":true}"#).unwrap();
+        assert_eq!(legacy_policy.auto_restore_on_install, false);
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -3398,5 +3416,113 @@ mod tests {
         let sub = Path::new("d:/games/bodycam/Saved/SaveGames");
         assert_eq!(tokenize_custom_path(sub, Some(gdir)), "@GAMEROOT@/Saved/SaveGames");
         assert_eq!(tokenize_custom_path(gdir, Some(gdir)), "@GAMEROOT@");
+    }
+
+    #[test]
+    fn test_prelaunch_nested_folder_creation_for_gameroot_and_custom_after_reinstall() {
+        const TEST_APP_ID: u32 = 999_999_991;
+        let base = std::env::temp_dir().join(format!("ds_prelaunch_dirs_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        // 1. Original install with PBZ-style nested saves under @GAMEROOT@ + nested @CUSTOM@ dir
+        let old_game_dir = base.join("GameInstall");
+        let old_save_dir = old_game_dir
+            .join("ProjectPBZ")
+            .join("Saved")
+            .join("SaveGames")
+            .join("Steam")
+            .join("76561197960285355");
+        let realtime_dir = old_save_dir.join("1RealTime");
+        fs::create_dir_all(&realtime_dir).unwrap();
+        fs::write(old_save_dir.join("PBZSaveGame.sav"), b"main-save-v1").unwrap();
+        fs::write(realtime_dir.join("auto.sav"), b"auto-save-v1").unwrap();
+
+        let pending_dir = base.join("pending");
+        let mut storage = HashMap::new();
+        storage.insert(
+            format!("deadstream:save-path:{TEST_APP_ID}"),
+            old_save_dir.to_string_lossy().into_owned(),
+        );
+        storage.insert(
+            "deadstream:direct-games".to_string(),
+            serde_json::json!([{
+                "appId": TEST_APP_ID,
+                "installPath": old_game_dir.to_string_lossy().into_owned(),
+            }])
+            .to_string(),
+        );
+
+        let (infos, files, hash) =
+            scan_save_roots(&resolve_save_roots(TEST_APP_ID, &storage)).unwrap();
+        let snap_zip = base.join("cloud_latest.zip");
+        let device = DeviceIdentity {
+            device_id: "d1".to_string(),
+            device_name: "PC".to_string(),
+        };
+        write_save_payload_zip(&snap_zip, TEST_APP_ID, "PBZ", &device, &infos, &files, &hash).unwrap();
+
+        // 2. Simulate full uninstall: delete GameInstall completely
+        fs::remove_dir_all(&old_game_dir).unwrap();
+        assert!(!old_game_dir.exists());
+
+        // 3. Edge case A: auto-restore runs while GameInstall doesn't exist yet -> stages to pending
+        let (applied_before_dir, pending_before_dir) = extract_save_payload_zip(
+            &snap_zip,
+            TEST_APP_ID,
+            "PBZ",
+            "auto-install",
+            &storage,
+            &pending_dir,
+        )
+        .unwrap();
+        assert_eq!(applied_before_dir, 0);
+        assert!(pending_before_dir.is_some());
+
+        // 4. Edge case B: Game finishes reinstalling with EMPTY root folder (game hasn't launched yet,
+        //    so ProjectPBZ/Saved/SaveGames/Steam/... does NOT exist yet!)
+        fs::create_dir_all(&old_game_dir).unwrap();
+        assert!(!old_save_dir.exists());
+
+        let pending_zip = pending_dir.join(TEST_APP_ID.to_string()).join("latest.zip");
+        let (applied_after_install, pending_after_install) = extract_save_payload_zip_filtered(
+            &pending_zip,
+            TEST_APP_ID,
+            "PBZ",
+            "pending-relink",
+            &storage,
+            &pending_dir,
+            None,
+        )
+        .unwrap();
+        assert_eq!(applied_after_install, 2);
+        assert!(pending_after_install.is_none());
+        assert_eq!(fs::read(old_save_dir.join("PBZSaveGame.sav")).unwrap(), b"main-save-v1");
+        assert_eq!(fs::read(realtime_dir.join("auto.sav")).unwrap(), b"auto-save-v1");
+
+        // 5. Edge case C: Also verify multi-level deleted @CUSTOM@ fallback creates all missing dirs
+        let custom_nested = base.join("DeepCustom").join("ProfileA").join("Slot1");
+        let resolved_custom = resolve_token_root_or_path(
+            "@CUSTOM@/slot.dat",
+            TEST_APP_ID + 1,
+            &HashMap::new(),
+            Some(&SnapshotManifest {
+                app_id: TEST_APP_ID + 1,
+                title: "CustomGame".to_string(),
+                created_at: 1,
+                device_id: "d1".to_string(),
+                device_name: "PC".to_string(),
+                files_hash: "h".to_string(),
+                roots: vec![SnapshotRootRecord {
+                    token: "@CUSTOM@".to_string(),
+                    source_kind: "custom".to_string(),
+                    original_path: custom_nested.to_string_lossy().into_owned(),
+                    file_count: 1,
+                    total_bytes: 10,
+                }],
+            }),
+        );
+        assert_eq!(resolved_custom, Some(custom_nested.join("slot.dat")));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

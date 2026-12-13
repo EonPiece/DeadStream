@@ -3260,6 +3260,7 @@ pub fn run() {
             drive_sync::sync_game_on_exit,
             drive_sync::upload_game_to_drive,
             drive_sync::download_game_from_drive,
+            drive_sync::auto_restore_game_save_on_install,
             drive_sync::delete_game_cloud_snapshot,
             drive_sync::delete_game_cloud_data,
             drive_sync::get_game_cloud_state,
