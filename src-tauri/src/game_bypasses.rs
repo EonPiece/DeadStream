@@ -1056,6 +1056,15 @@ async fn download_file(
     if !status.is_success() {
         return Err(format!("server returned HTTP {status}"));
     }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if content_type.contains("text/html") {
+        return Err("the download link returned an HTML webpage instead of an archive file".to_owned());
+    }
     let expected_length = response.content_length();
 
     // Atomic download: write to .part file first
@@ -1073,6 +1082,7 @@ async fn download_file(
         .map_err(|error| format!("could not create the destination file: {error}"))?;
 
     let mut downloaded = 0u64;
+    let mut checked_header = false;
     let mut last_emit = std::time::Instant::now();
 
     emit_progress(
@@ -1093,6 +1103,14 @@ async fn download_file(
         .await
         .map_err(|error| format!("download stream failed: {}", error.without_url()))?
     {
+        if !checked_header && !chunk.is_empty() {
+            checked_header = true;
+            if looks_like_html_payload(&chunk) {
+                drop(output);
+                let _ = fs::remove_file(&part_path);
+                return Err("the download link returned an HTML webpage instead of an archive file".to_owned());
+            }
+        }
         downloaded = downloaded
             .checked_add(chunk.len() as u64)
             .ok_or_else(|| "download size exceeded the supported limit".to_owned())?;
@@ -1899,6 +1917,33 @@ pub fn is_online_fix_applied_sync(
     Ok(false)
 }
 
+fn normalize_online_fix_direct_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        if parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("pixeldrain.com") || h.eq_ignore_ascii_case("www.pixeldrain.com"))
+        {
+            if let Some(mut segs) = parsed.path_segments() {
+                if segs.next() == Some("u") {
+                    if let Some(id) = segs.next().filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())) {
+                        return format!("https://pixeldrain.com/api/file/{id}");
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_owned()
+}
+
+fn looks_like_html_payload(bytes: &[u8]) -> bool {
+    let sample_len = bytes.len().min(256);
+    let trimmed = String::from_utf8_lossy(&bytes[..sample_len])
+        .trim_start()
+        .to_ascii_lowercase();
+    trimmed.starts_with("<!doctype html") || trimmed.starts_with("<html")
+}
+
 fn sanitize_online_fix_archive_name(raw: Option<&str>, game_title: &str) -> Result<String, String> {
     let candidate = raw
         .map(str::trim)
@@ -1943,7 +1988,7 @@ pub async fn install_online_fix_impl(
         }));
     }
 
-    let download_url = fix_info.direct_url.unwrap();
+    let download_url = normalize_online_fix_direct_url(&fix_info.direct_url.unwrap());
     let file_name = sanitize_online_fix_archive_name(fix_info.raw_file_name.as_deref(), &game_title)?;
 
     let sf_dir = steam_folder;
@@ -3906,5 +3951,24 @@ Symbolic Link = evil_target\n\
         assert_eq!(parsed_lower.custom_game_exe_path.as_deref(), Some("/lolusethis/game.exe"));
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn test_normalize_online_fix_pixeldrain_url_and_html_guard() {
+        assert_eq!(
+            normalize_online_fix_direct_url("https://pixeldrain.com/u/6prKmGLE"),
+            "https://pixeldrain.com/api/file/6prKmGLE"
+        );
+        assert_eq!(
+            normalize_online_fix_direct_url("https://pixeldrain.com/api/file/6prKmGLE"),
+            "https://pixeldrain.com/api/file/6prKmGLE"
+        );
+        assert_eq!(
+            normalize_online_fix_direct_url("https://example.com/u/abc123"),
+            "https://example.com/u/abc123"
+        );
+        assert!(looks_like_html_payload(b"  <!DOCTYPE html><html>..."));
+        assert!(!looks_like_html_payload(b"PK\x03\x04..."));
+        assert!(!looks_like_html_payload(b"Rar!\x1a\x07\x01\x00"));
     }
 }
