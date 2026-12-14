@@ -20,6 +20,9 @@ import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
 );
+const LobbiesView = lazy(() =>
+  import('../views/LobbiesView').then((m) => ({ default: m.LobbiesView }))
+);
 const Gta6View = lazy(() =>
   import('../views/Gta6View').then((m) => ({ default: m.Gta6View }))
 );
@@ -419,6 +422,24 @@ export default function AppShell({
               <Suspense fallback={null}>
                 <DownloadsView
                   isActive={activeTab === 'downloads'}
+                />
+              </Suspense>
+            </div>
+          )}
+          {mountedTabs.has('lobbies') && (
+            <div className={activeTab === 'lobbies' ? 'absolute inset-0 z-10' : 'hidden'} aria-hidden={activeTab !== 'lobbies'} ref={bindInert(activeTab !== 'lobbies')}>
+              <Suspense fallback={null}>
+                <LobbiesView
+                  isActive={activeTab === 'lobbies'}
+                  installedGameIds={installedGameIds}
+                  libraryCatalogGames={libraryCatalogGames}
+                  directGamesMap={directGamesMap}
+                  customSteamFolder={customSteamFolder}
+                  steamSnapshot={steamSnapshot}
+                  runningGameIds={runningGameIds}
+                  gameActionIds={gameActionIds}
+                  onToggleRunning={toggleRunning}
+                  backendApiUrl={backendApiUrl}
                 />
               </Suspense>
             </div>

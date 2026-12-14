@@ -22,6 +22,7 @@ mod game_bypasses;
 mod game_runtime;
 mod gta6_runner;
 mod installer;
+mod lobbies;
 mod aria2_engine;
 mod single_instance;
 mod storage;
@@ -53,6 +54,9 @@ fn shutdown_app_services(app_handle: &AppHandle) {
     app_handle
         .state::<aria2_engine::Aria2Service>()
         .graceful_shutdown();
+    app_handle
+        .state::<lobbies::LobbyService>()
+        .shutdown_blocking();
     for (win_label, window) in app_handle.webview_windows() {
         if win_label != "main" {
             let _ = window.close();
@@ -3061,6 +3065,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(aria2_engine::Aria2Service::default())
         .manage(discord_rpc::DiscordRpcService::default())
+        .manage(lobbies::LobbyService::default())
         .setup(move |app| {
             let handle = app.handle();
             let _ = focus_handle_slot.set(handle.clone());
@@ -3269,6 +3274,30 @@ pub fn run() {
             drive_sync::restore_profile_from_drive,
             set_close_to_tray,
             quit_deadstream,
+            lobbies::lobbies_get_state,
+            lobbies::lobbies_list_public_lobbies,
+            lobbies::lobbies_scan_eligible_games,
+            lobbies::lobbies_apply_goldberg,
+            lobbies::lobbies_update_goldberg_prefs,
+            lobbies::lobbies_host_room,
+            lobbies::lobbies_join_room,
+            lobbies::lobbies_leave_room,
+            lobbies::lobbies_set_password,
+            lobbies::lobbies_set_locked,
+            lobbies::lobbies_set_visibility,
+            lobbies::lobbies_set_whitelist_only,
+            lobbies::lobbies_add_whitelist,
+            lobbies::lobbies_remove_whitelist,
+            lobbies::lobbies_kick_peer,
+            lobbies::lobbies_block_peer,
+            lobbies::lobbies_unblock_peer,
+            lobbies::lobbies_save_room,
+            lobbies::lobbies_set_room_saved,
+            lobbies::lobbies_remove_room,
+            lobbies::lobbies_update_identity_name,
+            lobbies::lobbies_update_settings,
+            lobbies::lobbies_download_wintun,
+            lobbies::lobbies_relaunch_as_admin,
         ])
         .build(tauri::generate_context!())
         .expect("error while running DeadStream");

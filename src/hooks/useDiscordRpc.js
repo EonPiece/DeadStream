@@ -76,6 +76,8 @@ const resolveBrowsingDetails = (activeTab, settings) => {
       return settings.searchText?.trim() || 'Searching Games';
     case 'library':
       return settings.libraryText?.trim() || 'Browsing Library';
+    case 'lobbies':
+      return 'Browsing Lobbies';
     case 'downloads':
       return settings.downloadsText?.trim() || 'Managing Downloads';
     case 'gta6':

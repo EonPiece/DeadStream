@@ -2242,7 +2242,7 @@ fn is_valid_pe_file(path: &Path) -> Option<bool> {
     inspect_pe_is_64bit(&buf[..n])
 }
 
-fn is_goldberg_dll_bytes(data: &[u8]) -> bool {
+pub(crate) fn is_goldberg_dll_bytes(data: &[u8]) -> bool {
     data.windows(b"custom_broadcasts.txt".len()).any(|w| w == b"custom_broadcasts.txt")
         || data.windows(b"Goldberg SteamEmu Saves".len()).any(|w| w == b"Goldberg SteamEmu Saves")
 }
@@ -2320,7 +2320,7 @@ fn should_skip_scan_dir(name_lower: &str) -> bool {
     )
 }
 
-fn collect_steam_api_dlls(root: &Path) -> Vec<(PathBuf, bool)> {
+pub(crate) fn collect_steam_api_dlls(root: &Path) -> Vec<(PathBuf, bool)> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, bool)>) {
         if depth > 6 {
             return;
@@ -2373,7 +2373,7 @@ fn detect_pe_is_64bit_in_dir(dir: &Path) -> Option<bool> {
     None
 }
 
-fn resolve_goldberg_root(
+pub(crate) fn resolve_goldberg_root(
     app_id: u32,
     steam_folder: Option<String>,
     custom_target_folder: Option<String>,
@@ -2887,7 +2887,7 @@ pub struct GoldbergGameSettings {
     pub offline: bool,
 }
 
-fn find_goldberg_settings_dirs(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn find_goldberg_settings_dirs(root: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![root.join("steam_settings")];
     if let Ok(raw_json) = fs::read_to_string(root.join(GOLDBERG_MARKER_JSON)) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_json) {
@@ -3051,7 +3051,7 @@ pub struct DrmCheckResult {
     pub is_goldberg_compatible: bool,
 }
 
-fn classify_drm_string(raw: &str, check_legal_strict: bool) -> Option<String> {
+pub(crate) fn classify_drm_string(raw: &str, check_legal_strict: bool) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -3101,7 +3101,7 @@ fn classify_drm_string(raw: &str, check_legal_strict: bool) -> Option<String> {
     None
 }
 
-fn check_local_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
+pub(crate) fn check_local_dir_for_drm(p: &Path, depth: usize) -> Option<String> {
     if depth > 4 {
         return None;
     }

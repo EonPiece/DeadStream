@@ -40,7 +40,7 @@ export const loadBooleanPreference = (key, fallback = false) => {
 export const loadStartupPage = () => {
   try {
     const stored = window.localStorage.getItem('deadstream:startup-page');
-    return ['home', 'search', 'library'].includes(stored) ? stored : 'home';
+    return ['home', 'search', 'library', 'lobbies'].includes(stored) ? stored : 'home';
   } catch {
     return 'home';
   }

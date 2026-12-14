@@ -230,6 +230,14 @@ export const useSteamArtwork = (games) => {
  const steamArtworkCandidates = (game, mode, artworkById = {}) => {
   const appId = Number(game?.appId);
   const entry = artworkById[appId];
+  if (mode === 'hero') {
+    return uniqueArtworkSources([
+      steamStaticAssetUrl(appId, 'library_hero.jpg'),
+      entry?.headerUrl,
+      steamStaticAssetUrl(appId, 'header.jpg'),
+      steamStaticAssetUrl(appId, 'library_header.jpg'),
+    ]);
+  }
   return uniqueArtworkSources(mode === 'header'
     ? [entry?.headerUrl, steamStaticAssetUrl(appId, 'header.jpg'), steamStaticAssetUrl(appId, 'library_header.jpg')]
     : [entry?.coverUrl, steamStaticAssetUrl(appId, 'library_600x900.jpg')]);
@@ -451,7 +459,7 @@ export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, classNa
   const [imageState, setImageState] = useState({ key: '', stage: 'steam' });
   const imageUrl = steamArtworkUrl(game, mode, artworkById);
   const headerUrl = steamArtworkUrl(game, 'header', artworkById);
-  const apiAssetType = mode === 'cover' ? 'capsule' : 'header';
+  const apiAssetType = mode === 'cover' ? 'capsule' : mode === 'hero' ? 'hero' : 'header';
   const apiUrl = resolveMediaUrl(mediaRouteFor(apiAssetType, game.appId), apiBaseUrl);
   const apiHeaderUrl = resolveMediaUrl(mediaRouteFor('header', game.appId), apiBaseUrl);
   const imageKey = `${game.appId}:${mode}:${imageUrl}:${apiUrl}`;
@@ -463,6 +471,7 @@ export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, classNa
     if (stage === 'steam') setStage('api');
     else if (mode === 'cover' && stage === 'api') setStage('steam-header');
     else if (mode === 'cover' && stage === 'steam-header') setStage('api-header');
+    else if (mode === 'hero' && stage === 'api') setStage('api-header');
     else setStage('unavailable');
   };
 
@@ -483,7 +492,7 @@ export const SteamArtworkImage = ({ game, mode, artworkById, apiBaseUrl, classNa
     );
   }
 
-  const src = stage === 'api' ? apiUrl : imageUrl;
+  const src = stage === 'api' ? apiUrl : stage === 'api-header' ? apiHeaderUrl : imageUrl;
   return <CachedArtworkImage key={`${stage}:${src}`} appId={game.appId} kind={mode} sourceUrl={src} cacheToDisk={cacheToDisk} onLoad={handleSteamArtworkLoad} onError={handleError} alt={alt} loading={loading} decoding={decoding} className={className} />;
 };
 
