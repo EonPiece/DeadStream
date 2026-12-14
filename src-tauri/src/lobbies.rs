@@ -1227,6 +1227,22 @@ fn normalize_backend_url(raw: Option<&str>) -> String {
     }
 }
 
+fn build_relay_ws_url(base_url: &str, lobby_id: &str, role: &str, auth_param: &str) -> String {
+    let clean = base_url.trim().trim_end_matches('/');
+    let ws_base = if let Some(rest) = clean.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = clean.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        format!("wss://{clean}")
+    };
+    if role == "host" {
+        format!("{ws_base}/api/lobbies/ws/{lobby_id}?role=host&token={auth_param}")
+    } else {
+        format!("{ws_base}/api/lobbies/ws/{lobby_id}?role=guest&peerId={auth_param}")
+    }
+}
+
 fn generate_host_token() -> String {
     let ephem = PeerIdentity::generate("tok");
     let mut h = Sha256::new();
@@ -1562,6 +1578,14 @@ pub async fn lobbies_host_room(
         candidate
     };
 
+    let host_token = generate_host_token();
+    let relay_ws_url = Some(build_relay_ws_url(
+        &base_url,
+        &resolved_lobby_id,
+        "host",
+        &host_token,
+    ));
+
     let cfg = HostConfig {
         lobby_id: resolved_lobby_id.clone(),
         name: clean_name.clone(),
@@ -1579,6 +1603,7 @@ pub async fn lobbies_host_room(
         subnet_prefix: [100, subnet_octet],
         enable_stun: guard.settings.stun_enabled,
         enable_upnp: guard.settings.upnp_enabled,
+        relay_ws_url,
     };
 
     let identity = guard.identity.clone();
@@ -1600,7 +1625,6 @@ pub async fn lobbies_host_room(
     let actual_port = handle.local_addr().port();
     let invite_ticket = handle.invite_ticket().await.ok();
     let lobby_info = handle.lobby_info().await.ok();
-    let host_token = generate_host_token();
 
     let dir_meta = Arc::new(std::sync::RwLock::new(DirectorySyncMeta {
         visibility: visibility_str(lobby_vis).into(),
@@ -1752,11 +1776,11 @@ pub async fn lobbies_join_room(
     if trimmed.is_empty() {
         return Err("Enter a Lobby ID or pb1: invite code.".into());
     }
+    let join_base_url = normalize_backend_url(backend_url.as_deref());
     let resolved_ticket_str = if trimmed.starts_with("pb1:") {
         trimmed.to_owned()
     } else {
-        let base = normalize_backend_url(backend_url.as_deref());
-        let item = lookup_directory_lobby(&base, trimmed).await?;
+        let item = lookup_directory_lobby(&join_base_url, trimmed).await?;
         if item.locked {
             return Err(format!("Lobby \"{}\" is locked by the host.", item.name));
         }
@@ -1821,10 +1845,17 @@ pub async fn lobbies_join_room(
         &guard.settings,
     );
 
+    let relay_ws_url = build_relay_ws_url(
+        &join_base_url,
+        &ticket.lobby_id,
+        "guest",
+        &guard.identity.peer_id.0,
+    );
     let cfg = GuestConfig::from_invite(
         ticket.clone(),
         password.filter(|p| !p.trim().is_empty()),
-    );
+    )
+    .with_relay_ws_url(relay_ws_url);
     let identity = guard.identity.clone();
     let handle = match GuestNode::connect(identity, cfg, tun).await {
         Ok(h) => h,
@@ -2738,6 +2769,7 @@ mod tests {
                 subnet_prefix: [100, 91],
                 enable_stun: false,
                 enable_upnp: false,
+                relay_ws_url: None,
             },
             htun,
         )
@@ -2807,6 +2839,7 @@ mod tests {
                 subnet_prefix: [100, 88],
                 enable_stun: false,
                 enable_upnp: false,
+                relay_ws_url: None,
             },
             tun_a,
         )
@@ -2832,6 +2865,7 @@ mod tests {
                 subnet_prefix: [100, 89],
                 enable_stun: false,
                 enable_upnp: false,
+                relay_ws_url: None,
             },
             tun_b,
         )
@@ -2922,6 +2956,7 @@ mod tests {
                 subnet_prefix: [100, 88],
                 enable_stun: false,
                 enable_upnp: false,
+                relay_ws_url: None,
             },
             htun,
         )
