@@ -2496,6 +2496,8 @@ fn sync_appdata_goldberg_settings(app_id: u32, settings: &GoldbergGameSettings) 
     let port = if settings.listen_port == 0 { 4788 } else { settings.listen_port };
 
     let _ = fs::write(global_settings.join("account_name.txt"), clean_nick);
+    let _ = fs::write(global_settings.join("user_steam_id.txt"), clean_id);
+    let _ = fs::write(global_settings.join("force_steamid.txt"), clean_id);
     let _ = fs::write(global_settings.join("language.txt"), clean_lang);
     let _ = fs::write(global_settings.join("listen_port.txt"), port.to_string());
 
@@ -2545,6 +2547,14 @@ pub fn is_goldberg_applied_sync(
         }
     }
 
+    for (dll_path, _) in collect_steam_api_dlls(&root) {
+        if let Ok(bytes) = fs::read(&dll_path) {
+            if is_goldberg_dll_bytes(&bytes) {
+                return Ok(true);
+            }
+        }
+    }
+
     Ok(false)
 }
 
@@ -2559,7 +2569,12 @@ pub async fn install_goldberg_bypass_impl(
         return Err("A valid Steam App ID is required to install a Goldberg bypass.".to_owned());
     }
 
-    let _ = crate::game_runtime::stop_game_sync(app_id, steam_folder.clone(), custom_target_folder.clone());
+    let sf_stop = steam_folder.clone();
+    let cf_stop = custom_target_folder.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::game_runtime::stop_game_sync(app_id, sf_stop, cf_stop);
+    })
+    .await;
 
     let destination = resolve_goldberg_root(app_id, steam_folder.clone(), custom_target_folder.clone())?;
     if !destination.is_dir() {
@@ -2910,6 +2925,14 @@ pub(crate) fn find_goldberg_settings_dirs(root: &Path) -> Vec<PathBuf> {
         let sdir = normalized.join("steam_settings");
         if !dirs.contains(&sdir) {
             dirs.push(sdir);
+        }
+    }
+    for (dll_path, _) in collect_steam_api_dlls(root) {
+        if let Some(parent) = dll_path.parent() {
+            let sdir = parent.join("steam_settings");
+            if !dirs.contains(&sdir) {
+                dirs.push(sdir);
+            }
         }
     }
     dirs

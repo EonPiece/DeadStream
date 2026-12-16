@@ -377,6 +377,11 @@ export function LobbiesView({
     });
   }, [installedIdsList, libraryCatalogGames, directGamesMap, steamSnapshot]);
 
+  const lastSnapErrRef = useRef('');
+  const hasModalErrorScopeRef = useRef(false);
+  const scanCandidatesRef = useRef([]);
+  const installedIdsListRef = useRef([]);
+
   const dismissToast = useCallback((id) => {
     const timer = toastTimersRef.current.get(id);
     if (timer) {
@@ -410,25 +415,35 @@ export function LobbiesView({
     };
   }, []);
 
+  const installedIdsKey = installedIdsList.join(',');
+  installedIdsListRef.current = installedIdsList;
+  scanCandidatesRef.current = scanCandidates;
+
   const loadSnapshot = useCallback(async () => {
     try {
       const snap = await invoke('lobbies_get_state');
+      lastSnapErrRef.current = '';
       setLobbyState(snap);
     } catch (e) {
-      pushToast(String(e), 'error');
+      const msg = String(e);
+      if (lastSnapErrRef.current !== msg) {
+        lastSnapErrRef.current = msg;
+        pushToast(msg, 'error');
+      }
     }
   }, [pushToast]);
 
   const fetchPublicLobbies = useCallback(
     async (showSpinner = false) => {
-      if (installedIdsList.length === 0) {
+      const ids = installedIdsListRef.current;
+      if (ids.length === 0) {
         setPublicLobbies([]);
         return;
       }
       if (showSpinner) setLoadingPublic(true);
       try {
         const list = await invoke('lobbies_list_public_lobbies', {
-          appIds: installedIdsList,
+          appIds: ids,
           appId: null,
           query: null,
           backendUrl: backendApiUrl || null,
@@ -441,19 +456,20 @@ export function LobbiesView({
         if (showSpinner) setLoadingPublic(false);
       }
     },
-    [installedIdsList, backendApiUrl],
+    [installedIdsKey, backendApiUrl],
   );
 
   const runScan = useCallback(
     async (forceRefresh = false) => {
-      if (scanCandidates.length === 0) {
+      const cands = scanCandidatesRef.current;
+      if (cands.length === 0) {
         setEligibleGames([]);
         return;
       }
       setScanningGames(true);
       try {
         const res = await invoke('lobbies_scan_eligible_games', {
-          candidates: scanCandidates,
+          candidates: cands,
           steamFolder,
           forceRefresh,
         });
@@ -464,7 +480,7 @@ export function LobbiesView({
         setScanningGames(false);
       }
     },
-    [scanCandidates, steamFolder],
+    [installedIdsKey, steamFolder, pushToast],
   );
 
   useEffect(() => {
@@ -684,7 +700,7 @@ export function LobbiesView({
         appId: activeGameNetwork.appId,
         name: activeGameNetwork.gameTitle,
         customTargetFolder: null,
-        goldbergApplied: true,
+        goldbergApplied: false,
         goldbergNickname: lobbyState?.identity?.displayName || 'DeadStream Player',
         listenPort: 4788,
       }
@@ -742,7 +758,7 @@ export function LobbiesView({
       return res;
     } catch (e) {
       const msg = typeof e === 'string' ? e : String(e);
-      if (hasModalErrorScope) {
+      if (hasModalErrorScopeRef.current) {
         setErrorMsg(msg);
       } else {
         pushToast(msg, 'error');
@@ -762,7 +778,7 @@ export function LobbiesView({
           appId: targetGame.appId,
           steamFolder,
           customTargetFolder: targetGame.customTargetFolder || null,
-          nickname: gbNickDraft.trim() || lobbyState?.identity?.displayName || null,
+          nickname: lobbyState?.identity?.displayName || null,
         }),
       'Goldberg emulator applied.',
     );
@@ -848,24 +864,48 @@ export function LobbiesView({
     }
   };
 
+  const resolveTargetGameMeta = (codeOrId, expectedAppId) => {
+    let appId = Number(expectedAppId) || 0;
+    const trimmed = String(codeOrId || '').trim();
+    if (!appId && trimmed.startsWith('pb1:')) {
+      try {
+        const b64 = trimmed.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = JSON.parse(atob(b64));
+        appId = Number(decoded?.game?.appId || 0);
+      } catch {
+        appId = 0;
+      }
+    }
+    if (!appId && trimmed) {
+      const pub = publicByLobbyId.get(trimmed);
+      if (pub?.appId) appId = Number(pub.appId);
+    }
+    if (!appId) return null;
+    return (
+      eligibleGames.find((g) => g.appId === appId) ||
+      scanCandidatesRef.current.find((c) => c.appId === appId) ||
+      null
+    );
+  };
+
   const connectWithTicketOrId = async (codeOrId, password, expectedAppId, busyTag) => {
     if (activeGuestSession) {
       const msg = `You can only join one lobby at a time. Leave "${activeGuestSession.roomName}" first.`;
-      if (hasModalErrorScope) {
+      if (hasModalErrorScopeRef.current) {
         setErrorMsg(msg);
       } else {
         pushToast(msg, 'error');
       }
       return null;
     }
-    const target = eligibleGames.find((g) => g.appId === expectedAppId) || null;
+    const target = resolveTargetGameMeta(codeOrId, expectedAppId);
     const res = await runAction(
       busyTag,
       () =>
         invoke('lobbies_join_room', {
           inviteCode: codeOrId.trim(),
           password: password && password.trim() ? password : null,
-          expectedAppId: target?.appId ?? null,
+          expectedAppId: expectedAppId ? Number(expectedAppId) : null,
           steamFolder,
           customTargetFolder: target?.customTargetFolder || null,
           backendUrl: backendApiUrl || null,
@@ -915,10 +955,55 @@ export function LobbiesView({
       return;
     }
     await connectWithTicketOrId(
-      room.inviteTicket || room.lobbyId,
+      room.lobbyId,
       null,
       Number(room.appId),
       `join-pub-${room.lobbyId}`,
+    );
+  };
+
+  const handleSavedOrRecentTrigger = (room, keyPrefix) => {
+    const live = activeByLobbyId.get(room.lobbyId);
+    if (live) {
+      setSelectedLobbyId(live.lobbyId);
+      return;
+    }
+    const game = gamesById.get(Number(room.appId));
+    if (room.role === 'host') {
+      void runAction(
+        `${keyPrefix}-${room.lobbyId}`,
+        () =>
+          invoke('lobbies_host_room', {
+            appId: room.appId,
+            gameTitle: room.gameTitle,
+            name: room.name,
+            password: null,
+            maxPlayers: room.maxPlayers || 8,
+            whitelistOnly: Boolean(room.whitelistOnly),
+            visibility: room.visibility || 'public',
+            modeTag: room.modeTag || 'Co-op',
+            lobbyId: room.lobbyId,
+            steamFolder,
+            customTargetFolder: game?.customTargetFolder || null,
+            backendUrl: backendApiUrl || null,
+          }),
+        'Lobby is live.',
+      ).then(() => void fetchPublicLobbies(false));
+      return;
+    }
+    const pub = publicByLobbyId.get(room.lobbyId);
+    if (pub?.hasPassword) {
+      setErrorMsg('');
+      setPromptPassword('');
+      setPasswordPromptLobby(pub);
+      return;
+    }
+    const targetCode = pub ? pub.lobbyId : room.lobbyId || room.inviteTicket;
+    void connectWithTicketOrId(
+      targetCode,
+      null,
+      Number(room.appId),
+      `join-${keyPrefix}-${room.lobbyId}`,
     );
   };
 
@@ -979,6 +1064,7 @@ export function LobbiesView({
   const hasModalErrorScope = Boolean(
     joinModalOpen || hostModalOpen || gbModalGame || passwordPromptLobby,
   );
+  hasModalErrorScopeRef.current = hasModalErrorScope;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#161616] text-gray-300 select-none">
@@ -1094,11 +1180,11 @@ export function LobbiesView({
                   </button>
                 )}
 
-                {catalogGameForSelected && (
+                {(catalogGameForSelected || activeManageGame) && (
                   <button
                     type="button"
                     disabled={isSelectedStarting}
-                    onClick={() => void onToggleRunning?.(catalogGameForSelected)}
+                    onClick={() => void onToggleRunning?.(activeManageGame.appId)}
                     className={`inline-flex h-8 min-w-[6.5rem] items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold tracking-wide text-white shadow-lg transition-colors disabled:opacity-60 ${
                       isSelectedRunning
                         ? 'border-red-200/30 bg-red-500/35 hover:border-red-200/45 hover:bg-red-500/50'
@@ -1214,38 +1300,7 @@ export function LobbiesView({
 
                       const handleCoverAction = (e) => {
                         e?.stopPropagation();
-                        if (live) {
-                          setSelectedLobbyId(live.lobbyId);
-                          return;
-                        }
-                        if (room.role === 'host') {
-                          void runAction(
-                            `host-saved-${room.lobbyId}`,
-                            () =>
-                              invoke('lobbies_host_room', {
-                                appId: room.appId,
-                                gameTitle: room.gameTitle,
-                                name: room.name,
-                                password: null,
-                                maxPlayers: room.maxPlayers || 8,
-                                whitelistOnly: Boolean(room.whitelistOnly),
-                                visibility: room.visibility || 'public',
-                                modeTag: room.modeTag || 'Co-op',
-                                lobbyId: room.lobbyId,
-                                steamFolder,
-                                customTargetFolder: game?.customTargetFolder || null,
-                                backendUrl: backendApiUrl || null,
-                              }),
-                            'Lobby is live.',
-                          ).then(() => void fetchPublicLobbies(false));
-                        } else {
-                          void connectWithTicketOrId(
-                            room.inviteTicket || room.lobbyId,
-                            null,
-                            Number(room.appId),
-                            `join-saved-${room.lobbyId}`,
-                          );
-                        }
+                        handleSavedOrRecentTrigger(room, 'saved');
                       };
 
                       return (
@@ -1334,11 +1389,21 @@ export function LobbiesView({
                                   }
                                   if (item.id === 'copy-id') copyText(`sv-${room.lobbyId}`, room.lobbyId);
                                   if (item.id === 'remove') {
-                                    void runAction(
-                                      `rm-${room.lobbyId}`,
-                                      () => invoke('lobbies_remove_room', { lobbyId: room.lobbyId }),
-                                      'Lobby removed.',
-                                    );
+                                    void (async () => {
+                                      if (live) {
+                                        await handleStopOrLeaveRoom(
+                                          room.lobbyId,
+                                          isHosted,
+                                          `stop-rm-${room.lobbyId}`,
+                                        );
+                                      }
+                                      await runAction(
+                                        `rm-${room.lobbyId}`,
+                                        () => invoke('lobbies_remove_room', { lobbyId: room.lobbyId }),
+                                        'Lobby removed.',
+                                      );
+                                      void fetchPublicLobbies(false);
+                                    })();
                                   }
                                 }}
                                 items={[
@@ -1415,7 +1480,13 @@ export function LobbiesView({
                       const game = gamesById.get(Number(room.appId));
                       const menuKey = `recent-${room.lobbyId}`;
                       const liveSubtitle = live
-                        ? `${isHosted ? 'Hosting' : live.isConnected ? 'Connected' : 'Connecting'} · ${room.gameTitle} · ${live.peers.length}/${live.lobbyInfo.maxPlayers}`
+                        ? `${
+                            isHosted
+                              ? 'Hosting'
+                              : live.isConnected
+                                ? 'Connected'
+                                : live.disconnectReason || 'Disconnected'
+                          } · ${room.gameTitle} · ${live.peers.length}/${live.lobbyInfo.maxPlayers}`
                         : `${room.gameTitle} · Recent ${room.role === 'host' ? 'Host' : 'Join'}`;
 
                       const menuItems = live
@@ -1469,72 +1540,8 @@ export function LobbiesView({
                           }
                           artworkById={artworkById}
                           backendApiUrl={backendApiUrl}
-                          onCardClick={() => {
-                            if (live) {
-                              setSelectedLobbyId(live.lobbyId);
-                            } else if (room.role === 'host') {
-                              void runAction(
-                                `host-rec-${room.lobbyId}`,
-                                () =>
-                                  invoke('lobbies_host_room', {
-                                    appId: room.appId,
-                                    gameTitle: room.gameTitle,
-                                    name: room.name,
-                                    password: null,
-                                    maxPlayers: room.maxPlayers || 8,
-                                    whitelistOnly: Boolean(room.whitelistOnly),
-                                    visibility: room.visibility || 'public',
-                                    modeTag: room.modeTag || 'Co-op',
-                                    lobbyId: room.lobbyId,
-                                    steamFolder,
-                                    customTargetFolder: game?.customTargetFolder || null,
-                                    backendUrl: backendApiUrl || null,
-                                  }),
-                                'Lobby is live.',
-                              ).then(() => void fetchPublicLobbies(false));
-                            } else {
-                              void connectWithTicketOrId(
-                                room.inviteTicket || room.lobbyId,
-                                null,
-                                Number(room.appId),
-                                `join-rec-${room.lobbyId}`,
-                              );
-                            }
-                          }}
-                          onAction={() => {
-                            if (live) {
-                              setSelectedLobbyId(live.lobbyId);
-                              return;
-                            }
-                            if (room.role === 'host') {
-                              void runAction(
-                                `host-rec-${room.lobbyId}`,
-                                () =>
-                                  invoke('lobbies_host_room', {
-                                    appId: room.appId,
-                                    gameTitle: room.gameTitle,
-                                    name: room.name,
-                                    password: null,
-                                    maxPlayers: room.maxPlayers || 8,
-                                    whitelistOnly: Boolean(room.whitelistOnly),
-                                    visibility: room.visibility || 'public',
-                                    modeTag: room.modeTag || 'Co-op',
-                                    lobbyId: room.lobbyId,
-                                    steamFolder,
-                                    customTargetFolder: game?.customTargetFolder || null,
-                                    backendUrl: backendApiUrl || null,
-                                  }),
-                                'Lobby is live.',
-                              ).then(() => void fetchPublicLobbies(false));
-                            } else {
-                              void connectWithTicketOrId(
-                                room.inviteTicket || room.lobbyId,
-                                null,
-                                Number(room.appId),
-                                `join-rec-${room.lobbyId}`,
-                              );
-                            }
-                          }}
+                          onCardClick={() => handleSavedOrRecentTrigger(room, 'rec')}
+                          onAction={() => handleSavedOrRecentTrigger(room, 'rec')}
                           menuOpen={openCardMenuKey === menuKey}
                           onToggleMenu={() =>
                             setOpenCardMenuKey(openCardMenuKey === menuKey ? null : menuKey)
@@ -1881,14 +1888,24 @@ export function LobbiesView({
                     <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+                          <span
+                            className={`h-2 w-2 rounded-full shrink-0 ${
+                              activeGameNetwork.mode === 'host' || activeGameNetwork.isConnected
+                                ? 'bg-emerald-400'
+                                : 'bg-red-400'
+                            }`}
+                          />
                           <h2 className="truncate text-base font-semibold text-white">
                             {activeGameNetwork.roomName}
                           </h2>
                           {activeGameNetwork.mode === 'host' ? (
                             <span className="text-xs font-medium text-emerald-400">Host</span>
-                          ) : (
+                          ) : activeGameNetwork.isConnected ? (
                             <span className="text-xs text-gray-400">Connected</span>
+                          ) : (
+                            <span className="text-xs text-red-300">
+                              {activeGameNetwork.disconnectReason || 'Disconnected'}
+                            </span>
                           )}
                           {activeGameNetwork.mode === 'host' && (
                             <span className="text-xs capitalize text-gray-400">

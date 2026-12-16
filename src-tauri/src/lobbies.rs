@@ -86,6 +86,8 @@ pub struct SavedLobbyEntry {
     pub visibility: Option<String>,
     #[serde(default)]
     pub mode_tag: Option<String>,
+    #[serde(default)]
+    pub host_token: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -537,11 +539,6 @@ impl LobbyInner {
                     let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
                 }
                 close_directory_lobby(&rt.backend_url, &rt.lobby_id, &rt.host_token).await;
-                clear_goldberg_custom_broadcasts(
-                    rt.app_id,
-                    rt.steam_folder.as_deref(),
-                    rt.custom_target_folder.as_deref(),
-                );
                 let _ = tokio::time::timeout(Duration::from_secs(4), rt.handle.shutdown()).await;
                 #[cfg(windows)]
                 if let Some(nic) = rt.nic {
@@ -549,16 +546,43 @@ impl LobbyInner {
                 }
             }
             ActiveSession::Guest(rt) => {
-                clear_goldberg_custom_broadcasts(
-                    rt.app_id,
-                    rt.steam_folder.as_deref(),
-                    rt.custom_target_folder.as_deref(),
-                );
                 let _ = tokio::time::timeout(Duration::from_secs(4), rt.handle.disconnect()).await;
                 #[cfg(windows)]
                 if let Some(nic) = rt.nic {
                     let _ = tokio::time::timeout(Duration::from_secs(3), nic.shutdown()).await;
                 }
+            }
+        }
+    }
+
+    fn session_app_id(session: &ActiveSession) -> u32 {
+        match session {
+            ActiveSession::Host(rt) => rt.app_id,
+            ActiveSession::Guest(rt) => rt.app_id,
+        }
+    }
+
+    fn cleanup_unused_goldberg_broadcasts(&self, removed_sessions: &[ActiveSession]) {
+        for session in removed_sessions {
+            let (app_id, sf, cf) = match session {
+                ActiveSession::Host(rt) => (
+                    rt.app_id,
+                    rt.steam_folder.as_deref(),
+                    rt.custom_target_folder.as_deref(),
+                ),
+                ActiveSession::Guest(rt) => (
+                    rt.app_id,
+                    rt.steam_folder.as_deref(),
+                    rt.custom_target_folder.as_deref(),
+                ),
+            };
+            if app_id > 0
+                && !self
+                    .sessions
+                    .iter()
+                    .any(|s| Self::session_app_id(s) == app_id)
+            {
+                clear_goldberg_custom_broadcasts(app_id, sf, cf, self.sessions.is_empty());
             }
         }
     }
@@ -791,14 +815,23 @@ fn write_goldberg_custom_broadcasts(
         custom_target_folder.map(str::to_owned),
     ) {
         for sdir in find_goldberg_settings_dirs(&root) {
-            if sdir.is_dir() {
+            let parent_has_dll = sdir
+                .parent()
+                .map(|p| p.is_dir() && (p.join("steam_api64.dll").is_file() || p.join("steam_api.dll").is_file()))
+                .unwrap_or(false);
+            if sdir.is_dir() || parent_has_dll {
+                let _ = fs::create_dir_all(&sdir);
                 let _ = fs::write(sdir.join("custom_broadcasts.txt"), content);
             }
         }
     }
-    let appdata_settings = get_goldberg_saves_dir()
-        .join(app_id.to_string())
-        .join("settings");
+    let saves_dir = get_goldberg_saves_dir();
+    if saves_dir.is_dir() {
+        let global_settings = saves_dir.join("settings");
+        let _ = fs::create_dir_all(&global_settings);
+        let _ = fs::write(global_settings.join("custom_broadcasts.txt"), content);
+    }
+    let appdata_settings = saves_dir.join(app_id.to_string()).join("settings");
     if appdata_settings.is_dir() {
         let _ = fs::write(appdata_settings.join("custom_broadcasts.txt"), content);
     }
@@ -808,6 +841,7 @@ fn clear_goldberg_custom_broadcasts(
     app_id: u32,
     steam_folder: Option<&str>,
     custom_target_folder: Option<&str>,
+    clear_global: bool,
 ) {
     if app_id == 0 {
         return;
@@ -824,12 +858,62 @@ fn clear_goldberg_custom_broadcasts(
             }
         }
     }
-    let target = get_goldberg_saves_dir()
+    let saves_dir = get_goldberg_saves_dir();
+    if clear_global {
+        let global_target = saves_dir.join("settings").join("custom_broadcasts.txt");
+        if global_target.is_file() {
+            let _ = fs::remove_file(global_target);
+        }
+    }
+    let target = saves_dir
         .join(app_id.to_string())
         .join("settings")
         .join("custom_broadcasts.txt");
     if target.is_file() {
         let _ = fs::remove_file(target);
+    }
+}
+
+fn derive_steam_id64(peer_id: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"deadstream-steamid64:");
+    h.update(peer_id.as_bytes());
+    let digest = h.finalize();
+    let suffix = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) as u64;
+    (76561198000000000u64 + suffix).to_string()
+}
+
+fn sync_identity_to_goldberg(
+    app_id: u32,
+    steam_folder: Option<&str>,
+    custom_target_folder: Option<&str>,
+    peer_id: &str,
+    display_name: &str,
+) {
+    if cfg!(test) || app_id == 0 {
+        return;
+    }
+    let sf = steam_folder.map(str::to_owned);
+    let cf = custom_target_folder.map(str::to_owned);
+    if let Ok(mut current) = get_goldberg_game_settings_sync(app_id, sf.clone(), cf.clone()) {
+        let unique_id = derive_steam_id64(peer_id);
+        let mut changed = false;
+        if current.user_steam_id.trim().is_empty()
+            || current.user_steam_id.trim() == "76561197960287930"
+        {
+            current.user_steam_id = unique_id;
+            changed = true;
+        }
+        let clean_name = display_name.trim();
+        if !clean_name.is_empty()
+            && (current.nickname.trim().is_empty() || current.nickname.trim() == "DeadStream Player")
+        {
+            current.nickname = clean_name.chars().take(32).collect();
+            changed = true;
+        }
+        if changed {
+            let _ = set_goldberg_game_settings_sync(app_id, sf, cf, current);
+        }
     }
 }
 
@@ -899,17 +983,31 @@ fn extract_lan_categories(app_data: &serde_json::Value) -> (bool, Vec<String>) {
 
 async fn fetch_game_lobby_meta(app_id: u32) -> Option<CachedGameLobbyMeta> {
     let url = "https://store.steampowered.com/api/appdetails";
-    let res = shared_http_client()
-        .get(url)
-        .query(&[
-            ("appids", app_id.to_string()),
-            ("l", "english".to_owned()),
-            ("cc", "us".to_owned()),
-        ])
-        .timeout(Duration::from_secs(6))
-        .send()
-        .await
-        .ok()?;
+    let mut res = None;
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
+        let Ok(resp) = shared_http_client()
+            .get(url)
+            .query(&[
+                ("appids", app_id.to_string()),
+                ("l", "english".to_owned()),
+                ("cc", "us".to_owned()),
+            ])
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if resp.status().as_u16() == 429 && attempt == 0 {
+            continue;
+        }
+        res = Some(resp);
+        break;
+    }
+    let res = res?;
     let json = res.json::<serde_json::Value>().await.ok()?;
     let entry = json.get(&app_id.to_string())?;
     if entry.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -1066,7 +1164,7 @@ pub async fn lobbies_scan_eligible_games(
     }
 
     let now = unix_now();
-    let sem = Arc::new(Semaphore::new(6));
+    let sem = Arc::new(Semaphore::new(4));
     let mut tasks = Vec::with_capacity(filtered.len());
 
     for cand in filtered {
@@ -1189,8 +1287,36 @@ pub async fn lobbies_apply_goldberg(
     steam_folder: Option<String>,
     custom_target_folder: Option<String>,
     nickname: Option<String>,
+    service: State<'_, LobbyService>,
 ) -> Result<bool, String> {
-    install_goldberg_bypass_impl(app, app_id, steam_folder, custom_target_folder, nickname).await?;
+    let (peer_id, identity_name) = {
+        let guard = service.inner.lock().await;
+        (
+            guard.identity.peer_id.0.clone(),
+            guard.identity.display_name.clone(),
+        )
+    };
+    let effective_nick = nickname
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "DeadStream Player")
+        .map(str::to_owned)
+        .unwrap_or_else(|| identity_name.clone());
+    install_goldberg_bypass_impl(
+        app,
+        app_id,
+        steam_folder.clone(),
+        custom_target_folder.clone(),
+        Some(effective_nick),
+    )
+    .await?;
+    sync_identity_to_goldberg(
+        app_id,
+        steam_folder.as_deref(),
+        custom_target_folder.as_deref(),
+        &peer_id,
+        &identity_name,
+    );
     Ok(true)
 }
 
@@ -1201,7 +1327,15 @@ pub async fn lobbies_update_goldberg_prefs(
     custom_target_folder: Option<String>,
     nickname: String,
     listen_port: u16,
+    service: State<'_, LobbyService>,
 ) -> Result<(), String> {
+    let (peer_id, identity_name) = {
+        let guard = service.inner.lock().await;
+        (
+            guard.identity.peer_id.0.clone(),
+            guard.identity.display_name.clone(),
+        )
+    };
     let mut current = get_goldberg_game_settings_sync(
         app_id,
         steam_folder.clone(),
@@ -1214,6 +1348,12 @@ pub async fn lobbies_update_goldberg_prefs(
     if listen_port > 0 {
         current.listen_port = listen_port;
     }
+    if current.user_steam_id.trim().is_empty()
+        || current.user_steam_id.trim() == "76561197960287930"
+    {
+        current.user_steam_id = derive_steam_id64(&peer_id);
+    }
+    let _ = identity_name;
     set_goldberg_game_settings_sync(app_id, steam_folder, custom_target_folder, current)?;
     Ok(())
 }
@@ -1560,6 +1700,17 @@ pub async fn lobbies_host_room(
         .parse()
         .map_err(|e| format!("Invalid bind port: {e}"))?;
 
+    let host_token = provided_id
+        .as_deref()
+        .and_then(|id| {
+            guard
+                .recent_rooms
+                .iter()
+                .find(|r| r.lobby_id == id)
+                .and_then(|r| r.host_token.clone())
+                .filter(|t| t.len() >= 16)
+        })
+        .unwrap_or_else(generate_host_token);
     let resolved_lobby_id = if let Some(id) = provided_id {
         id
     } else {
@@ -1578,7 +1729,6 @@ pub async fn lobbies_host_room(
         candidate
     };
 
-    let host_token = generate_host_token();
     let relay_ws_url = Some(build_relay_ws_url(
         &base_url,
         &resolved_lobby_id,
@@ -1672,9 +1822,20 @@ pub async fn lobbies_host_room(
             whitelist_only: Some(whitelist_only),
             visibility: Some(visibility_str(lobby_vis).into()),
             mode_tag: Some(clean_mode_tag.clone()),
+            host_token: Some(host_token.clone()),
         },
         true,
     );
+
+    if app_id > 0 {
+        sync_identity_to_goldberg(
+            app_id,
+            steam_folder.as_deref(),
+            custom_target_folder.as_deref(),
+            &guard.identity.peer_id.0,
+            &guard.identity.display_name,
+        );
+    }
 
     let (hb_stop_tx, mut hb_stop_rx) = oneshot::channel::<()>();
     let hb_base_url = base_url.clone();
@@ -1870,7 +2031,13 @@ pub async fn lobbies_join_room(
 
     #[cfg(windows)]
     if let Some(ref mut nic) = wintun_nic {
-        let _ = nic.set_virtual_ip(handle.assigned_ip(), handle.subnet_mask());
+        if let Err(err) = nic.set_virtual_ip(handle.assigned_ip(), handle.subnet_mask()) {
+            let _ = tokio::time::timeout(Duration::from_secs(3), handle.disconnect()).await;
+            if let Some(n) = wintun_nic.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(3), n.shutdown()).await;
+            }
+            return Err(err.to_string());
+        }
     }
 
     let room_name = if ticket.lobby_name.trim().is_empty() {
@@ -1878,6 +2045,16 @@ pub async fn lobbies_join_room(
     } else {
         ticket.lobby_name.clone()
     };
+
+    if app_id > 0 {
+        sync_identity_to_goldberg(
+            app_id,
+            steam_folder.as_deref(),
+            custom_target_folder.as_deref(),
+            &guard.identity.peer_id.0,
+            &guard.identity.display_name,
+        );
+    }
 
     guard.upsert_recent(
         SavedLobbyEntry {
@@ -1893,6 +2070,7 @@ pub async fn lobbies_join_room(
             whitelist_only: None,
             visibility: None,
             mode_tag: None,
+            host_token: None,
         },
         true,
     );
@@ -1924,10 +2102,12 @@ pub async fn lobbies_leave_room(
 ) -> Result<LobbiesSnapshot, String> {
     let sessions_to_stop = {
         let mut guard = service.inner.lock().await;
-        match lobby_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let taken = match lobby_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(id) => guard.take_session(id).into_iter().collect::<Vec<_>>(),
             None => guard.take_all(),
-        }
+        };
+        guard.cleanup_unused_goldberg_broadcasts(&taken);
+        taken
     };
     LobbyInner::shutdown_many(sessions_to_stop).await;
     let mut guard = service.inner.lock().await;
@@ -2169,14 +2349,39 @@ pub async fn lobbies_kick_peer(
     reason: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let mut guard = service.inner.lock().await;
-    {
+    let (info, ticket, backend_url, host_token, meta) = {
+        let guard = service.inner.lock().await;
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
             .kick_peer(PeerId(peer_id), reason.unwrap_or_else(|| "Kicked by host".into()))
             .await
             .map_err(|e| e.to_string())?;
+        (
+            rt.handle.lobby_info().await.ok(),
+            rt.handle.invite_ticket().await.ok(),
+            rt.backend_url.clone(),
+            rt.host_token.clone(),
+            rt.directory_meta.clone(),
+        )
+    };
+    if let Some(info) = info {
+        let mode_tag = meta
+            .read()
+            .map(|m| m.mode_tag.clone())
+            .unwrap_or_else(|_| "LAN".into());
+        let res = heartbeat_directory_lobby(
+            &backend_url,
+            &info,
+            ticket.as_deref(),
+            &mode_tag,
+            &host_token,
+        )
+        .await;
+        if let Ok(mut m) = meta.write() {
+            m.last_error = res.err();
+        }
     }
+    let mut guard = service.inner.lock().await;
     Ok(guard.snapshot().await)
 }
 
@@ -2187,8 +2392,8 @@ pub async fn lobbies_block_peer(
     reason: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let mut guard = service.inner.lock().await;
-    {
+    let (info, ticket, backend_url, host_token, meta) = {
+        let guard = service.inner.lock().await;
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
             .block_peer(
@@ -2197,7 +2402,32 @@ pub async fn lobbies_block_peer(
             )
             .await
             .map_err(|e| e.to_string())?;
+        (
+            rt.handle.lobby_info().await.ok(),
+            rt.handle.invite_ticket().await.ok(),
+            rt.backend_url.clone(),
+            rt.host_token.clone(),
+            rt.directory_meta.clone(),
+        )
+    };
+    if let Some(info) = info {
+        let mode_tag = meta
+            .read()
+            .map(|m| m.mode_tag.clone())
+            .unwrap_or_else(|_| "LAN".into());
+        let res = heartbeat_directory_lobby(
+            &backend_url,
+            &info,
+            ticket.as_deref(),
+            &mode_tag,
+            &host_token,
+        )
+        .await;
+        if let Ok(mut m) = meta.write() {
+            m.last_error = res.err();
+        }
     }
+    let mut guard = service.inner.lock().await;
     Ok(guard.snapshot().await)
 }
 
@@ -2274,6 +2504,7 @@ pub async fn lobbies_save_room(
         .or(provided_id)
         .unwrap_or_else(|| format!("ds-{}", uuid_short()));
     let preserved_last_used = existing_by_id.as_ref().map(|r| r.last_used_at).unwrap_or(0);
+    let preserved_host_token = existing_by_id.as_ref().and_then(|r| r.host_token.clone());
     let invite_ticket = existing_by_id.and_then(|r| r.invite_ticket);
 
     guard.upsert_recent(
@@ -2290,6 +2521,7 @@ pub async fn lobbies_save_room(
             whitelist_only: Some(whitelist_only),
             visibility: visibility.or_else(|| Some("public".into())),
             mode_tag: mode_tag.or_else(|| Some("LAN".into())),
+            host_token: preserved_host_token,
         },
         false,
     );
@@ -2332,6 +2564,7 @@ pub async fn lobbies_set_room_saved(
                     whitelist_only: None,
                     visibility: None,
                     mode_tag: None,
+                    host_token: None,
                 },
                 false,
             );
@@ -2692,6 +2925,7 @@ mod tests {
             whitelist_only: Some(false),
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
+            host_token: None,
         };
         let unsaved_history = SavedLobbyEntry {
             lobby_id: "ds-2".into(),
@@ -2706,6 +2940,7 @@ mod tests {
             whitelist_only: Some(false),
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
+            host_token: None,
         };
         let guest_saved = SavedLobbyEntry {
             lobby_id: "ds-3".into(),
@@ -2720,6 +2955,7 @@ mod tests {
             whitelist_only: None,
             visibility: None,
             mode_tag: None,
+            host_token: None,
         };
         let rooms = vec![saved_entry, unsaved_history, guest_saved];
 
