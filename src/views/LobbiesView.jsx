@@ -314,6 +314,7 @@ export function LobbiesView({
 
   const [whitelistInput, setWhitelistInput] = useState('');
   const [newPasswordDraft, setNewPasswordDraft] = useState('');
+  const [peerFilter, setPeerFilter] = useState('');
 
   const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
 
@@ -725,6 +726,7 @@ export function LobbiesView({
     setHeroMenuOpen(false);
     setOpenPeerMenuId(null);
     setOpenCardMenuKey(null);
+    setPeerFilter('');
   }, [selectedLobbyId]);
 
   const openGoldbergModalFor = (game) => {
@@ -2072,11 +2074,32 @@ export function LobbiesView({
                     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
                       {/* Joined Players */}
                       <section className="lg:col-span-7 space-y-2.5">
-                        <h3 className="px-0.5 text-xs font-semibold text-gray-400">
-                          Joined Players ({activeGameNetwork.peers.length})
-                        </h3>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                          <h3 className="text-xs font-semibold text-gray-400">
+                            Joined Players ({activeGameNetwork.peers.length})
+                          </h3>
+                          {activeGameNetwork.peers.length > 6 && (
+                            <input
+                              type="text"
+                              value={peerFilter}
+                              onChange={(e) => setPeerFilter(e.target.value)}
+                              placeholder="Filter players or IPs…"
+                              className="h-7 w-44 rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 text-[11px] text-gray-200 outline-none focus:border-white/25 placeholder:text-gray-500"
+                            />
+                          )}
+                        </div>
                         <div className="rounded-md border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06] overflow-visible">
-                          {activeGameNetwork.peers.map((peer) => {
+                          {activeGameNetwork.peers
+                            .filter((peer) => {
+                              const pq = peerFilter.trim().toLowerCase();
+                              if (!pq) return true;
+                              return (
+                                peer.displayName.toLowerCase().includes(pq) ||
+                                peer.peerId.toLowerCase().includes(pq) ||
+                                peer.virtualIp.toLowerCase().includes(pq)
+                              );
+                            })
+                            .map((peer) => {
                             const isSelf = peer.peerId === lobbyState?.identity?.peerId;
                             const isWhitelisted = activeGameNetwork.whitelist.includes(peer.peerId);
                             const menuOpen = openPeerMenuId === peer.peerId;
@@ -2450,11 +2473,32 @@ export function LobbiesView({
                   ) : (
                     /* Normal Guest Connected View: Pure Player List */
                     <section className="space-y-2.5">
-                      <h3 className="px-0.5 text-xs font-semibold text-gray-400">
-                        Players in Lobby ({activeGameNetwork.peers.length})
-                      </h3>
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                        <h3 className="text-xs font-semibold text-gray-400">
+                          Players in Lobby ({activeGameNetwork.peers.length})
+                        </h3>
+                        {activeGameNetwork.peers.length > 6 && (
+                          <input
+                            type="text"
+                            value={peerFilter}
+                            onChange={(e) => setPeerFilter(e.target.value)}
+                            placeholder="Filter players or IPs…"
+                            className="h-7 w-44 rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 text-[11px] text-gray-200 outline-none focus:border-white/25 placeholder:text-gray-500"
+                          />
+                        )}
+                      </div>
                       <div className="rounded-md border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06]">
-                        {activeGameNetwork.peers.map((peer) => {
+                        {activeGameNetwork.peers
+                          .filter((peer) => {
+                            const pq = peerFilter.trim().toLowerCase();
+                            if (!pq) return true;
+                            return (
+                              peer.displayName.toLowerCase().includes(pq) ||
+                              peer.peerId.toLowerCase().includes(pq) ||
+                              peer.virtualIp.toLowerCase().includes(pq)
+                            );
+                          })
+                          .map((peer) => {
                           const isSelf = peer.peerId === lobbyState?.identity?.peerId;
                           return (
                             <div

@@ -2581,6 +2581,9 @@ pub async fn lobbies_remove_room(
     let removed = {
         let mut guard = service.inner.lock().await;
         let removed = guard.take_session(&lobby_id);
+        if let Some(ref sess) = removed {
+            guard.cleanup_unused_goldberg_broadcasts(std::slice::from_ref(sess));
+        }
         guard.recent_rooms.retain(|r| r.lobby_id != lobby_id);
         guard.save_config();
         removed
