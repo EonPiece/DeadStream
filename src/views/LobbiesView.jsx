@@ -1997,9 +1997,9 @@ export function LobbiesView({
 
                   <div className="mt-16 sm:mt-24 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs text-white/65">
                         <span className="truncate">{activeManageGame.name}</span>
-                        <span>·</span>
+                        <span aria-hidden="true" className="h-3 w-px bg-white/15" />
                         <span>
                           {activeManageGame.goldbergApplied ? 'Goldberg active' : 'Goldberg ready'}
                         </span>
@@ -2007,7 +2007,7 @@ export function LobbiesView({
                       <h1 className={`${typeClass('display')} mt-1 truncate text-white tracking-tight`}>
                         {activeGameNetwork.roomName}
                       </h1>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-gray-400">
                         {activeGameNetwork.mode === 'host' ? (
                           <span className="text-emerald-400">Host</span>
                         ) : activeGameNetwork.isConnected ? (
@@ -2019,21 +2019,32 @@ export function LobbiesView({
                         )}
                         {activeGameNetwork.mode === 'host' && (
                           <>
-                            <span>·</span>
+                            <span aria-hidden="true" className="h-3 w-px bg-white/15" />
                             <span>
-                              {activeGameNetwork.visibility === 'public'
-                                ? activeGameNetwork.publicListed
-                                  ? 'Public · Listed'
-                                  : 'Public · Syncing'
-                                : 'Private'}
+                              {activeGameNetwork.visibility === 'public' ? 'Public' : 'Private'}
                             </span>
+                            {activeGameNetwork.visibility === 'public' && (
+                              <>
+                                <span aria-hidden="true" className="h-3 w-px bg-white/15" />
+                                <span
+                                  className={
+                                    activeGameNetwork.publicListed
+                                      ? 'text-emerald-400/90'
+                                      : 'text-amber-300/90'
+                                  }
+                                  title={activeGameNetwork.directoryError || ''}
+                                >
+                                  {activeGameNetwork.publicListed ? 'Listed' : 'Syncing'}
+                                </span>
+                              </>
+                            )}
                           </>
                         )}
-                        <span>·</span>
+                        <span aria-hidden="true" className="h-3 w-px bg-white/15" />
                         <span>
                           {activeGameNetwork.peers.length}/{activeGameNetwork.lobbyInfo.maxPlayers} players
                         </span>
-                        <span>·</span>
+                        <span aria-hidden="true" className="h-3 w-px bg-white/15" />
                         <button
                           type="button"
                           onClick={() => copyText('my-ip', activeGameNetwork.virtualIp)}
@@ -2042,22 +2053,9 @@ export function LobbiesView({
                         >
                           {copiedKey === 'my-ip' ? 'Copied IP' : activeGameNetwork.virtualIp}
                         </button>
-                        {activeGameNetwork.mode === 'host' && (
-                          <>
-                            <span>·</span>
-                            <button
-                              type="button"
-                              onClick={() => copyText('lobby-id', activeGameNetwork.lobbyId)}
-                              className="font-mono text-gray-400 transition-colors hover:text-white"
-                              title="Copy Lobby ID"
-                            >
-                              {copiedKey === 'lobby-id' ? 'Copied ID' : activeGameNetwork.lobbyId}
-                            </button>
-                          </>
-                        )}
                         {activeGameNetwork.nicNote && (
                           <>
-                            <span>·</span>
+                            <span aria-hidden="true" className="h-3 w-px bg-white/15" />
                             <span className="text-amber-300/90">{activeGameNetwork.nicMode}</span>
                           </>
                         )}
@@ -2188,32 +2186,55 @@ export function LobbiesView({
 
               {renderDriverBanner()}
 
-              {activeGameNetwork.mode === 'host' && activeGameNetwork.inviteTicket && (
-                <div className="flex items-center gap-3 border-y border-white/[0.06] py-3">
-                  <span className="shrink-0 text-xs text-gray-500">Invite Code</span>
-                  <div className="relative flex-1 min-w-0 overflow-hidden">
-                    <code className="block w-full truncate font-mono text-xs text-gray-300 select-all">
-                      {activeGameNetwork.inviteTicket}
-                    </code>
-                    <div className="pointer-events-none absolute inset-y-0 right-0 w-14 bg-gradient-to-l from-[#161616] to-transparent" />
+              {activeGameNetwork.mode === 'host' && (
+                <div className="flex flex-wrap items-center justify-between gap-4 border-y border-white/[0.06] py-2.5 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-gray-500">Room ID</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText('lobby-id', activeGameNetwork.lobbyId)}
+                      className="inline-flex items-center gap-1.5 font-mono text-gray-300 transition-colors hover:text-white"
+                      title="Copy Room ID"
+                    >
+                      <span>
+                        {copiedKey === 'lobby-id' ? 'Copied' : activeGameNetwork.lobbyId}
+                      </span>
+                      {copiedKey === 'lobby-id' ? (
+                        <Check size={11} className="text-emerald-400" />
+                      ) : (
+                        <Copy size={11} className="text-gray-500" />
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => copyText('invite-ticket', activeGameNetwork.inviteTicket)}
-                    className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-white px-3 text-xs font-normal text-black transition-[color,background-color,transform] duration-150 hover:bg-gray-200 active:scale-95 whitespace-nowrap"
-                  >
-                    {copiedKey === 'invite-ticket' ? (
-                      <>
-                        <Check size={12} />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={12} />
-                        <span>Copy Invite</span>
-                      </>
-                    )}
-                  </button>
+
+                  {activeGameNetwork.inviteTicket && (
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="shrink-0 text-gray-500">Invite</span>
+                      <div className="relative w-36 sm:w-52 min-w-0 overflow-hidden">
+                        <code className="block w-full truncate font-mono text-xs text-gray-300 select-all">
+                          {activeGameNetwork.inviteTicket}
+                        </code>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#161616] to-transparent" />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText('invite-ticket', activeGameNetwork.inviteTicket)}
+                        className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md bg-white px-2.5 text-[11.5px] font-normal text-black transition-[color,background-color,transform] duration-150 hover:bg-gray-200 active:scale-95 whitespace-nowrap"
+                      >
+                        {copiedKey === 'invite-ticket' ? (
+                          <>
+                            <Check size={11} />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={11} />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
