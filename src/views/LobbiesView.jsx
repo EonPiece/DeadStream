@@ -2559,37 +2559,36 @@ export function LobbiesView({
                       }`}
                     />
                     {hostGameMenuOpen && (
-                      <ul
-                        role="listbox"
-                        className="absolute left-0 right-0 mt-1.5 z-30 max-h-56 overflow-y-auto bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)] py-1"
-                      >
-                        {eligibleGames.map((g) => {
-                          const selected = Number(g.appId) === Number(selectedGame?.appId);
-                          return (
-                            <li key={g.appId}>
-                              <button
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => {
-                                  setHostModalAppId(Number(g.appId));
-                                  setHostGameMenuOpen(false);
-                                }}
-                                className={`w-full px-3.5 py-2 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                                  selected
-                                    ? 'bg-white/[0.08] text-white'
-                                    : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
-                                }`}
-                              >
-                                <span className="truncate">{g.name}</span>
-                                {selected && (
-                                  <Check size={14} strokeWidth={2.5} className="text-emerald-400 shrink-0" />
-                                )}
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                      <div className="absolute left-0 right-0 mt-1.5 z-30 overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)]">
+                        <ul role="listbox" className="max-h-56 overflow-y-auto">
+                          {eligibleGames.map((g) => {
+                            const selected = Number(g.appId) === Number(selectedGame?.appId);
+                            return (
+                              <li key={g.appId}>
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  onClick={() => {
+                                    setHostModalAppId(Number(g.appId));
+                                    setHostGameMenuOpen(false);
+                                  }}
+                                  className={`w-full px-3.5 py-2.5 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                    selected
+                                      ? 'bg-white/[0.09] text-white'
+                                      : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+                                  }`}
+                                >
+                                  <span className="truncate">{g.name}</span>
+                                  {selected && (
+                                    <Check size={14} strokeWidth={2} className="text-white shrink-0" />
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
                     )}
                   </>
                 );
