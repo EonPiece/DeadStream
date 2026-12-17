@@ -2188,21 +2188,26 @@ export function LobbiesView({
 
               {activeGameNetwork.mode === 'host' && (
                 <div className="flex flex-wrap items-center justify-between gap-4 border-y border-white/[0.06] py-2.5 text-xs">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-gray-500">Room ID</span>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="shrink-0 text-gray-500">Room ID</span>
+                    <code className="font-mono text-xs text-gray-300 select-all">
+                      {activeGameNetwork.lobbyId}
+                    </code>
                     <button
                       type="button"
                       onClick={() => copyText('lobby-id', activeGameNetwork.lobbyId)}
-                      className="inline-flex items-center gap-1.5 font-mono text-gray-300 transition-colors hover:text-white"
-                      title="Copy Room ID"
+                      className="inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md bg-white px-2.5 text-[11.5px] font-normal text-black transition-[color,background-color,transform] duration-150 hover:bg-gray-200 active:scale-95 whitespace-nowrap"
                     >
-                      <span>
-                        {copiedKey === 'lobby-id' ? 'Copied' : activeGameNetwork.lobbyId}
-                      </span>
                       {copiedKey === 'lobby-id' ? (
-                        <Check size={11} className="text-emerald-400" />
+                        <>
+                          <Check size={11} />
+                          <span>Copied</span>
+                        </>
                       ) : (
-                        <Copy size={11} className="text-gray-500" />
+                        <>
+                          <Copy size={11} />
+                          <span>Copy</span>
+                        </>
                       )}
                     </button>
                   </div>
