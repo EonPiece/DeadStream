@@ -24,13 +24,10 @@ const MAX_PLAYER_PRESETS = [2, 4, 8, 12, 16];
 const MODE_TAG_PRESETS = ['Co-op', 'PvP', 'Campaign', 'Casual'];
 
 const INPUT_CLASS =
-  'h-8 w-full min-w-0 rounded-md border border-white/10 bg-[#1c1d1e] px-3 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 placeholder:text-gray-500';
+  'w-full h-8 bg-[#202123] text-zinc-100 placeholder:text-zinc-500 text-[13.5px] font-normal px-3.5 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors';
 
 const BTN_PRIMARY =
-  'inline-flex h-8 items-center justify-center rounded-md bg-white px-3.5 text-xs font-medium text-black transition-colors hover:bg-gray-200 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
-
-const BTN_SECONDARY =
-  'inline-flex h-8 items-center justify-center rounded-md bg-white/10 px-3 text-xs font-medium text-white transition-colors hover:bg-white/20 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
+  'inline-flex items-center justify-center px-4 py-2 text-[13px] font-normal bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] rounded-md transition-all cursor-pointer shadow-sm disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
 
 const formatBytes = (bytes) => {
   const n = Number(bytes || 0);
@@ -131,23 +128,27 @@ const FrostedDialog = ({ open, onClose, title, subtitle, children }) => {
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="frosted-menu-surface relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-white/10 bg-[#2F3030] p-7 shadow-2xl"
+        className="frosted-menu-surface relative z-10 w-full max-w-[440px] overflow-visible rounded-md border border-white/[0.1] bg-[#2B2C2E] shadow-[0_24px_80px_-12px_rgba(0,0,0,0.85)]"
       >
-        <div className="mb-5 flex items-start justify-between gap-4">
+        <div className="flex items-start justify-between px-6 pt-6 pb-5">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold tracking-tight text-white">{title}</h2>
-            {subtitle && <p className="mt-1.5 text-sm leading-relaxed text-gray-300">{subtitle}</p>}
+            <h2 className="text-[18px] font-normal tracking-tight text-white leading-snug">
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="mt-0.5 text-[13px] font-normal text-zinc-400">{subtitle}</p>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close dialog"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+            aria-label="Close modal"
+            className="p-1.5 -mr-1.5 -mt-1 text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] rounded-md transition-colors cursor-pointer"
           >
             <X size={16} />
           </button>
         </div>
-        {children}
+        <div className="px-6 pb-6">{children}</div>
       </div>
     </div>,
     document.body,
@@ -290,6 +291,8 @@ export function LobbiesView({
   const [joinModalOpen, setJoinModalOpen] = useState(false);
   const [hostModalOpen, setHostModalOpen] = useState(false);
   const [hostModalAppId, setHostModalAppId] = useState(0);
+  const [hostGameMenuOpen, setHostGameMenuOpen] = useState(false);
+  const hostGameSelectRef = useRef(null);
   const [gbModalGame, setGbModalGame] = useState(null);
   const [passwordPromptLobby, setPasswordPromptLobby] = useState(null);
   const [promptPassword, setPromptPassword] = useState('');
@@ -313,6 +316,21 @@ export function LobbiesView({
   const [whitelistInput, setWhitelistInput] = useState('');
   const [newPasswordDraft, setNewPasswordDraft] = useState('');
   const [peerFilter, setPeerFilter] = useState('');
+
+  useEffect(() => {
+    if (!hostModalOpen) setHostGameMenuOpen(false);
+  }, [hostModalOpen]);
+
+  useEffect(() => {
+    if (!hostGameMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (hostGameSelectRef.current && !hostGameSelectRef.current.contains(e.target)) {
+        setHostGameMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [hostGameMenuOpen]);
 
   const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
 
@@ -2493,10 +2511,11 @@ export function LobbiesView({
         open={hostModalOpen}
         onClose={() => {
           setHostModalOpen(false);
+          setHostGameMenuOpen(false);
           setErrorMsg('');
         }}
         title="Host Lobby"
-        subtitle="Launch a public room listed for other players or a private room shared by ID."
+        subtitle="Configure your room settings."
       >
         <form
           onSubmit={(e) => {
@@ -2506,62 +2525,85 @@ export function LobbiesView({
               setHostModalOpen(false);
             });
           }}
-          className="space-y-4"
+          className="space-y-5"
         >
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
+              className="rounded-md border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
             >
               {errorMsg}
             </div>
           )}
+
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">Game</label>
-            <div className="relative">
-              <select
-                value={hostModalAppId}
-                onChange={(e) => setHostModalAppId(Number(e.target.value))}
-                className="h-8 w-full appearance-none rounded-lg border border-white/10 bg-[#2b2c2d] pl-3 pr-8 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30"
-              >
-                {eligibleGames.map((g) => (
-                  <option key={g.appId} value={g.appId}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={13}
-                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400"
-              />
+            <label className="block text-[12px] font-normal text-zinc-400">Game</label>
+            <div className="relative" ref={hostGameSelectRef}>
+              {(() => {
+                const selectedGame = gamesById.get(Number(hostModalAppId)) || eligibleGames[0];
+                return (
+                  <>
+                    <button
+                      type="button"
+                      aria-haspopup="listbox"
+                      aria-expanded={hostGameMenuOpen}
+                      onClick={() => setHostGameMenuOpen((v) => !v)}
+                      className="w-full h-8 bg-[#202123] hover:bg-[#252629] text-zinc-100 text-[13.5px] font-normal px-3.5 pr-9 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors cursor-pointer flex items-center justify-between text-left"
+                    >
+                      <span className="truncate">{selectedGame?.name || 'Select a game'}</span>
+                    </button>
+                    <ChevronDown
+                      size={15}
+                      className={`text-zinc-500 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 transition-transform duration-150 ${
+                        hostGameMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                    {hostGameMenuOpen && (
+                      <ul
+                        role="listbox"
+                        className="absolute left-0 right-0 mt-1.5 z-30 max-h-56 overflow-y-auto bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)] py-1"
+                      >
+                        {eligibleGames.map((g) => {
+                          const selected = Number(g.appId) === Number(selectedGame?.appId);
+                          return (
+                            <li key={g.appId}>
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => {
+                                  setHostModalAppId(Number(g.appId));
+                                  setHostGameMenuOpen(false);
+                                }}
+                                className={`w-full px-3.5 py-2 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-white/[0.08] text-white'
+                                    : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+                                }`}
+                              >
+                                <span className="truncate">{g.name}</span>
+                                {selected && (
+                                  <Check size={14} strokeWidth={2.5} className="text-emerald-400 shrink-0" />
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-gray-300">Visibility</span>
-            <div className="inline-flex rounded-lg border border-white/10 bg-[#1c1d1e] p-0.5">
-              {[
-                { id: 'public', label: 'Public' },
-                { id: 'private', label: 'Private' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setHostVisibility(opt.id)}
-                  className={`rounded-md px-3 py-1 text-xs transition-colors ${
-                    hostVisibility === opt.id
-                      ? 'bg-[#2b2c2d] font-medium text-white'
-                      : 'text-gray-400 hover:text-gray-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-gray-300">Room Name</label>
+              <label htmlFor="host-room-name" className="block text-[12px] font-normal text-zinc-400">
+                Room Name
+              </label>
               <input
+                id="host-room-name"
                 type="text"
                 value={hostRoomName}
                 onChange={(e) => setHostRoomName(e.target.value)}
@@ -2570,8 +2612,11 @@ export function LobbiesView({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-gray-300">Password (Optional)</label>
+              <label htmlFor="host-room-password" className="block text-[12px] font-normal text-zinc-400">
+                Password <span className="text-zinc-500 font-normal">(optional)</span>
+              </label>
               <input
+                id="host-room-password"
                 type="password"
                 value={hostPassword}
                 onChange={(e) => setHostPassword(e.target.value)}
@@ -2580,60 +2625,100 @@ export function LobbiesView({
               />
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-gray-300">Mode</span>
-            <div className="inline-flex rounded-md border border-white/10 bg-[#1c1d1e] p-0.5">
-              {MODE_TAG_PRESETS.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setHostModeTag(tag)}
-                  className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
-                    hostModeTag === tag
-                      ? 'bg-[#2b2c2d] font-medium text-white'
-                      : 'text-gray-400 hover:text-gray-200'
+
+          <div className="space-y-3 pt-1">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[13px] font-normal text-zinc-300">Visibility</span>
+              <div className="inline-flex items-center gap-1">
+                {[
+                  { id: 'public', label: 'Public' },
+                  { id: 'private', label: 'Private' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setHostVisibility(opt.id)}
+                    className={`px-3 py-1.5 text-[12px] font-normal rounded-md transition-all cursor-pointer ${
+                      hostVisibility === opt.id
+                        ? 'bg-white/[0.1] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-normal text-zinc-300">Mode</span>
+              <div className="inline-flex items-center gap-1">
+                {MODE_TAG_PRESETS.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setHostModeTag(tag)}
+                    className={`px-2.5 py-1.5 text-[12px] font-normal rounded-md transition-all cursor-pointer ${
+                      hostModeTag === tag
+                        ? 'bg-white/[0.1] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[13px] font-normal text-zinc-300">Max Players</span>
+              <div className="inline-flex items-center gap-1">
+                {MAX_PLAYER_PRESETS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setHostMaxPlayers(n)}
+                    className={`w-8 py-1.5 text-[12px] font-normal rounded-md transition-all cursor-pointer text-center ${
+                      hostMaxPlayers === n
+                        ? 'bg-white/[0.1] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <label
+                htmlFor="host-whitelist-toggle"
+                className="text-[13px] font-normal text-zinc-300 cursor-pointer"
+              >
+                Whitelist only
+              </label>
+              <button
+                type="button"
+                id="host-whitelist-toggle"
+                role="switch"
+                aria-checked={hostWhitelistOnly}
+                onClick={() => setHostWhitelistOnly((v) => !v)}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none ${
+                  hostWhitelistOnly
+                    ? 'bg-emerald-500 border-emerald-400/50'
+                    : 'bg-white/[0.12] border-white/[0.08]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out ${
+                    hostWhitelistOnly ? 'translate-x-[18px]' : 'translate-x-1'
                   }`}
-                >
-                  {tag}
-                </button>
-              ))}
+                />
+              </button>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-gray-300">Max Players</span>
-            <div className="inline-flex rounded-md border border-white/10 bg-[#1c1d1e] p-0.5">
-              {MAX_PLAYER_PRESETS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setHostMaxPlayers(n)}
-                  className={`min-w-[1.9rem] rounded px-2 py-1 text-[11px] transition-colors ${
-                    hostMaxPlayers === n
-                      ? 'bg-[#2b2c2d] font-medium text-white'
-                      : 'text-gray-400 hover:text-gray-200'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center justify-between border-t border-white/[0.06] pt-3">
-            <span className="text-xs font-medium text-gray-300">Whitelist only</span>
-            <ToggleSwitch
-              label="Whitelist only"
-              checked={hostWhitelistOnly}
-              onChange={setHostWhitelistOnly}
-            />
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setHostModalOpen(false)}
-              className="px-3 py-1.5 text-sm font-medium text-gray-400 transition-colors hover:text-white"
-            >
-              Cancel
-            </button>
+
+          <div className="flex items-center justify-between pt-4">
             <button
               type="button"
               disabled={busyKey === 'save-draft'}
@@ -2641,21 +2726,31 @@ export function LobbiesView({
                 const target = gamesById.get(Number(hostModalAppId)) || eligibleGames[0];
                 void handleSaveRoomDraft(target);
               }}
-              className={`${BTN_SECONDARY} gap-1.5`}
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-normal text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer py-2 disabled:opacity-45"
             >
-              {busyKey === 'save-draft' ? <LoaderCircle size={12} className="animate-spin" /> : null}
-              <span>{busyKey === 'save-draft' ? 'Saving...' : 'Save Preset'}</span>
+              {busyKey === 'save-draft' && <LoaderCircle size={12} className="animate-spin" />}
+              <span>{busyKey === 'save-draft' ? 'Saving...' : 'Save preset'}</span>
             </button>
-            <button type="submit" disabled={busyKey === 'host'} className={`${BTN_PRIMARY} gap-1.5`}>
-              {busyKey === 'host' ? <LoaderCircle size={12} className="animate-spin" /> : null}
-              <span>
-                {busyKey === 'host'
-                  ? 'Starting...'
-                  : hostVisibility === 'public'
-                    ? 'Start Public Lobby'
-                    : 'Start Private Lobby'}
-              </span>
-            </button>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setHostModalOpen(false)}
+                className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={busyKey === 'host'} className={`${BTN_PRIMARY} gap-1.5`}>
+                {busyKey === 'host' && <LoaderCircle size={12} className="animate-spin" />}
+                <span>
+                  {busyKey === 'host'
+                    ? 'Starting...'
+                    : hostVisibility === 'public'
+                      ? 'Start Public Lobby'
+                      : 'Start Private Lobby'}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
       </FrostedDialog>
@@ -2667,19 +2762,19 @@ export function LobbiesView({
           setErrorMsg('');
         }}
         title="Join Private Lobby"
-        subtitle="Enter a Lobby ID (ds-...) or pb1: invite code along with the password if set."
+        subtitle="Enter a Lobby ID (ds-...) or pb1: invite code."
       >
         <form onSubmit={handleJoinSubmit} className="space-y-4">
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
+              className="rounded-md border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
             >
               {errorMsg}
             </div>
           )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">
+            <label className="block text-[12px] font-normal text-zinc-400">
               Lobby ID or Invite Code
             </label>
             <input
@@ -2692,7 +2787,9 @@ export function LobbiesView({
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">Password (Optional)</label>
+            <label className="block text-[12px] font-normal text-zinc-400">
+              Password <span className="text-zinc-500 font-normal">(optional)</span>
+            </label>
             <input
               type="password"
               value={joinPassword}
@@ -2701,11 +2798,11 @@ export function LobbiesView({
               className={INPUT_CLASS}
             />
           </div>
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-3">
             <button
               type="button"
               onClick={() => setJoinModalOpen(false)}
-              className="px-3 py-1.5 text-sm font-medium text-gray-400 transition-colors hover:text-white"
+              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -2727,7 +2824,9 @@ export function LobbiesView({
         title={passwordPromptLobby?.name || 'Enter Password'}
         subtitle={
           passwordPromptLobby
-            ? `${passwordPromptLobby.gameTitle} · Hosted by ${passwordPromptLobby.hostName}`
+            ? passwordPromptLobby.hostName
+              ? `${passwordPromptLobby.gameTitle} · Hosted by ${passwordPromptLobby.hostName}`
+              : passwordPromptLobby.gameTitle || 'Enter the lobby password to connect.'
             : ''
         }
       >
@@ -2747,13 +2846,13 @@ export function LobbiesView({
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
+              className="rounded-md border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
             >
               {errorMsg}
             </div>
           )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">Lobby Password</label>
+            <label className="block text-[12px] font-normal text-zinc-400">Lobby Password</label>
             <input
               type="password"
               value={promptPassword}
@@ -2763,14 +2862,14 @@ export function LobbiesView({
               className={INPUT_CLASS}
             />
           </div>
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-3">
             <button
               type="button"
               onClick={() => {
                 setPasswordPromptLobby(null);
                 setPromptPassword('');
               }}
-              className="px-3 py-1.5 text-sm font-medium text-gray-400 transition-colors hover:text-white"
+              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -2807,13 +2906,13 @@ export function LobbiesView({
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-lg border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
+              className="rounded-md border border-red-500/30 bg-red-500/15 p-3 text-xs text-red-300 break-words"
             >
               {errorMsg}
             </div>
           )}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">In-Game Nickname</label>
+            <label className="block text-[12px] font-normal text-zinc-400">In-Game Nickname</label>
             <input
               type="text"
               value={gbNickDraft}
@@ -2823,7 +2922,7 @@ export function LobbiesView({
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-gray-300">LAN Listen Port</label>
+            <label className="block text-[12px] font-normal text-zinc-400">LAN Listen Port</label>
             <input
               type="number"
               min={1024}
@@ -2833,11 +2932,11 @@ export function LobbiesView({
               className={`${INPUT_CLASS} font-mono`}
             />
           </div>
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex items-center justify-end gap-2.5 pt-3">
             <button
               type="button"
               onClick={() => setGbModalGame(null)}
-              className="px-3 py-1.5 text-sm font-medium text-gray-400 transition-colors hover:text-white"
+              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
