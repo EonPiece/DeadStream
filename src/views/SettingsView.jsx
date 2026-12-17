@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { FolderOpen, Trash2, ChevronDown, Download, RefreshCw, LoaderCircle, CheckCircle2, Archive, Upload, Cloud, Link2, Unlink } from 'lucide-react';
+import { FolderOpen, Trash2, Download, RefreshCw, LoaderCircle, CheckCircle2, Archive, Upload, Cloud, Link2, Unlink } from 'lucide-react';
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { DialogShell } from '../components/modals/DialogShell';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
+import { CleanSelect } from '../components/ui/CleanSelect';
 import { Checkbox } from '../components/ui/Checkbox';
 import { SyncBreadcrumbBar, SyncBranchNode, SyncCollapsibleBody } from '../components/ui/SyncBreadcrumbTree';
 import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
@@ -645,20 +646,18 @@ export const SettingsView = ({
                 />
               </SettingRow>
               <SettingRow title="Open on launch" description="Choose which page DeadStream opens to." last>
-                <div className="relative">
-                  <select
-                    value={startupPage}
-                    onChange={(event) => onStartupPageChange(event.target.value)}
-                    aria-label="Open on launch"
-                    className="h-8 cursor-pointer appearance-none rounded-lg border border-white/10 bg-[#2b2c2d] pl-3 pr-8 text-xs font-medium text-white outline-none transition-colors hover:border-white/20 hover:bg-[#323334] focus-visible:ring-1 focus-visible:ring-white/40"
-                  >
-                    <option value="home">Home</option>
-                    <option value="search">Search</option>
-                    <option value="library">Library</option>
-                    <option value="lobbies">Lobbies</option>
-                  </select>
-                  <ChevronDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                </div>
+                <CleanSelect
+                  ariaLabel="Open on launch"
+                  value={startupPage}
+                  onChange={onStartupPageChange}
+                  className="w-36"
+                  options={[
+                    { value: 'home', label: 'Home' },
+                    { value: 'search', label: 'Search' },
+                    { value: 'library', label: 'Library' },
+                    { value: 'lobbies', label: 'Lobbies' },
+                  ]}
+                />
               </SettingRow>
             </div>
           </section>
@@ -1546,19 +1545,17 @@ export const SettingsView = ({
                 description="How many recent save snapshots DeadStream keeps per game before pruning older ones."
                 last
               >
-                <div className="relative">
-                  <select
-                    aria-label="Rolling save backup limit"
-                    value={syncSettings.maxSnapshots}
-                    onChange={(event) => updateSyncSettings({ maxSnapshots: Number(event.target.value) })}
-                    className="h-8 appearance-none rounded-lg border border-white/10 bg-[#1c1d1e] pl-3 pr-8 text-xs text-gray-200 outline-none transition-colors hover:border-white/20 focus:border-white/30 focus-visible:ring-1 focus-visible:ring-white/40"
-                  >
-                    <option value={3}>Keep last 3</option>
-                    <option value={4}>Keep last 4</option>
-                    <option value={5}>Keep last 5</option>
-                  </select>
-                  <ChevronDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                </div>
+                <CleanSelect
+                  ariaLabel="Rolling save backup limit"
+                  value={syncSettings.maxSnapshots}
+                  onChange={(val) => updateSyncSettings({ maxSnapshots: Number(val) })}
+                  className="w-36"
+                  options={[
+                    { value: 3, label: 'Keep last 3' },
+                    { value: 4, label: 'Keep last 4' },
+                    { value: 5, label: 'Keep last 5' },
+                  ]}
+                />
               </SettingRow>
             </div>
             {driveBusy === 'sync' && driveProgressText && (

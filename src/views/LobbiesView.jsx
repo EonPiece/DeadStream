@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
-  ChevronDown,
   Copy,
   LoaderCircle,
   MoreHorizontal,
@@ -18,6 +17,7 @@ import { OverlayScrollbar, useOverlayScrollbar } from '../hooks/useOverlayScroll
 import { SteamArtworkImage, useSteamArtwork } from '../lib/gameMedia';
 import { typeClass } from '../components/ui/Button';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
+import { CleanSelect } from '../components/ui/CleanSelect';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
 
 const MAX_PLAYER_PRESETS = [2, 4, 8, 12, 16];
@@ -291,8 +291,6 @@ export function LobbiesView({
   const [joinModalOpen, setJoinModalOpen] = useState(false);
   const [hostModalOpen, setHostModalOpen] = useState(false);
   const [hostModalAppId, setHostModalAppId] = useState(0);
-  const [hostGameMenuOpen, setHostGameMenuOpen] = useState(false);
-  const hostGameSelectRef = useRef(null);
   const [gbModalGame, setGbModalGame] = useState(null);
   const [passwordPromptLobby, setPasswordPromptLobby] = useState(null);
   const [promptPassword, setPromptPassword] = useState('');
@@ -316,21 +314,6 @@ export function LobbiesView({
   const [whitelistInput, setWhitelistInput] = useState('');
   const [newPasswordDraft, setNewPasswordDraft] = useState('');
   const [peerFilter, setPeerFilter] = useState('');
-
-  useEffect(() => {
-    if (!hostModalOpen) setHostGameMenuOpen(false);
-  }, [hostModalOpen]);
-
-  useEffect(() => {
-    if (!hostGameMenuOpen) return undefined;
-    const onPointerDown = (e) => {
-      if (hostGameSelectRef.current && !hostGameSelectRef.current.contains(e.target)) {
-        setHostGameMenuOpen(false);
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [hostGameMenuOpen]);
 
   const steamFolder = customSteamFolder || steamSnapshot?.steamRoot || null;
 
@@ -2511,7 +2494,6 @@ export function LobbiesView({
         open={hostModalOpen}
         onClose={() => {
           setHostModalOpen(false);
-          setHostGameMenuOpen(false);
           setErrorMsg('');
         }}
         title="Host Lobby"
@@ -2538,62 +2520,13 @@ export function LobbiesView({
 
           <div className="space-y-1.5">
             <label className="block text-[12px] font-normal text-zinc-400">Game</label>
-            <div className="relative" ref={hostGameSelectRef}>
-              {(() => {
-                const selectedGame = gamesById.get(Number(hostModalAppId)) || eligibleGames[0];
-                return (
-                  <>
-                    <button
-                      type="button"
-                      aria-haspopup="listbox"
-                      aria-expanded={hostGameMenuOpen}
-                      onClick={() => setHostGameMenuOpen((v) => !v)}
-                      className="w-full h-8 bg-[#202123] hover:bg-[#252629] text-zinc-100 text-[13.5px] font-normal px-3.5 pr-9 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors cursor-pointer flex items-center justify-between text-left"
-                    >
-                      <span className="truncate">{selectedGame?.name || 'Select a game'}</span>
-                    </button>
-                    <ChevronDown
-                      size={15}
-                      className={`text-zinc-500 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 transition-transform duration-150 ${
-                        hostGameMenuOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                    {hostGameMenuOpen && (
-                      <div className="absolute left-0 right-0 mt-1.5 z-30 overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)]">
-                        <ul role="listbox" className="max-h-56 overflow-y-auto">
-                          {eligibleGames.map((g) => {
-                            const selected = Number(g.appId) === Number(selectedGame?.appId);
-                            return (
-                              <li key={g.appId}>
-                                <button
-                                  type="button"
-                                  role="option"
-                                  aria-selected={selected}
-                                  onClick={() => {
-                                    setHostModalAppId(Number(g.appId));
-                                    setHostGameMenuOpen(false);
-                                  }}
-                                  className={`w-full px-3.5 py-2.5 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                                    selected
-                                      ? 'bg-white/[0.09] text-white'
-                                      : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
-                                  }`}
-                                >
-                                  <span className="truncate">{g.name}</span>
-                                  {selected && (
-                                    <Check size={14} strokeWidth={2} className="text-white shrink-0" />
-                                  )}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
+            <CleanSelect
+              ariaLabel="Game"
+              value={(gamesById.get(Number(hostModalAppId)) || eligibleGames[0])?.appId ?? ''}
+              onChange={(val) => setHostModalAppId(Number(val))}
+              placeholder="Select a game"
+              options={eligibleGames.map((g) => ({ value: g.appId, label: g.name }))}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
