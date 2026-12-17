@@ -28,13 +28,6 @@ const INPUT_CLASS =
 const BTN_PRIMARY =
   'inline-flex h-8 items-center justify-center px-3.5 text-[13px] font-normal bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] rounded-md transition-all cursor-pointer shadow-sm disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
 
-const formatBytes = (bytes) => {
-  const n = Number(bytes || 0);
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-};
-
 const formatShortPeerTag = (peerId) => {
   if (!peerId) return '';
   const clean = String(peerId).replace(/^pb_/, '');
@@ -1122,23 +1115,22 @@ export function LobbiesView({
 
     return (
       <section className={isHostView ? 'lg:col-span-7' : 'max-w-4xl'}>
-        <div className="flex items-center gap-3">
-          <h2 className="text-sm font-normal text-white">
+        <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
+          <h2 className="text-xs font-medium text-gray-400">
             Players ({activeGameNetwork.peers.length})
           </h2>
-          <div className="h-px flex-1 bg-white/[0.08]" />
           {activeGameNetwork.peers.length > 6 && (
             <input
               type="text"
               value={peerFilter}
               onChange={(e) => setPeerFilter(e.target.value)}
               placeholder="Filter players…"
-              className="h-7 w-40 rounded-md bg-white/[0.07] px-2.5 text-xs text-white outline-none transition-colors focus:bg-white/[0.11] placeholder:text-gray-500"
+              className="h-7 w-40 rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 text-xs text-white outline-none transition-colors focus:border-white/25 placeholder:text-gray-500"
             />
           )}
         </div>
 
-        <div className="mt-3 divide-y divide-white/[0.05]">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {filteredPeers.map((peer) => {
             const isSelf = peer.peerId === lobbyState?.identity?.peerId;
             const isWhitelisted =
@@ -1152,116 +1144,115 @@ export function LobbiesView({
             return (
               <div
                 key={peer.peerId}
-                className="group flex flex-wrap items-center justify-between gap-3 px-2 py-3 transition-colors hover:bg-white/[0.025]"
+                className="group relative flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#222324] px-4 py-3 transition-colors hover:bg-[#27282a]"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="truncate text-sm font-normal text-white">
-                    {peer.displayName}
-                  </span>
-                  {peer.isHost && <span className="text-xs text-emerald-400">Host</span>}
-                  {isWhitelisted && <span className="text-xs text-gray-400">Whitelisted</span>}
-                  {isSelf && <span className="text-xs text-gray-500">You</span>}
-                  <button
-                    type="button"
-                    onClick={() => copyText(`pid-${peer.peerId}`, peer.peerId)}
-                    className="font-mono text-[11px] text-gray-500 transition-colors hover:text-gray-200"
-                    title={`Peer ID: ${peer.peerId} (Click to copy)`}
-                  >
-                    {copiedKey === `pid-${peer.peerId}`
-                      ? 'Copied'
-                      : formatShortPeerTag(peer.peerId)}
-                  </button>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate text-sm font-normal text-white">
+                      {peer.displayName}
+                    </span>
+                    {peer.isHost && <span className="text-xs text-emerald-400">Host</span>}
+                    {isWhitelisted && <span className="text-xs text-gray-400">Whitelisted</span>}
+                    {isSelf && <span className="text-xs text-gray-500">You</span>}
+                  </div>
+                  <div className="flex items-center gap-2.5 font-mono text-[11px] text-gray-400">
+                    <button
+                      type="button"
+                      onClick={() => copyText(`p-ip-${peer.peerId}`, peer.virtualIp)}
+                      className="transition-colors hover:text-white"
+                      title="Copy virtual IP"
+                    >
+                      {copiedKey === `p-ip-${peer.peerId}` ? 'Copied' : peer.virtualIp}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyText(`pid-${peer.peerId}`, peer.peerId)}
+                      className="text-gray-500 transition-colors hover:text-gray-200"
+                      title={`Peer ID: ${peer.peerId} (Click to copy)`}
+                    >
+                      {copiedKey === `pid-${peer.peerId}`
+                        ? 'Copied'
+                        : formatShortPeerTag(peer.peerId)}
+                    </button>
+                    {!peer.isHost && peer.pingMs != null && (
+                      <span className="tabular-nums text-gray-400">{peer.pingMs}ms</span>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-4 font-mono text-xs text-gray-400">
-                  <button
-                    type="button"
-                    onClick={() => copyText(`p-ip-${peer.peerId}`, peer.virtualIp)}
-                    className="transition-colors hover:text-white"
-                  >
-                    {copiedKey === `p-ip-${peer.peerId}` ? 'Copied' : peer.virtualIp}
-                  </button>
-                  <span className="w-11 text-right tabular-nums">
-                    {peer.pingMs != null ? `${peer.pingMs}ms` : '—'}
-                  </span>
-                  <span className="hidden sm:inline text-gray-500 tabular-nums">
-                    {formatBytes(peer.rxBytes)} / {formatBytes(peer.txBytes)}
-                  </span>
-
-                  {isHostView && !peer.isHost && !isSelf && (
-                    <div className="relative font-sans" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        disabled={actingOnPeer}
-                        onClick={() => setOpenPeerMenuId(menuOpen ? null : peer.peerId)}
-                        aria-label={`Manage ${peer.displayName}`}
-                        className="flex h-7 w-7 items-center justify-center text-gray-500 transition-colors hover:text-white disabled:opacity-45"
-                      >
-                        {actingOnPeer ? (
-                          <LoaderCircle size={14} className="animate-spin" />
-                        ) : (
-                          <MoreHorizontal size={16} />
-                        )}
-                      </button>
-                      <FluidMenu
-                        open={menuOpen}
-                        onSelect={(item) => {
-                          setOpenPeerMenuId(null);
-                          if (item.id === 'wl') {
-                            void runAction(
-                              `wl-${peer.peerId}`,
-                              () =>
-                                invoke(
-                                  isWhitelisted
-                                    ? 'lobbies_remove_whitelist'
-                                    : 'lobbies_add_whitelist',
-                                  {
-                                    lobbyId: activeGameNetwork.lobbyId,
-                                    peerId: peer.peerId,
-                                  },
-                                ),
-                              isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
-                            );
-                          }
-                          if (item.id === 'kick') {
-                            void runAction(
-                              `kick-${peer.peerId}`,
-                              () =>
-                                invoke('lobbies_kick_peer', {
+                {isHostView && !peer.isHost && !isSelf && (
+                  <div className="relative shrink-0 font-sans" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      disabled={actingOnPeer}
+                      onClick={() => setOpenPeerMenuId(menuOpen ? null : peer.peerId)}
+                      aria-label={`Manage ${peer.displayName}`}
+                      className="flex h-7 w-7 items-center justify-center text-gray-400 transition-colors hover:text-white disabled:opacity-45"
+                    >
+                      {actingOnPeer ? (
+                        <LoaderCircle size={14} className="animate-spin" />
+                      ) : (
+                        <MoreHorizontal size={16} />
+                      )}
+                    </button>
+                    <FluidMenu
+                      open={menuOpen}
+                      onSelect={(item) => {
+                        setOpenPeerMenuId(null);
+                        if (item.id === 'wl') {
+                          void runAction(
+                            `wl-${peer.peerId}`,
+                            () =>
+                              invoke(
+                                isWhitelisted
+                                  ? 'lobbies_remove_whitelist'
+                                  : 'lobbies_add_whitelist',
+                                {
                                   lobbyId: activeGameNetwork.lobbyId,
                                   peerId: peer.peerId,
-                                  reason: 'Kicked by host',
-                                }),
-                              `Kicked ${peer.displayName}.`,
-                            );
-                          }
-                          if (item.id === 'block') {
-                            void runAction(
-                              `block-${peer.peerId}`,
-                              () =>
-                                invoke('lobbies_block_peer', {
-                                  lobbyId: activeGameNetwork.lobbyId,
-                                  peerId: peer.peerId,
-                                  reason: 'Blocked by host',
-                                }),
-                              `Blocked ${peer.displayName}.`,
-                            );
-                          }
-                        }}
-                        items={[
-                          {
-                            id: 'wl',
-                            label: isWhitelisted
-                              ? 'Remove from Whitelist'
-                              : 'Add to Whitelist',
-                          },
-                          { id: 'kick', label: 'Kick Player' },
-                          { id: 'block', label: 'Block Player', danger: true },
-                        ]}
-                      />
-                    </div>
-                  )}
-                </div>
+                                },
+                              ),
+                            isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
+                          );
+                        }
+                        if (item.id === 'kick') {
+                          void runAction(
+                            `kick-${peer.peerId}`,
+                            () =>
+                              invoke('lobbies_kick_peer', {
+                                lobbyId: activeGameNetwork.lobbyId,
+                                peerId: peer.peerId,
+                                reason: 'Kicked by host',
+                              }),
+                            `Kicked ${peer.displayName}.`,
+                          );
+                        }
+                        if (item.id === 'block') {
+                          void runAction(
+                            `block-${peer.peerId}`,
+                            () =>
+                              invoke('lobbies_block_peer', {
+                                lobbyId: activeGameNetwork.lobbyId,
+                                peerId: peer.peerId,
+                                reason: 'Blocked by host',
+                              }),
+                            `Blocked ${peer.displayName}.`,
+                          );
+                        }
+                      }}
+                      items={[
+                        {
+                          id: 'wl',
+                          label: isWhitelisted
+                            ? 'Remove from Whitelist'
+                            : 'Add to Whitelist',
+                        },
+                        { id: 'kick', label: 'Kick Player' },
+                        { id: 'block', label: 'Block Player', danger: true },
+                      ]}
+                    />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -2248,13 +2239,10 @@ export function LobbiesView({
                   {renderPlayersSection(true)}
 
                   <section className="lg:col-span-5">
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-sm font-normal text-white">Room Settings</h2>
-                      <div className="h-px flex-1 bg-white/[0.08]" />
-                    </div>
+                    <h2 className="mb-2.5 px-0.5 text-xs font-medium text-gray-400">Room Settings</h2>
 
-                    <div className="mt-3 divide-y divide-white/[0.05]">
-                      <div className="flex items-center justify-between gap-4 py-3.5 px-2 transition-colors hover:bg-white/[0.02]">
+                    <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#222324] divide-y divide-white/[0.06]">
+                      <div className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.02]">
                         <div>
                           <div className="text-sm font-normal text-white">List in Public Lobbies</div>
                           <div className="mt-0.5 text-xs text-gray-400">
@@ -2286,7 +2274,7 @@ export function LobbiesView({
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-4 py-3.5 px-2 transition-colors hover:bg-white/[0.02]">
+                      <div className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.02]">
                         <div>
                           <div className="text-sm font-normal text-white">Lock Room</div>
                           <div className="mt-0.5 text-xs text-gray-400">
@@ -2308,7 +2296,7 @@ export function LobbiesView({
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-4 py-3.5 px-2 transition-colors hover:bg-white/[0.02]">
+                      <div className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.02]">
                         <div>
                           <div className="text-sm font-normal text-white">Whitelist Only</div>
                           <div className="mt-0.5 text-xs text-gray-400">
@@ -2330,7 +2318,7 @@ export function LobbiesView({
                         />
                       </div>
 
-                      <div className="space-y-2 py-3.5 px-2">
+                      <div className="space-y-2 px-4 py-3.5">
                         <div className="text-sm font-normal text-white">Password</div>
                         <div className="flex items-center gap-2">
                           <input
@@ -2342,7 +2330,7 @@ export function LobbiesView({
                                 ? 'New password'
                                 : 'Set password'
                             }
-                            className="h-9 flex-1 min-w-0 rounded-md bg-white/[0.06] px-3 text-sm text-white outline-none transition-colors focus:bg-white/[0.09] placeholder:text-gray-500"
+                            className="h-7 flex-1 min-w-0 rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 text-xs text-white outline-none transition-colors focus:border-white/25 placeholder:text-gray-500"
                           />
                           <button
                             type="button"
@@ -2366,7 +2354,7 @@ export function LobbiesView({
                                 }
                               })
                             }
-                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-md bg-white/10 px-3.5 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45 whitespace-nowrap"
+                            className="inline-flex h-7 shrink-0 items-center justify-center rounded-md bg-white/10 px-2.5 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45 whitespace-nowrap"
                           >
                             {busyKey === 'set-pw'
                               ? 'Saving...'
@@ -2377,7 +2365,7 @@ export function LobbiesView({
                         </div>
                       </div>
 
-                      <div className="space-y-2.5 py-3.5 px-2">
+                      <div className="space-y-2.5 px-4 py-3.5">
                         <div className="text-sm font-normal text-white">Whitelist</div>
                         <div className="flex items-center gap-2">
                           <input
@@ -2385,7 +2373,7 @@ export function LobbiesView({
                             value={whitelistInput}
                             onChange={(e) => setWhitelistInput(e.target.value)}
                             placeholder="pb_..."
-                            className="h-9 flex-1 min-w-0 rounded-md bg-white/[0.06] px-3 font-mono text-xs text-white outline-none transition-colors focus:bg-white/[0.09] placeholder:text-gray-500"
+                            className="h-7 flex-1 min-w-0 rounded-md border border-white/10 bg-[#1c1d1e] px-2.5 font-mono text-xs text-white outline-none transition-colors focus:border-white/25 placeholder:text-gray-500"
                           />
                           <button
                             type="button"
@@ -2404,7 +2392,7 @@ export function LobbiesView({
                                 if (res) setWhitelistInput('');
                               });
                             }}
-                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-md bg-white/10 px-3.5 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45 whitespace-nowrap"
+                            className="inline-flex h-7 shrink-0 items-center justify-center rounded-md bg-white/10 px-2.5 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45 whitespace-nowrap"
                           >
                             {busyKey === 'wl-add' ? 'Adding...' : 'Add'}
                           </button>
@@ -2441,7 +2429,7 @@ export function LobbiesView({
                       </div>
 
                       {activeGameNetwork.blocklist.length > 0 && (
-                        <div className="space-y-2 py-3.5 px-2">
+                        <div className="space-y-2 px-4 py-3.5">
                           <div className="text-sm font-normal text-white">Blocked Players</div>
                           <div className="space-y-2">
                             {activeGameNetwork.blocklist.map((entry) => (
@@ -2469,7 +2457,7 @@ export function LobbiesView({
                                       `Unblocked ${entry.displayName}.`,
                                     )
                                   }
-                                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-md bg-white/10 px-3 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45"
+                                  className="inline-flex h-7 shrink-0 items-center justify-center rounded-md bg-white/10 px-2.5 text-xs font-normal text-white transition-colors hover:bg-white/20 disabled:opacity-45"
                                 >
                                   {busyKey === `unblock-${entry.peerId}` ? 'Unblocking...' : 'Unblock'}
                                 </button>
