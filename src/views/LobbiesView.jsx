@@ -21,7 +21,6 @@ import { CleanSelect } from '../components/ui/CleanSelect';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../fluidHover.jsx';
 
 const MAX_PLAYER_PRESETS = [2, 4, 8, 12, 16];
-const MODE_TAG_PRESETS = ['Co-op', 'PvP', 'Campaign', 'Casual'];
 
 const INPUT_CLASS =
   'w-full h-8 bg-[#202123] text-zinc-100 placeholder:text-zinc-500 text-[13.5px] font-normal px-3.5 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors';
@@ -300,7 +299,6 @@ export function LobbiesView({
 
   const [hostRoomName, setHostRoomName] = useState('');
   const [hostVisibility, setHostVisibility] = useState('public');
-  const [hostModeTag, setHostModeTag] = useState('Co-op');
   const [hostPassword, setHostPassword] = useState('');
   const [hostMaxPlayers, setHostMaxPlayers] = useState(8);
   const [hostWhitelistOnly, setHostWhitelistOnly] = useState(false);
@@ -822,7 +820,7 @@ export function LobbiesView({
           maxPlayers: Number(hostMaxPlayers) || 8,
           whitelistOnly: hostWhitelistOnly,
           visibility: hostVisibility,
-          modeTag: hostModeTag,
+          modeTag: 'LAN',
           lobbyId: null,
           steamFolder,
           customTargetFolder: targetGame.customTargetFolder || null,
@@ -839,30 +837,6 @@ export function LobbiesView({
       if (created?.lobbyId) setSelectedLobbyId(created.lobbyId);
       onDone?.(res);
       void fetchPublicLobbies(false);
-    }
-  };
-
-  const handleSaveRoomDraft = async (targetGame) => {
-    if (!targetGame) return;
-    const res = await runAction(
-      'save-draft',
-      () =>
-        invoke('lobbies_save_room', {
-          appId: targetGame.appId,
-          gameTitle: targetGame.name,
-          lobbyId: null,
-          name: hostRoomName.trim() || `${targetGame.name} Lobby`,
-          maxPlayers: Number(hostMaxPlayers) || 8,
-          whitelistOnly: hostWhitelistOnly,
-          visibility: hostVisibility,
-          modeTag: hostModeTag,
-        }),
-      'Preset saved.',
-    );
-    if (res) {
-      setHostRoomName('');
-      setHostPassword('');
-      setHostModalOpen(false);
     }
   };
 
@@ -1062,7 +1036,6 @@ export function LobbiesView({
     setHostRoomName('');
     setHostPassword('');
     setHostVisibility('public');
-    setHostModeTag('Co-op');
     setHostModalOpen(true);
   };
 
@@ -2539,7 +2512,7 @@ export function LobbiesView({
                 type="text"
                 value={hostRoomName}
                 onChange={(e) => setHostRoomName(e.target.value)}
-                placeholder="Co-op Room"
+                placeholder="LAN Room"
                 className={INPUT_CLASS}
               />
             </div>
@@ -2577,26 +2550,6 @@ export function LobbiesView({
                     }`}
                   >
                     {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-normal text-zinc-300">Mode</span>
-              <div className="inline-flex items-center gap-1">
-                {MODE_TAG_PRESETS.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setHostModeTag(tag)}
-                    className={`px-2.5 py-1.5 text-[12px] font-normal rounded-md transition-all cursor-pointer ${
-                      hostModeTag === tag
-                        ? 'bg-white/[0.1] text-white'
-                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]'
-                    }`}
-                  >
-                    {tag}
                   </button>
                 ))}
               </div>
@@ -2650,39 +2603,24 @@ export function LobbiesView({
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-4">
+          <div className="flex items-center justify-end gap-2 pt-3">
             <button
               type="button"
-              disabled={busyKey === 'save-draft'}
-              onClick={() => {
-                const target = gamesById.get(Number(hostModalAppId)) || eligibleGames[0];
-                void handleSaveRoomDraft(target);
-              }}
-              className="inline-flex h-8 items-center gap-1.5 text-[12.5px] font-normal text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer disabled:opacity-45"
+              onClick={() => setHostModalOpen(false)}
+              className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
-              {busyKey === 'save-draft' && <LoaderCircle size={12} className="animate-spin" />}
-              <span>{busyKey === 'save-draft' ? 'Saving...' : 'Save preset'}</span>
+              Cancel
             </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setHostModalOpen(false)}
-                className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button type="submit" disabled={busyKey === 'host'} className={`${BTN_PRIMARY} gap-1.5`}>
-                {busyKey === 'host' && <LoaderCircle size={12} className="animate-spin" />}
-                <span>
-                  {busyKey === 'host'
-                    ? 'Starting...'
-                    : hostVisibility === 'public'
-                      ? 'Start Public Lobby'
-                      : 'Start Private Lobby'}
-                </span>
-              </button>
-            </div>
+            <button type="submit" disabled={busyKey === 'host'} className={`${BTN_PRIMARY} gap-1.5`}>
+              {busyKey === 'host' && <LoaderCircle size={12} className="animate-spin" />}
+              <span>
+                {busyKey === 'host'
+                  ? 'Starting...'
+                  : hostVisibility === 'public'
+                    ? 'Start Public Lobby'
+                    : 'Start Private Lobby'}
+              </span>
+            </button>
           </div>
         </form>
       </FrostedDialog>
