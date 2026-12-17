@@ -601,7 +601,6 @@ export function LobbiesView({
     const items = [];
     const seenIds = new Set();
 
-    // 1. Live active sessions pinned first at the front of Recent Lobbies
     for (const net of activeNetworks) {
       const hist = historyByLobbyId.get(net.lobbyId);
       const hit =
@@ -627,7 +626,6 @@ export function LobbiesView({
       });
     }
 
-    // 2. Non-active recent rooms follow (staying visible even when also bookmarked in Saved Lobbies)
     for (const room of all) {
       if (seenIds.has(room.lobbyId)) continue;
       if (room.saved && (!room.lastUsedAt || room.lastUsedAt === 0)) continue;
@@ -746,7 +744,7 @@ export function LobbiesView({
     }, 1400);
   };
 
-  const runAction = async (key, fn, okMessage = '') => {
+  const runAction = async (key, fn, okMessage = '', onError = null) => {
     setBusyKey(key);
     setErrorMsg('');
     try {
@@ -760,6 +758,9 @@ export function LobbiesView({
       return res;
     } catch (e) {
       const msg = typeof e === 'string' ? e : String(e);
+      if (onError?.(msg) === true) {
+        return null;
+      }
       if (hasModalErrorScopeRef.current) {
         setErrorMsg(msg);
       } else {
@@ -890,7 +891,13 @@ export function LobbiesView({
     );
   };
 
-  const connectWithTicketOrId = async (codeOrId, password, expectedAppId, busyTag) => {
+  const connectWithTicketOrId = async (
+    codeOrId,
+    password,
+    expectedAppId,
+    busyTag,
+    promptFallbackMeta = null,
+  ) => {
     if (activeGuestSession) {
       const msg = `You can only join one lobby at a time. Leave "${activeGuestSession.roomName}" first.`;
       if (hasModalErrorScopeRef.current) {
@@ -901,18 +908,33 @@ export function LobbiesView({
       return null;
     }
     const target = resolveTargetGameMeta(codeOrId, expectedAppId);
+    const hasPw = Boolean(password && password.trim());
     const res = await runAction(
       busyTag,
       () =>
         invoke('lobbies_join_room', {
           inviteCode: codeOrId.trim(),
-          password: password && password.trim() ? password : null,
+          password: hasPw ? password : null,
           expectedAppId: expectedAppId ? Number(expectedAppId) : null,
           steamFolder,
           customTargetFolder: target?.customTargetFolder || null,
           backendUrl: backendApiUrl || null,
         }),
       'Connected to lobby.',
+      !hasPw && promptFallbackMeta
+        ? (msg) => {
+            if (/password\s+required|invalid\s+password/i.test(msg)) {
+              setErrorMsg('');
+              setPromptPassword('');
+              setPasswordPromptLobby({
+                ...promptFallbackMeta,
+                hasPassword: true,
+              });
+              return true;
+            }
+            return false;
+          }
+        : null,
     );
     if (res) {
       setJoinInvite('');
@@ -1006,6 +1028,12 @@ export function LobbiesView({
       null,
       Number(room.appId),
       `join-${keyPrefix}-${room.lobbyId}`,
+      {
+        lobbyId: targetCode,
+        name: room.name || room.gameTitle || 'Private Lobby',
+        gameTitle: room.gameTitle || '',
+        appId: Number(room.appId) || 0,
+      },
     );
   };
 
@@ -1075,7 +1103,6 @@ export function LobbiesView({
         className="h-full overflow-y-auto overscroll-y-none px-4 pb-12 pt-14 sm:px-6 sm:pt-16 lg:px-12"
       >
         <div className="mx-auto max-w-[1400px] pb-20 space-y-8">
-          {/* Header (Matches LibraryView) */}
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
             <div className="min-w-0">
               {activeGameNetwork && (
@@ -1237,7 +1264,6 @@ export function LobbiesView({
             )}
           </div>
 
-          {/* Wintun / Admin Notice (Minimal Strip) */}
           {needsDriverBanner && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3 text-xs text-gray-400">
               <div className="flex items-center gap-2">
@@ -1278,7 +1304,6 @@ export function LobbiesView({
 
           {!activeGameNetwork ? (
             <div className="space-y-9">
-              {/* Saved Lobbies First (Portrait Game Cover Poster Cards) */}
               {savedOverviewRooms.length > 0 && (
                 <section className="space-y-4">
                   <h2 className={`${typeClass('subtitle')} text-white`}>Saved Lobbies</h2>
@@ -1467,7 +1492,6 @@ export function LobbiesView({
                 </section>
               )}
 
-              {/* Recent Lobbies (Active Sessions Pinned First + Full-Fledged Cards) */}
               {recentOverviewItems.length > 0 && (
                 <section className="space-y-4">
                   <div className="flex items-center justify-between gap-3">
@@ -1595,7 +1619,6 @@ export function LobbiesView({
                 </section>
               )}
 
-              {/* Public Lobbies Grouped by Game (Full-Fledged Cards) */}
               {groupedPublicGames.map((group, groupIndex) => {
                 const nameCounts = new Map();
                 for (const r of group.rooms) {
@@ -1722,7 +1745,6 @@ export function LobbiesView({
                 );
               })}
 
-              {/* Installed Games Without Active Public Lobbies (Library Cards) */}
               {idleGames.length > 0 && (
                 <section className="space-y-4">
                   <div className="flex items-center justify-between gap-3">
@@ -1811,7 +1833,6 @@ export function LobbiesView({
                 </section>
               )}
 
-              {/* Only if 0 eligible games */}
               {scanningGames && eligibleGames.length === 0 ? (
                 <div className="flex min-h-[260px] items-center justify-center gap-2.5 text-sm text-gray-400">
                   <LoaderCircle size={18} className="animate-spin text-gray-300" />
@@ -1866,7 +1887,6 @@ export function LobbiesView({
               )}
 
               <div className="space-y-6">
-                  {/* Live Room Header Card */}
                   <div className="overflow-hidden rounded-md border border-white/[0.07] bg-[#222324]">
                     <div className="relative h-56 w-full overflow-hidden bg-[#111] sm:h-72 lg:h-80">
                       <SteamArtworkImage
@@ -2072,7 +2092,6 @@ export function LobbiesView({
 
                   {activeGameNetwork.mode === 'host' ? (
                     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-                      {/* Joined Players */}
                       <section className="lg:col-span-7 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                           <h3 className="text-xs font-semibold text-gray-400">
@@ -2237,7 +2256,6 @@ export function LobbiesView({
                         </div>
                       </section>
 
-                      {/* Host Controls */}
                       <section className="lg:col-span-5 space-y-2.5">
                         <h3 className="px-0.5 text-xs font-semibold text-gray-400">
                           Lobby Controls
@@ -2554,7 +2572,6 @@ export function LobbiesView({
         </div>
       </div>
 
-      {/* Host Lobby Modal */}
       <FrostedDialog
         open={hostModalOpen}
         onClose={() => {
@@ -2726,7 +2743,6 @@ export function LobbiesView({
         </form>
       </FrostedDialog>
 
-      {/* Join Private Lobby Modal */}
       <FrostedDialog
         open={joinModalOpen}
         onClose={() => {
@@ -2784,7 +2800,6 @@ export function LobbiesView({
         </form>
       </FrostedDialog>
 
-      {/* Password Prompt for Public Password-Protected Lobby */}
       <FrostedDialog
         open={Boolean(passwordPromptLobby)}
         onClose={() => {
@@ -2858,7 +2873,6 @@ export function LobbiesView({
         </form>
       </FrostedDialog>
 
-      {/* Goldberg LAN Configuration Modal */}
       <FrostedDialog
         open={Boolean(gbModalGame)}
         onClose={() => {

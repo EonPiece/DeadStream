@@ -280,6 +280,8 @@ pub struct LobbyInner {
     pub settings: LobbySettings,
     pub recent_rooms: Vec<SavedLobbyEntry>,
     pub sessions: Vec<ActiveSession>,
+    pub cached_wintun_custom: Option<String>,
+    pub cached_wintun_path: Option<PathBuf>,
 }
 
 pub struct LobbyService {
@@ -329,6 +331,8 @@ impl LobbyService {
             settings,
             recent_rooms,
             sessions: Vec::new(),
+            cached_wintun_custom: None,
+            cached_wintun_path: None,
         };
         inner.save_config();
 
@@ -600,13 +604,33 @@ impl LobbyInner {
     }
 
     pub async fn snapshot(&mut self) -> LobbiesSnapshot {
-        let custom_dll = self
+        let custom_key = self
             .settings
             .wintun_dll_path
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(Path::new);
-        let located_dll = locate_wintun(custom_dll);
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let located_dll = if self.cached_wintun_custom == custom_key {
+            if let Some(ref cached) = self.cached_wintun_path {
+                if cached.is_file() {
+                    Some(cached.clone())
+                } else {
+                    let found = locate_wintun(custom_key.as_deref().map(Path::new));
+                    self.cached_wintun_path = found.clone();
+                    found
+                }
+            } else {
+                let found = locate_wintun(custom_key.as_deref().map(Path::new));
+                self.cached_wintun_path = found.clone();
+                found
+            }
+        } else {
+            let found = locate_wintun(custom_key.as_deref().map(Path::new));
+            self.cached_wintun_custom = custom_key;
+            self.cached_wintun_path = found.clone();
+            found
+        };
         let is_admin = is_elevated();
 
         let sync_broadcasts = self.settings.sync_goldberg_broadcasts;
@@ -625,18 +649,22 @@ impl LobbyInner {
                     if nic_note.is_none() {
                         nic_note = rt.nic_note.clone();
                     }
-                    let lobby_info = rt.handle.lobby_info().await.ok();
-                    let peers = rt.handle.connected_peers().await.unwrap_or_default();
-                    let whitelist = rt
-                        .handle
-                        .whitelist()
-                        .await
+                    let (info_res, peers_res, wl_res, bl_res, ticket_res) = tokio::join!(
+                        rt.handle.lobby_info(),
+                        rt.handle.connected_peers(),
+                        rt.handle.whitelist(),
+                        rt.handle.blocklist(),
+                        rt.handle.invite_ticket(),
+                    );
+                    let lobby_info = info_res.ok();
+                    let peers = peers_res.unwrap_or_default();
+                    let whitelist = wl_res
                         .unwrap_or_default()
                         .into_iter()
                         .map(|p| p.0)
                         .collect();
-                    let blocklist = rt.handle.blocklist().await.unwrap_or_default();
-                    let invite_ticket = rt.handle.invite_ticket().await.ok();
+                    let blocklist = bl_res.unwrap_or_default();
+                    let invite_ticket = ticket_res.ok();
                     let endpoints = rt
                         .handle
                         .endpoints()
@@ -984,9 +1012,9 @@ fn extract_lan_categories(app_data: &serde_json::Value) -> (bool, Vec<String>) {
 async fn fetch_game_lobby_meta(app_id: u32) -> Option<CachedGameLobbyMeta> {
     let url = "https://store.steampowered.com/api/appdetails";
     let mut res = None;
-    for attempt in 0..2 {
+    for attempt in 0..3 {
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(350)).await;
+            tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
         }
         let Ok(resp) = shared_http_client()
             .get(url)
@@ -1001,7 +1029,7 @@ async fn fetch_game_lobby_meta(app_id: u32) -> Option<CachedGameLobbyMeta> {
         else {
             continue;
         };
-        if resp.status().as_u16() == 429 && attempt == 0 {
+        if resp.status().as_u16() == 429 && attempt < 2 {
             continue;
         }
         res = Some(resp);
@@ -1773,8 +1801,10 @@ pub async fn lobbies_host_room(
     }
 
     let actual_port = handle.local_addr().port();
-    let invite_ticket = handle.invite_ticket().await.ok();
-    let lobby_info = handle.lobby_info().await.ok();
+                    let (invite_ticket, lobby_info) = tokio::join!(
+                        async { handle.invite_ticket().await.ok() },
+                        async { handle.lobby_info().await.ok() },
+                    );
 
     let dir_meta = Arc::new(std::sync::RwLock::new(DirectorySyncMeta {
         visibility: visibility_str(lobby_vis).into(),
@@ -1854,10 +1884,13 @@ pub async fn lobbies_host_room(
                     let payload = {
                         let g = service_inner.lock().await;
                         match g.find_host(Some(&hb_lobby_id)) {
-                            Ok(rt) => Some((
-                                rt.handle.lobby_info().await,
-                                rt.handle.invite_ticket().await.ok(),
-                            )),
+                            Ok(rt) => {
+                                let (info_res, ticket_res) = tokio::join!(
+                                    rt.handle.lobby_info(),
+                                    rt.handle.invite_ticket(),
+                                );
+                                Some((info_res, ticket_res.ok()))
+                            }
                             Err(_) => None,
                         }
                     };
@@ -2127,9 +2160,13 @@ pub async fn lobbies_set_password(
             .set_password(password)
             .await
             .map_err(|e| e.to_string())?;
+        let (info_res, ticket_res) = tokio::join!(
+            rt.handle.lobby_info(),
+            rt.handle.invite_ticket(),
+        );
         (
-            rt.handle.lobby_info().await.ok(),
-            rt.handle.invite_ticket().await.ok(),
+            info_res.ok(),
+            ticket_res.ok(),
             rt.backend_url.clone(),
             rt.host_token.clone(),
             rt.directory_meta.clone(),
@@ -2166,9 +2203,13 @@ pub async fn lobbies_set_locked(
         let guard = service.inner.lock().await;
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle.set_locked(locked).await.map_err(|e| e.to_string())?;
+        let (info_res, ticket_res) = tokio::join!(
+            rt.handle.lobby_info(),
+            rt.handle.invite_ticket(),
+        );
         (
-            rt.handle.lobby_info().await.ok(),
-            rt.handle.invite_ticket().await.ok(),
+            info_res.ok(),
+            ticket_res.ok(),
             rt.backend_url.clone(),
             rt.host_token.clone(),
             rt.directory_meta.clone(),
@@ -2275,9 +2316,13 @@ pub async fn lobbies_set_whitelist_only(
             .set_whitelist_only(enabled)
             .await
             .map_err(|e| e.to_string())?;
+        let (info_res, ticket_res) = tokio::join!(
+            rt.handle.lobby_info(),
+            rt.handle.invite_ticket(),
+        );
         (
-            rt.handle.lobby_info().await.ok(),
-            rt.handle.invite_ticket().await.ok(),
+            info_res.ok(),
+            ticket_res.ok(),
             rt.backend_url.clone(),
             rt.host_token.clone(),
             rt.directory_meta.clone(),
@@ -2356,9 +2401,13 @@ pub async fn lobbies_kick_peer(
             .kick_peer(PeerId(peer_id), reason.unwrap_or_else(|| "Kicked by host".into()))
             .await
             .map_err(|e| e.to_string())?;
+        let (info_res, ticket_res) = tokio::join!(
+            rt.handle.lobby_info(),
+            rt.handle.invite_ticket(),
+        );
         (
-            rt.handle.lobby_info().await.ok(),
-            rt.handle.invite_ticket().await.ok(),
+            info_res.ok(),
+            ticket_res.ok(),
             rt.backend_url.clone(),
             rt.host_token.clone(),
             rt.directory_meta.clone(),
@@ -2402,9 +2451,13 @@ pub async fn lobbies_block_peer(
             )
             .await
             .map_err(|e| e.to_string())?;
+        let (info_res, ticket_res) = tokio::join!(
+            rt.handle.lobby_info(),
+            rt.handle.invite_ticket(),
+        );
         (
-            rt.handle.lobby_info().await.ok(),
-            rt.handle.invite_ticket().await.ok(),
+            info_res.ok(),
+            ticket_res.ok(),
             rt.backend_url.clone(),
             rt.host_token.clone(),
             rt.directory_meta.clone(),
@@ -2626,6 +2679,8 @@ pub async fn lobbies_update_settings(
 
     let mut guard = service.inner.lock().await;
     guard.settings = settings;
+    guard.cached_wintun_path = None;
+    guard.cached_wintun_custom = None;
     guard.save_config();
     Ok(guard.snapshot().await)
 }
@@ -2676,7 +2731,10 @@ pub async fn lobbies_download_wintun(
     fs::write(&dest_dll, dll_bytes).map_err(|e| format!("Failed saving wintun.dll: {e}"))?;
 
     let mut guard = service.inner.lock().await;
-    guard.settings.wintun_dll_path = Some(dest_dll.to_string_lossy().to_string());
+    let custom_str = dest_dll.to_string_lossy().to_string();
+    guard.settings.wintun_dll_path = Some(custom_str.clone());
+    guard.cached_wintun_custom = Some(custom_str);
+    guard.cached_wintun_path = Some(dest_dll);
     guard.save_config();
     Ok(guard.snapshot().await)
 }
