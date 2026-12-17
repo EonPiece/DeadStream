@@ -3,34 +3,40 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../../fluidHover.jsx';
 
+const OPTION_HEIGHT_PX = 36;
+const MAX_VISIBLE_OPTIONS = 6;
+const MENU_MAX_HEIGHT_PX = OPTION_HEIGHT_PX * MAX_VISIBLE_OPTIONS;
+
 const CleanSelectOption = ({ option, index, selected, registerItem, onSelect }) => {
   const rowRef = useRef(null);
   useRegisterFluidHoverItem(registerItem, index, rowRef);
 
   return (
-    <li>
-      <button
-        ref={rowRef}
-        type="button"
-        role="option"
-        aria-selected={selected}
-        onClick={() => onSelect(option.value)}
-        className={`relative z-10 w-full px-3.5 py-2.5 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-          selected
-            ? 'bg-white/[0.06] text-white'
-            : 'text-zinc-300 hover:text-white'
-        }`}
-      >
-        <span className="truncate">{option.label}</span>
-        {selected && <Check size={14} strokeWidth={2} className="text-white shrink-0" />}
-      </button>
-    </li>
+    <button
+      ref={rowRef}
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={() => onSelect(option.value)}
+      className={`relative z-10 flex h-9 w-full shrink-0 items-center justify-between gap-2 px-3.5 text-[13px] font-normal leading-5 text-left cursor-pointer transition-colors ${
+        selected
+          ? 'bg-white/[0.08] text-white'
+          : 'text-zinc-300 hover:text-white'
+      }`}
+    >
+      <span className="truncate">{option.label}</span>
+      {selected && <Check size={14} strokeWidth={2} className="text-white shrink-0" />}
+    </button>
   );
 };
 
 const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSelect }) => {
   const listRef = useRef(null);
-  const hover = useFluidHover(listRef, { axis: 'y' });
+  const selectedIndex = options.findIndex((opt) => String(opt.value) === String(value));
+  const hover = useFluidHover(listRef, {
+    axis: 'y',
+    skipIndex: selectedIndex >= 0 ? selectedIndex : null,
+  });
 
   return (
     <div
@@ -42,15 +48,17 @@ const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSele
         bottom: menuStyle.bottom === 'auto' ? 'auto' : `${menuStyle.bottom}px`,
         width: `${menuStyle.width}px`,
       }}
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="z-[120] overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)]"
+      className="z-[120] overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)] [transform:translateZ(0)]"
     >
-      <ul
+      <div
         ref={listRef}
         role="listbox"
         aria-label={ariaLabel}
         {...hover.handlers}
-        className="relative max-h-56 overflow-y-auto"
+        style={{ maxHeight: `${MENU_MAX_HEIGHT_PX}px` }}
+        className="relative flex flex-col overflow-y-auto overflow-x-hidden"
       >
         <FluidHoverHighlight hover={hover} insetX={0} insetY={0} className="bg-white/[0.08]" />
         {options.map((opt, idx) => (
@@ -58,12 +66,12 @@ const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSele
             key={String(opt.value)}
             option={opt}
             index={idx}
-            selected={String(opt.value) === String(value)}
+            selected={idx === selectedIndex}
             registerItem={hover.registerItem}
             onSelect={onSelect}
           />
         ))}
-      </ul>
+      </div>
     </div>
   );
 };
@@ -88,7 +96,7 @@ export const CleanSelect = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const estimatedHeight = Math.min(options.length * 40 + 4, 224);
+    const estimatedHeight = Math.min(options.length * OPTION_HEIGHT_PX + 2, MENU_MAX_HEIGHT_PX + 2);
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const openUpward = spaceBelow < estimatedHeight && rect.top > estimatedHeight + 12;
 
