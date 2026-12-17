@@ -1316,7 +1316,7 @@ export function LobbiesView({
                 </div>
               </div>
 
-              <div className="ml-auto flex flex-wrap items-center gap-2 shrink-0">
+              <div className="ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-full">
                 <button
                   type="button"
                   disabled={scanningGames || loadingPublic}
@@ -1333,7 +1333,7 @@ export function LobbiesView({
                     className={scanningGames || loadingPublic ? 'animate-spin' : ''}
                   />
                 </button>
-                <div className="w-full max-w-[13.5rem]">
+                <div className="w-44 sm:w-[13.5rem] min-w-0">
                   <div className="flex h-8 items-center gap-2 rounded-full bg-white/[0.11] px-3 text-gray-400 backdrop-blur-md focus-within:ring-1 focus-within:ring-white/20">
                     <Search size={14} className="flex-shrink-0" aria-hidden="true" />
                     <input
