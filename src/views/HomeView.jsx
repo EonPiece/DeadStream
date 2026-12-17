@@ -207,6 +207,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
       </div>
 
       {/* Recent Games Shelf */}
+      {recentGames.length > 0 && (
       <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-8 sm:px-6 sm:mt-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
@@ -235,17 +236,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
               ref={carouselRef}
               className="flex gap-4 overflow-x-auto pb-6 pt-4 px-10 -mx-10 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden after:content-[''] after:w-px after:flex-shrink-0"
             >
-              {recentGames.length === 0 ? (
-                <div className="flex h-[225px] min-w-64 items-center rounded-sm border border-white/[0.06] bg-white/[0.025] px-5 text-sm text-gray-500">
-                  {steamScanStatus === 'loading' || steamScanStatus === 'refreshing'
-                    ? 'Reading Steam play history…'
-                    : steamScanStatus === 'not-found'
-                      ? 'Steam was not found on this PC.'
-                      : steamScanStatus === 'error'
-                        ? 'Could not read local Steam play history.'
-                        : 'Recently played games will appear here when Steam has local play history.'}
-                </div>
-              ) : recentGames.map((game) => {
+              {recentGames.map((game) => {
                 const isActive = game.id === activeRecentGame;
                 const isRunning = runningIds.has(game.appId) || runningIds.has(Number(game.appId)) || runningIds.has(String(game.appId));
                 const isInstalled = installedIds.has(game.appId);
@@ -368,6 +359,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
           </div>
         </div>
       </div>
+      )}
 
       {/* DeadStream News Section */}
       <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
