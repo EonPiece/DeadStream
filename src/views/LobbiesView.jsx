@@ -27,7 +27,7 @@ const INPUT_CLASS =
   'w-full h-8 bg-[#202123] text-zinc-100 placeholder:text-zinc-500 text-[13.5px] font-normal px-3.5 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors';
 
 const BTN_PRIMARY =
-  'inline-flex items-center justify-center px-4 py-2 text-[13px] font-normal bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] rounded-md transition-all cursor-pointer shadow-sm disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
+  'inline-flex h-8 items-center justify-center px-3.5 text-[13px] font-normal bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] rounded-md transition-all cursor-pointer shadow-sm disabled:pointer-events-none disabled:opacity-45 whitespace-nowrap';
 
 const formatBytes = (bytes) => {
   const n = Number(bytes || 0);
@@ -1333,7 +1333,7 @@ export function LobbiesView({
                 </div>
               </div>
 
-              <div className="ml-auto flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="ml-auto flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={scanningGames || loadingPublic}
@@ -1343,31 +1343,31 @@ export function LobbiesView({
                   }}
                   aria-label="Refresh lobbies and games"
                   title="Refresh lobbies & games"
-                  className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-gray-300 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/[0.14] hover:text-white active:scale-95 disabled:opacity-45"
+                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-gray-300 backdrop-blur-md transition-colors hover:border-white/20 hover:bg-white/[0.14] hover:text-white active:scale-95 disabled:opacity-45"
                 >
                   <RefreshCw
-                    size={15}
+                    size={14}
                     className={scanningGames || loadingPublic ? 'animate-spin' : ''}
                   />
                 </button>
                 <div className="w-full max-w-[13.5rem]">
-                  <div className="flex h-9 items-center gap-2 rounded-full bg-white/[0.11] px-3 text-gray-400 backdrop-blur-md focus-within:ring-1 focus-within:ring-white/20">
-                    <Search size={15} className="flex-shrink-0" aria-hidden="true" />
+                  <div className="flex h-8 items-center gap-2 rounded-full bg-white/[0.11] px-3 text-gray-400 backdrop-blur-md focus-within:ring-1 focus-within:ring-white/20">
+                    <Search size={14} className="flex-shrink-0" aria-hidden="true" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search..."
-                      className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-gray-300/75"
+                      className="min-w-0 flex-1 bg-transparent text-[13px] text-white outline-none placeholder:text-gray-300/75"
                     />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => setSearchQuery('')}
                         aria-label="Clear search"
-                        className="flex h-5 w-5 flex-shrink-0 items-center justify-center text-gray-400 hover:text-white"
+                        className="flex h-4 w-4 flex-shrink-0 items-center justify-center text-gray-400 hover:text-white"
                       >
-                        <X size={14} />
+                        <X size={13} />
                       </button>
                     )}
                   </div>
@@ -1378,7 +1378,7 @@ export function LobbiesView({
                     setErrorMsg('');
                     setJoinModalOpen(true);
                   }}
-                  className="inline-flex h-9 items-center justify-center rounded-md bg-white/10 px-4 text-[14px] font-normal text-white transition-[color,background-color,transform] duration-150 hover:bg-white/20 active:scale-95 whitespace-nowrap"
+                  className="inline-flex h-8 items-center justify-center rounded-md bg-white/10 px-3.5 text-[13px] font-normal text-white transition-[color,background-color,transform] duration-150 hover:bg-white/20 active:scale-95 whitespace-nowrap"
                 >
                   Join Private
                 </button>
@@ -1386,7 +1386,7 @@ export function LobbiesView({
                   type="button"
                   disabled={eligibleGames.length === 0}
                   onClick={() => openHostModalFor()}
-                  className="inline-flex h-9 items-center justify-center rounded-md bg-white px-4 text-[14px] font-normal text-black transition-[color,background-color,transform] duration-150 hover:bg-gray-200 active:scale-95 disabled:opacity-45 whitespace-nowrap"
+                  className="inline-flex h-8 items-center justify-center rounded-md bg-white px-3.5 text-[13px] font-normal text-black transition-[color,background-color,transform] duration-150 hover:bg-gray-200 active:scale-95 disabled:opacity-45 whitespace-nowrap"
                 >
                   Host Lobby
                 </button>
@@ -2725,17 +2725,17 @@ export function LobbiesView({
                 const target = gamesById.get(Number(hostModalAppId)) || eligibleGames[0];
                 void handleSaveRoomDraft(target);
               }}
-              className="inline-flex items-center gap-1.5 text-[12.5px] font-normal text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer py-2 disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 text-[12.5px] font-normal text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer disabled:opacity-45"
             >
               {busyKey === 'save-draft' && <LoaderCircle size={12} className="animate-spin" />}
               <span>{busyKey === 'save-draft' ? 'Saving...' : 'Save preset'}</span>
             </button>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setHostModalOpen(false)}
-                className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
+                className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
               >
                 Cancel
               </button>
@@ -2797,11 +2797,11 @@ export function LobbiesView({
               className={INPUT_CLASS}
             />
           </div>
-          <div className="flex items-center justify-end gap-2.5 pt-3">
+          <div className="flex items-center justify-end gap-2 pt-3">
             <button
               type="button"
               onClick={() => setJoinModalOpen(false)}
-              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -2861,14 +2861,14 @@ export function LobbiesView({
               className={INPUT_CLASS}
             />
           </div>
-          <div className="flex items-center justify-end gap-2.5 pt-3">
+          <div className="flex items-center justify-end gap-2 pt-3">
             <button
               type="button"
               onClick={() => {
                 setPasswordPromptLobby(null);
                 setPromptPassword('');
               }}
-              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -2931,11 +2931,11 @@ export function LobbiesView({
               className={`${INPUT_CLASS} font-mono`}
             />
           </div>
-          <div className="flex items-center justify-end gap-2.5 pt-3">
+          <div className="flex items-center justify-end gap-2 pt-3">
             <button
               type="button"
               onClick={() => setGbModalGame(null)}
-              className="px-3.5 py-2 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center justify-center px-3 text-[13px] font-normal text-zinc-400 hover:text-zinc-200 rounded-md transition-colors cursor-pointer"
             >
               Cancel
             </button>
