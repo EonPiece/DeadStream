@@ -1557,7 +1557,7 @@ async fn close_directory_lobby(backend_url: &str, lobby_id: &str, host_token: &s
 async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<PublicLobbyItem, String> {
     let clean_id = lobby_id.trim();
     if clean_id.is_empty() {
-        return Err("Enter a Lobby ID or pb1: invite code.".into());
+        return Err("Enter a 6-digit Room ID or pb1: invite code.".into());
     }
     let url = format!("{backend_url}/api/lobbies/lookup/{clean_id}");
     let resp = shared_http_client()
@@ -1742,8 +1742,8 @@ pub async fn lobbies_host_room(
     let resolved_lobby_id = if let Some(id) = provided_id {
         id
     } else {
-        let mut candidate = format!("ds-{}", uuid_short());
-        for _ in 0..8 {
+        let mut candidate = generate_room_id();
+        for _ in 0..12 {
             let clash = guard
                 .sessions
                 .iter()
@@ -1752,7 +1752,7 @@ pub async fn lobbies_host_room(
             if !clash {
                 break;
             }
-            candidate = format!("ds-{}", uuid_short());
+            candidate = generate_room_id();
         }
         candidate
     };
@@ -1968,7 +1968,7 @@ pub async fn lobbies_join_room(
 ) -> Result<LobbiesSnapshot, String> {
     let trimmed = invite_code.trim();
     if trimmed.is_empty() {
-        return Err("Enter a Lobby ID or pb1: invite code.".into());
+        return Err("Enter a 6-digit Room ID or pb1: invite code.".into());
     }
     let join_base_url = normalize_backend_url(backend_url.as_deref());
     let resolved_ticket_str = if trimmed.starts_with("pb1:") {
@@ -2555,7 +2555,7 @@ pub async fn lobbies_save_room(
         .as_ref()
         .map(|r| r.lobby_id.clone())
         .or(provided_id)
-        .unwrap_or_else(|| format!("ds-{}", uuid_short()));
+        .unwrap_or_else(generate_room_id);
     let preserved_last_used = existing_by_id.as_ref().map(|r| r.last_used_at).unwrap_or(0);
     let preserved_host_token = existing_by_id.as_ref().and_then(|r| r.host_token.clone());
     let invite_ticket = existing_by_id.and_then(|r| r.invite_ticket);
@@ -2931,9 +2931,35 @@ fn uuid_short() -> String {
     digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
+fn generate_room_id() -> String {
+    let ephem = PeerIdentity::generate("id");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut h = Sha256::new();
+    h.update(ephem.verifying_key_bytes());
+    h.update(nanos.to_le_bytes());
+    let digest = h.finalize();
+    let val = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    let code = (val % 900_000) + 100_000;
+    format!("{code:06}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_id_generates_six_digit_numeric_codes() {
+        for _ in 0..32 {
+            let id = generate_room_id();
+            assert_eq!(id.len(), 6);
+            assert!(id.chars().all(|c| c.is_ascii_digit()));
+            let num: u32 = id.parse().unwrap();
+            assert!((100_000..=999_999).contains(&num));
+        }
+    }
 
     #[test]
     fn extract_lan_categories_filters_singleplayer_only_and_detects_lan() {
