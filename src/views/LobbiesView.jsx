@@ -927,7 +927,7 @@ export function LobbiesView({
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
     if (!joinInvite.trim()) {
-      setErrorMsg('Enter a 6-digit Room ID or pb1: invite code.');
+      setErrorMsg('Enter a Room ID or pb1: invite code.');
       return;
     }
     await connectWithTicketOrId(joinInvite, joinPassword, null, 'join');
@@ -2658,7 +2658,7 @@ export function LobbiesView({
           setErrorMsg('');
         }}
         title="Join Private Lobby"
-        subtitle="Enter a 6-digit Room ID or pb1: invite code."
+        subtitle="Enter a Room ID or pb1: invite code."
       >
         <form onSubmit={handleJoinSubmit} className="space-y-4">
           {errorMsg && (
@@ -2677,7 +2677,7 @@ export function LobbiesView({
               type="text"
               value={joinInvite}
               onChange={(e) => setJoinInvite(e.target.value)}
-              placeholder="482910 or pb1:..."
+              placeholder="A1Z48B or pb1:..."
               autoFocus
               className={`${INPUT_CLASS} font-mono`}
             />

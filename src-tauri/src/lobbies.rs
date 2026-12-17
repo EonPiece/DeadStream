@@ -1554,12 +1554,11 @@ async fn close_directory_lobby(backend_url: &str, lobby_id: &str, host_token: &s
         .await;
 }
 
-async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<PublicLobbyItem, String> {
-    let clean_id = lobby_id.trim();
-    if clean_id.is_empty() {
-        return Err("Enter a 6-digit Room ID or pb1: invite code.".into());
-    }
-    let url = format!("{backend_url}/api/lobbies/lookup/{clean_id}");
+async fn fetch_directory_lobby_raw(
+    backend_url: &str,
+    lobby_id: &str,
+) -> Result<Option<PublicLobbyItem>, String> {
+    let url = format!("{backend_url}/api/lobbies/lookup/{lobby_id}");
     let resp = shared_http_client()
         .get(&url)
         .timeout(Duration::from_secs(6))
@@ -1567,7 +1566,7 @@ async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<Pub
         .await
         .map_err(|e| format!("Could not reach DeadStream lobby directory: {e}"))?;
     if resp.status().as_u16() == 404 {
-        return Err(format!("Lobby \"{clean_id}\" was not found or is offline."));
+        return Ok(None);
     }
     if !resp.status().is_success() {
         return Err(format!("Lobby lookup returned HTTP {}", resp.status()));
@@ -1576,7 +1575,26 @@ async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<Pub
         .json()
         .await
         .map_err(|e| format!("Invalid directory response: {e}"))?;
-    Ok(env.lobby)
+    Ok(Some(env.lobby))
+}
+
+async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<PublicLobbyItem, String> {
+    let clean_id = lobby_id.trim();
+    if clean_id.is_empty() {
+        return Err("Enter a Room ID or pb1: invite code.".into());
+    }
+    if let Some(item) = fetch_directory_lobby_raw(backend_url, clean_id).await? {
+        return Ok(item);
+    }
+    if clean_id.len() == 6 && clean_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        let upper = clean_id.to_ascii_uppercase();
+        if upper != clean_id {
+            if let Some(item) = fetch_directory_lobby_raw(backend_url, &upper).await? {
+                return Ok(item);
+            }
+        }
+    }
+    Err(format!("Lobby \"{clean_id}\" was not found or is offline."))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1968,7 +1986,7 @@ pub async fn lobbies_join_room(
 ) -> Result<LobbiesSnapshot, String> {
     let trimmed = invite_code.trim();
     if trimmed.is_empty() {
-        return Err("Enter a 6-digit Room ID or pb1: invite code.".into());
+        return Err("Enter a Room ID or pb1: invite code.".into());
     }
     let join_base_url = normalize_backend_url(backend_url.as_deref());
     let resolved_ticket_str = if trimmed.starts_with("pb1:") {
@@ -2932,18 +2950,35 @@ fn uuid_short() -> String {
 }
 
 fn generate_room_id() -> String {
-    let ephem = PeerIdentity::generate("id");
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let mut h = Sha256::new();
-    h.update(ephem.verifying_key_bytes());
-    h.update(nanos.to_le_bytes());
-    let digest = h.finalize();
-    let val = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]);
-    let code = (val % 900_000) + 100_000;
-    format!("{code:06}")
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for attempt in 0u64..16 {
+        let ephem = PeerIdentity::generate("id");
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut h = Sha256::new();
+        h.update(ephem.verifying_key_bytes());
+        h.update(nanos.to_le_bytes());
+        h.update(attempt.to_le_bytes());
+        let digest = h.finalize();
+        let mut code = String::with_capacity(6);
+        for &b in digest.iter() {
+            if code.len() == 6 {
+                break;
+            }
+            if b < 252 {
+                code.push(ALPHABET[(b % 36) as usize] as char);
+            }
+        }
+        if code.len() == 6
+            && code.bytes().any(|b| b.is_ascii_digit())
+            && code.bytes().any(|b| b.is_ascii_uppercase())
+        {
+            return code;
+        }
+    }
+    format!("A{}Z", &uuid_short()[..4].to_ascii_uppercase())
 }
 
 #[cfg(test)]
@@ -2951,13 +2986,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn room_id_generates_six_digit_numeric_codes() {
+    fn room_id_generates_six_char_alphanumeric_codes() {
         for _ in 0..32 {
             let id = generate_room_id();
             assert_eq!(id.len(), 6);
-            assert!(id.chars().all(|c| c.is_ascii_digit()));
-            let num: u32 = id.parse().unwrap();
-            assert!((100_000..=999_999).contains(&num));
+            assert!(id.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase()));
+            assert!(id.chars().any(|c| c.is_ascii_digit()));
+            assert!(id.chars().any(|c| c.is_ascii_uppercase()));
         }
     }
 
