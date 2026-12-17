@@ -1,6 +1,72 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { FluidHoverHighlight, useFluidHover, useRegisterFluidHoverItem } from '../../fluidHover.jsx';
+
+const CleanSelectOption = ({ option, index, selected, registerItem, onSelect }) => {
+  const rowRef = useRef(null);
+  useRegisterFluidHoverItem(registerItem, index, rowRef);
+
+  return (
+    <li>
+      <button
+        ref={rowRef}
+        type="button"
+        role="option"
+        aria-selected={selected}
+        onClick={() => onSelect(option.value)}
+        className={`relative z-10 w-full px-3.5 py-2.5 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+          selected
+            ? 'bg-white/[0.06] text-white'
+            : 'text-zinc-300 hover:text-white'
+        }`}
+      >
+        <span className="truncate">{option.label}</span>
+        {selected && <Check size={14} strokeWidth={2} className="text-white shrink-0" />}
+      </button>
+    </li>
+  );
+};
+
+const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSelect }) => {
+  const listRef = useRef(null);
+  const hover = useFluidHover(listRef, { axis: 'y' });
+
+  return (
+    <div
+      ref={menuRef}
+      style={{
+        position: 'fixed',
+        left: `${menuStyle.left}px`,
+        top: menuStyle.top === 'auto' ? 'auto' : `${menuStyle.top}px`,
+        bottom: menuStyle.bottom === 'auto' ? 'auto' : `${menuStyle.bottom}px`,
+        width: `${menuStyle.width}px`,
+      }}
+      onClick={(e) => e.stopPropagation()}
+      className="z-[120] overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)]"
+    >
+      <ul
+        ref={listRef}
+        role="listbox"
+        aria-label={ariaLabel}
+        {...hover.handlers}
+        className="relative max-h-56 overflow-y-auto"
+      >
+        <FluidHoverHighlight hover={hover} insetX={0} insetY={0} className="bg-white/[0.08]" />
+        {options.map((opt, idx) => (
+          <CleanSelectOption
+            key={String(opt.value)}
+            option={opt}
+            index={idx}
+            selected={String(opt.value) === String(value)}
+            registerItem={hover.registerItem}
+            onSelect={onSelect}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+};
 
 export const CleanSelect = ({
   value,
@@ -100,47 +166,17 @@ export const CleanSelect = ({
       {open &&
         menuStyle &&
         createPortal(
-          <div
-            ref={menuRef}
-            style={{
-              position: 'fixed',
-              left: `${menuStyle.left}px`,
-              top: menuStyle.top === 'auto' ? 'auto' : `${menuStyle.top}px`,
-              bottom: menuStyle.bottom === 'auto' ? 'auto' : `${menuStyle.bottom}px`,
-              width: `${menuStyle.width}px`,
+          <CleanSelectMenu
+            menuRef={menuRef}
+            menuStyle={menuStyle}
+            ariaLabel={ariaLabel}
+            options={options}
+            value={value}
+            onSelect={(val) => {
+              onChange?.(val);
+              setOpen(false);
             }}
-            onClick={(e) => e.stopPropagation()}
-            className="z-[120] overflow-hidden bg-[#232426] border border-white/[0.1] rounded-md shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)]"
-          >
-            <ul role="listbox" aria-label={ariaLabel} className="max-h-56 overflow-y-auto">
-              {options.map((opt) => {
-                const selected = String(opt.value) === String(value);
-                return (
-                  <li key={String(opt.value)}>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        onChange?.(opt.value);
-                        setOpen(false);
-                      }}
-                      className={`w-full px-3.5 py-2.5 text-[13.5px] font-normal text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        selected
-                          ? 'bg-white/[0.09] text-white'
-                          : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
-                      }`}
-                    >
-                      <span className="truncate">{opt.label}</span>
-                      {selected && (
-                        <Check size={14} strokeWidth={2} className="text-white shrink-0" />
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>,
+          />,
           document.body,
         )}
     </div>
