@@ -332,6 +332,8 @@ export function LobbiesView({
     return out;
   }, [installedGameIds, directGamesMap]);
 
+  const installedIdSet = useMemo(() => new Set(installedIdsList), [installedIdsList]);
+
   const scanCandidates = useMemo(() => {
     const metaById = new Map();
     for (const g of steamSnapshot?.games || []) {
@@ -621,6 +623,7 @@ export function LobbiesView({
 
     for (const room of all) {
       if (seenIds.has(room.lobbyId)) continue;
+      if (!installedIdSet.has(Number(room.appId))) continue;
       if (room.saved && (!room.lastUsedAt || room.lastUsedAt === 0)) continue;
       const hit =
         !q ||
@@ -636,7 +639,7 @@ export function LobbiesView({
     }
 
     return { savedOverviewRooms: saved, recentOverviewItems: items };
-  }, [activeNetworks, lobbyState?.recentRooms, searchQuery]);
+  }, [activeNetworks, lobbyState?.recentRooms, searchQuery, installedIdSet]);
 
   const groupedPublicGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

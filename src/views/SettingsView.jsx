@@ -75,6 +75,10 @@ export const SettingsView = ({
   onAutoRotateChange,
   reduceMotion,
   onReduceMotionChange,
+  showNewsOnStartup = true,
+  onShowNewsOnStartupChange,
+  hasLatestNews = false,
+  onViewLatestNews,
   startupPage,
   onStartupPageChange,
   closeToTray = true,
@@ -758,8 +762,30 @@ export const SettingsView = ({
               <SettingRow title="Rotate featured games" description="Cycle through home page banners automatically.">
                 <ToggleSwitch label="Rotate featured games" checked={autoRotate} onChange={onAutoRotateChange} />
               </SettingRow>
-              <SettingRow title="Reduce motion" description="Shorten interface animations and transitions." last>
+              <SettingRow title="Reduce motion" description="Shorten interface animations and transitions.">
                 <ToggleSwitch label="Reduce motion" checked={reduceMotion} onChange={onReduceMotionChange} />
+              </SettingRow>
+              <SettingRow
+                title="Show latest news on startup"
+                description="Show a compact dialog for new announcements once when DeadStream opens."
+                last
+              >
+                <div className="flex items-center gap-3">
+                  {hasLatestNews && (
+                    <button
+                      type="button"
+                      onClick={() => onViewLatestNews?.()}
+                      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-normal text-gray-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+                    >
+                      View latest
+                    </button>
+                  )}
+                  <ToggleSwitch
+                    label="Show latest news on startup"
+                    checked={showNewsOnStartup}
+                    onChange={onShowNewsOnStartupChange}
+                  />
+                </div>
               </SettingRow>
             </div>
           </section>

@@ -16,6 +16,7 @@ import { ProfileSwitcher } from '../components/profile/ProfileSwitcher';
 import { UpdateDialog } from '../components/modals/UpdateDialog';
 import { BetterSteamToolsDialog } from '../components/modals/BetterSteamToolsDialog';
 import { SyncConflictDialog } from '../components/modals/SyncConflictDialog';
+import { LatestNewsDialog } from '../components/modals/LatestNewsDialog';
 
 const DownloadsView = lazy(() =>
   import('../views/DownloadsView').then((m) => ({ default: m.DownloadsView }))
@@ -90,6 +91,13 @@ export default function AppShell({
   navigateToTab,
   newsItems,
   newsStatus,
+  latestNewsItem = null,
+  latestNewsOpen = false,
+  latestNewsInitialDontShowAgain = false,
+  onOpenLatestNews,
+  onDismissLatestNews,
+  showNewsOnStartup = true,
+  setShowNewsOnStartup,
   onApplyBypass,
   onLaunchWithoutBypass,
   onCancelBypass,
@@ -467,6 +475,10 @@ export default function AppShell({
                   onAutoRotateChange={setAutoRotate}
                   reduceMotion={reduceMotion}
                   onReduceMotionChange={setReduceMotion}
+                  showNewsOnStartup={showNewsOnStartup}
+                  onShowNewsOnStartupChange={setShowNewsOnStartup}
+                  hasLatestNews={Boolean(latestNewsItem)}
+                  onViewLatestNews={onOpenLatestNews}
                   startupPage={startupPage}
                   onStartupPageChange={setStartupPage}
                   closeToTray={closeToTray}
@@ -576,6 +588,14 @@ export default function AppShell({
           error={syncConflictError}
           onResolve={onResolveSyncConflict}
           onCancel={onCancelSyncConflict}
+        />
+
+        <LatestNewsDialog
+          open={latestNewsOpen}
+          item={latestNewsItem}
+          backendApiUrl={backendApiUrl}
+          initialDontShowAgain={latestNewsInitialDontShowAgain}
+          onClose={onDismissLatestNews}
         />
 
         {/* In-app Window Controls */}

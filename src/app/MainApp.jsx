@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isValidGameId } from '../lib/gameIds';
 import { useProfiles } from '../hooks/useProfiles';
 import { clearArtworkCache as clearArtworkCacheEntries } from '../lib/gameMedia';
 import { getDirectGames } from '../lib/directGames';
-import { loadBackendApiUrl, loadLastPlayedAt } from '../lib/preferences';
+import { loadBackendApiUrl, loadBooleanPreference, loadLastPlayedAt } from '../lib/preferences';
 import { initStorageSync, safeClearWebviewCache, setStorageItem } from '../lib/storage';
 import { initCloudProfileAutoSync } from '../lib/cloudSync';
 import { useAppSettings } from '../hooks/useAppSettings';
@@ -18,6 +18,7 @@ import AppShell from './AppShell';
 
 export default function MainApp() {
   const autoUpdater = useAutoUpdater();
+  const [storageReady, setStorageReady] = useState(false);
 
   // Sync persistent storage and cloud profile auto-sync on initial load
   useEffect(() => {
@@ -27,6 +28,8 @@ export default function MainApp() {
       if (!mounted) return;
       const storedUrl = loadBackendApiUrl();
       setBackendApiUrl((prev) => (prev === storedUrl ? prev : storedUrl));
+      hydrateShowNewsOnStartup();
+      setStorageReady(true);
     });
     return () => {
       mounted = false;
@@ -64,6 +67,9 @@ export default function MainApp() {
     canGoForward,
     closeToTray,
     closeWindow,
+    showNewsOnStartup,
+    setShowNewsOnStartup,
+    hydrateShowNewsOnStartup,
     frostedMenus,
     frostedSidebar,
     goBack,
@@ -102,6 +108,45 @@ export default function MainApp() {
 
   // News feed slice
   const { newsItems, newsStatus, isApiOffline, setIsApiOffline } = useNewsFeed(backendApiUrl);
+  const latestNewsItem = newsItems[0] || null;
+  const [latestNewsModal, setLatestNewsModal] = useState({ open: false, manual: false });
+  const startupNewsEvaluatedRef = useRef(false);
+
+  useEffect(() => {
+    if (!storageReady || newsStatus !== 'ready' || !latestNewsItem) return;
+    if (startupNewsEvaluatedRef.current) return;
+    if (autoUpdater?.showUpdateDialog) return;
+    startupNewsEvaluatedRef.current = true;
+    const enabled = loadBooleanPreference('deadstream:show-news-on-startup', true);
+    if (!enabled) return;
+    let lastSeenId = '';
+    try {
+      lastSeenId = window.localStorage.getItem('deadstream:last-seen-news-id') || '';
+    } catch {}
+    if (lastSeenId === latestNewsItem.id) return;
+    setLatestNewsModal({ open: true, manual: false });
+  }, [storageReady, newsStatus, latestNewsItem, autoUpdater?.showUpdateDialog]);
+
+  const handleOpenLatestNews = useCallback(() => {
+    if (!latestNewsItem) return;
+    setLatestNewsModal({ open: true, manual: true });
+  }, [latestNewsItem]);
+
+  const handleDismissLatestNews = useCallback(
+    (dontShowAgain) => {
+      const wasManual = latestNewsModal.manual;
+      setLatestNewsModal({ open: false, manual: false });
+      if (latestNewsItem?.id) {
+        setStorageItem('deadstream:last-seen-news-id', latestNewsItem.id);
+      }
+      if (dontShowAgain) {
+        setShowNewsOnStartup(false);
+      } else if (wasManual) {
+        setShowNewsOnStartup(true);
+      }
+    },
+    [latestNewsItem?.id, latestNewsModal.manual, setShowNewsOnStartup],
+  );
 
   // Direct games state
   const [directGames, setDirectGames] = useState(() => getDirectGames());
@@ -425,6 +470,13 @@ export default function MainApp() {
         goForward,
         newsItems,
         newsStatus,
+        latestNewsItem,
+        latestNewsOpen: latestNewsModal.open,
+        latestNewsInitialDontShowAgain: latestNewsModal.manual ? !showNewsOnStartup : false,
+        onOpenLatestNews: handleOpenLatestNews,
+        onDismissLatestNews: handleDismissLatestNews,
+        showNewsOnStartup,
+        setShowNewsOnStartup,
         onApplyBypass: handleApplyBypass,
         onLaunchWithoutBypass: handleLaunchWithoutBypass,
         pendingSyncConflict,

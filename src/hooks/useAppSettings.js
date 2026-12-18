@@ -134,6 +134,19 @@ export function useAppSettings() {
   const [closeToTray, setCloseToTray] = useState(() =>
     loadBooleanPreference('deadstream:close-to-tray', true)
   );
+  const [showNewsOnStartup, setShowNewsOnStartupState] = useState(() =>
+    loadBooleanPreference('deadstream:show-news-on-startup', true)
+  );
+
+  const setShowNewsOnStartup = useCallback((nextValue) => {
+    const normalized = Boolean(nextValue);
+    setShowNewsOnStartupState(normalized);
+    setStorageItem('deadstream:show-news-on-startup', String(normalized));
+  }, []);
+
+  const hydrateShowNewsOnStartup = useCallback(() => {
+    setShowNewsOnStartupState(loadBooleanPreference('deadstream:show-news-on-startup', true));
+  }, []);
 
   const appRootRef = useRef(null);
   const resizeStatusTimer = useRef(null);
@@ -309,6 +322,9 @@ export function useAppSettings() {
     setAutoRotate,
     closeToTray,
     setCloseToTray,
+    showNewsOnStartup,
+    setShowNewsOnStartup,
+    hydrateShowNewsOnStartup,
     reduceMotion,
     setReduceMotion,
     appRootRef,
