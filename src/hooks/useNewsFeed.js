@@ -38,6 +38,12 @@ export function useNewsFeed(backendApiUrl) {
           typeof item.category === 'string',
         );
         if (!isCleanup && !controller.signal.aborted) {
+          const topImage = results[0]?.imageUrl;
+          if (topImage && typeof Image !== 'undefined') {
+            const preload = new Image();
+            preload.decoding = 'async';
+            preload.src = topImage;
+          }
           setNewsItems(results);
           setNewsStatus('ready');
         }

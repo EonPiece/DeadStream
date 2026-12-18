@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowUpRight, Check, X } from 'lucide-react';
 import { DialogShell } from './DialogShell';
@@ -24,11 +24,15 @@ export const LatestNewsDialog = ({
 }) => {
   const [dontShowAgain, setDontShowAgain] = useState(initialDontShowAgain);
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const imgRef = useRef(null);
 
   useEffect(() => {
     if (open) {
       setDontShowAgain(Boolean(initialDontShowAgain));
       setImgFailed(false);
+      const el = imgRef.current;
+      setImgLoaded(Boolean(el && el.complete && el.naturalWidth > 0));
     }
   }, [open, initialDontShowAgain, item?.id]);
 
@@ -63,11 +67,16 @@ export const LatestNewsDialog = ({
       className="w-full max-w-[440px] overflow-hidden rounded-md border border-white/[0.1] bg-[#2B2C2E] p-0 shadow-[0_24px_80px_-12px_rgba(0,0,0,0.85)]"
     >
       {mediaSrc && (
-        <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#18191b]">
+        <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#1b1c1e]">
+          {!imgLoaded && (
+            <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-white/[0.04]" />
+          )}
           <img
+            ref={imgRef}
             src={mediaSrc}
             alt={item.title}
             decoding="async"
+            onLoad={() => setImgLoaded(true)}
             onError={(event) => {
               if (item.appId && !item.imageUrl) {
                 handleGameImageError(event, item, 'header', backendApiUrl);
@@ -76,7 +85,9 @@ export const LatestNewsDialog = ({
                 setImgFailed(true);
               }
             }}
-            className="h-full w-full object-cover"
+            className={`h-full w-full object-cover transition-opacity duration-200 ${
+              imgLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
           <button
             type="button"

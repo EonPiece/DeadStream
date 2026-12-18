@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isValidGameId } from '../lib/gameIds';
 import { useProfiles } from '../hooks/useProfiles';
-import { clearArtworkCache as clearArtworkCacheEntries } from '../lib/gameMedia';
+import { clearArtworkCache as clearArtworkCacheEntries, gameMediaUrl } from '../lib/gameMedia';
 import { getDirectGames } from '../lib/directGames';
 import { loadBackendApiUrl, loadBooleanPreference, loadLastPlayedAt } from '../lib/preferences';
 import { initStorageSync, safeClearWebviewCache, setStorageItem } from '../lib/storage';
@@ -113,19 +113,67 @@ export default function MainApp() {
   const startupNewsEvaluatedRef = useRef(false);
 
   useEffect(() => {
-    if (!storageReady || newsStatus !== 'ready' || !latestNewsItem) return;
-    if (startupNewsEvaluatedRef.current) return;
-    if (autoUpdater?.showUpdateDialog) return;
-    startupNewsEvaluatedRef.current = true;
+    if (!storageReady || newsStatus !== 'ready' || !latestNewsItem) return undefined;
+    if (startupNewsEvaluatedRef.current) return undefined;
+    if (autoUpdater?.showUpdateDialog) return undefined;
     const enabled = loadBooleanPreference('deadstream:show-news-on-startup', true);
-    if (!enabled) return;
+    if (!enabled) {
+      startupNewsEvaluatedRef.current = true;
+      return undefined;
+    }
     let lastSeenId = '';
     try {
       lastSeenId = window.localStorage.getItem('deadstream:last-seen-news-id') || '';
     } catch {}
-    if (lastSeenId === latestNewsItem.id) return;
-    setLatestNewsModal({ open: true, manual: false });
-  }, [storageReady, newsStatus, latestNewsItem, autoUpdater?.showUpdateDialog]);
+    if (lastSeenId === latestNewsItem.id) {
+      startupNewsEvaluatedRef.current = true;
+      return undefined;
+    }
+
+    const previewUrl =
+      latestNewsItem.imageUrl ||
+      (latestNewsItem.appId ? gameMediaUrl(latestNewsItem, 'header', backendApiUrl) : '');
+    if (!previewUrl || typeof Image === 'undefined') {
+      startupNewsEvaluatedRef.current = true;
+      setLatestNewsModal({ open: true, manual: false });
+      return undefined;
+    }
+
+    let cancelled = false;
+    const openOnce = () => {
+      if (!cancelled) {
+        startupNewsEvaluatedRef.current = true;
+        setLatestNewsModal({ open: true, manual: false });
+      }
+    };
+    const img = new Image();
+    img.decoding = 'async';
+    const fallbackTimer = window.setTimeout(openOnce, 2500);
+    const settle = () => {
+      window.clearTimeout(fallbackTimer);
+      if (typeof img.decode === 'function') {
+        img.decode().catch(() => {}).finally(openOnce);
+      } else {
+        openOnce();
+      }
+    };
+    img.onload = settle;
+    img.onerror = () => {
+      window.clearTimeout(fallbackTimer);
+      openOnce();
+    };
+    img.src = previewUrl;
+    if (img.complete && img.naturalWidth > 0) {
+      settle();
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallbackTimer);
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [storageReady, newsStatus, latestNewsItem, backendApiUrl, autoUpdater?.showUpdateDialog]);
 
   const handleOpenLatestNews = useCallback(() => {
     if (!latestNewsItem) return;
