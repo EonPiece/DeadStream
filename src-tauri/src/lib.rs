@@ -44,7 +44,7 @@ fn show_and_focus_main_window(app: &AppHandle) {
 
 static SHUTDOWN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn shutdown_app_services(app_handle: &AppHandle) {
+pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
     if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -62,6 +62,12 @@ fn shutdown_app_services(app_handle: &AppHandle) {
             let _ = window.close();
         }
     }
+}
+
+pub(crate) fn trigger_clean_exit(app_handle: &AppHandle) {
+    ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+    shutdown_app_services(app_handle);
+    app_handle.exit(0);
 }
 
 #[tauri::command]

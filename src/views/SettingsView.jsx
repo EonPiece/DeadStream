@@ -140,6 +140,8 @@ export const SettingsView = ({
     syncGameSaves: true,
     syncGoldbergGameSettings: true,
   });
+  const syncSettingsRef = useRef(syncSettings);
+  syncSettingsRef.current = syncSettings;
   const [syncScopeExpanded, setSyncScopeExpanded] = useState(true);
   const [backupBusy, setBackupBusy] = useState('');
   const [backupStatus, setBackupStatus] = useState(null);
@@ -168,16 +170,27 @@ export const SettingsView = ({
   const [settingsConflictError, setSettingsConflictError] = useState('');
   const syncSettingsQueueRef = useRef(Promise.resolve());
 
-  const refreshDriveState = async () => {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshDriveState = async ({ seedOAuthInput = false } = {}) => {
     if (!window.__TAURI_INTERNALS__) return;
     try {
       const [status, oauthCfg] = await Promise.all([
         invoke('get_google_drive_status'),
         invoke('get_drive_oauth_config'),
       ]);
+      if (!mountedRef.current) return;
       if (status) setDriveStatus(status);
       if (oauthCfg) {
-        setOauthClientId(oauthCfg.clientId || '');
+        if (seedOAuthInput) {
+          setOauthClientId(oauthCfg.clientId || '');
+        }
         setOauthHasSecret(Boolean(oauthCfg.hasClientSecret));
         setOauthHasBuiltin(Boolean(oauthCfg.hasBuiltinDefault));
         if (!oauthCfg.hasBuiltinDefault && !oauthCfg.clientId) {
@@ -192,10 +205,13 @@ export const SettingsView = ({
     if (!window.__TAURI_INTERNALS__) return;
     invoke('get_sync_settings')
       .then((res) => {
-        if (res && typeof res === 'object') setSyncSettings(res);
+        if (mountedRef.current && res && typeof res === 'object') {
+          syncSettingsRef.current = res;
+          setSyncSettings(res);
+        }
       })
       .catch(() => {});
-    refreshDriveState();
+    refreshDriveState({ seedOAuthInput: true });
 
     let active = true;
     let unlisten = null;
@@ -374,26 +390,33 @@ export const SettingsView = ({
     }
   };
 
+  const syncSeqRef = useRef(0);
+
   const updateSyncSettings = (patch) => {
-    let previous = null;
-    let nextSnapshot = null;
-    setSyncSettings((curr) => {
-      previous = curr;
-      nextSnapshot = { ...curr, ...patch };
-      return nextSnapshot;
-    });
+    const previous = syncSettingsRef.current;
+    const nextSnapshot = { ...previous, ...patch };
+    syncSettingsRef.current = nextSnapshot;
+    setSyncSettings(nextSnapshot);
     if (!window.__TAURI_INTERNALS__) return;
+    const seq = ++syncSeqRef.current;
     syncSettingsQueueRef.current = syncSettingsQueueRef.current.then(async () => {
-      if (!nextSnapshot) return;
       try {
         const saved = await invoke('set_sync_settings', { settings: nextSnapshot });
-        if (saved) setSyncSettings(saved);
+        if (mountedRef.current && saved && seq === syncSeqRef.current) {
+          syncSettingsRef.current = saved;
+          setSyncSettings(saved);
+        }
       } catch (err) {
-        if (previous) setSyncSettings(previous);
-        setBackupStatus({
-          isError: true,
-          text: String(err?.message || err || 'Could not save sync settings.'),
-        });
+        if (mountedRef.current && seq === syncSeqRef.current) {
+          syncSettingsRef.current = previous;
+          setSyncSettings(previous);
+        }
+        if (mountedRef.current) {
+          setBackupStatus({
+            isError: true,
+            text: String(err?.message || err || 'Could not save sync settings.'),
+          });
+        }
       }
     });
   };

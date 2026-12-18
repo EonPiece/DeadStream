@@ -79,8 +79,8 @@ export const LatestNewsDialog = ({
             onLoad={() => setImgLoaded(true)}
             onError={(event) => {
               if (item.appId && !item.imageUrl) {
-                handleGameImageError(event, item, 'header', backendApiUrl);
-                if (event.currentTarget.hidden) setImgFailed(true);
+                const applied = handleGameImageError(event, item, 'header', backendApiUrl);
+                if (!applied) setImgFailed(true);
               } else {
                 setImgFailed(true);
               }

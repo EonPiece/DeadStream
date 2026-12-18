@@ -508,7 +508,8 @@ export const handleGameImageError = (event, game, assetType = 'any', apiBaseUrl)
     .find((source) => !failed.has(safeHref(source)));
   if (fallback) {
     image.src = fallback;
-    return;
+    return true;
   }
   image.style.visibility = "hidden";
+  return false;
 };

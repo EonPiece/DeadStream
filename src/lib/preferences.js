@@ -3,6 +3,14 @@ import { toGame } from '../data/gameCatalog';
 
 export const DEFAULT_BACKEND_API_URL = 'https://deadstream-backend.unt1tletalks.workers.dev';
 
+export const sanitizeBackendUrl = (url) => {
+  const clean = String(url || DEFAULT_BACKEND_API_URL).trim().replace(/\/+$/, '');
+  return clean.replace(
+    /deadsteam-backend\.unt1tletalks\.workers\.dev/g,
+    'deadstream-backend.unt1tletalks.workers.dev',
+  );
+};
+
 export const loadBackendApiUrl = () => {
   try {
     let stored = window.localStorage.getItem('deadstream:backend-api-url');
@@ -10,9 +18,9 @@ export const loadBackendApiUrl = () => {
       stored = window.localStorage.getItem('deadsteam:backend-api-url');
     }
     if (stored) {
-      stored = stored.trim().replace(/\/$/, '');
-      if (stored.includes('deadsteam-backend.unt1tletalks.workers.dev')) {
-        stored = stored.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev');
+      const hadTypo = stored.includes('deadsteam-backend.unt1tletalks.workers.dev');
+      stored = sanitizeBackendUrl(stored);
+      if (hadTypo) {
         try {
           window.localStorage.setItem('deadstream:backend-api-url', stored);
           window.localStorage.removeItem('deadsteam:backend-api-url');

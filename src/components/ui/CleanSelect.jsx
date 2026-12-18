@@ -7,13 +7,20 @@ const OPTION_HEIGHT_PX = 36;
 const MAX_VISIBLE_OPTIONS = 6;
 const MENU_MAX_HEIGHT_PX = OPTION_HEIGHT_PX * MAX_VISIBLE_OPTIONS;
 
-const CleanSelectOption = ({ option, index, selected, registerItem, onSelect }) => {
+const CleanSelectOption = ({ option, id, index, selected, active, registerItem, onSelect }) => {
   const rowRef = useRef(null);
   useRegisterFluidHoverItem(registerItem, index, rowRef);
+
+  useEffect(() => {
+    if (active && rowRef.current) {
+      rowRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [active]);
 
   return (
     <button
       ref={rowRef}
+      id={id}
       type="button"
       role="option"
       aria-selected={selected}
@@ -21,7 +28,9 @@ const CleanSelectOption = ({ option, index, selected, registerItem, onSelect }) 
       className={`relative z-10 flex h-9 w-full shrink-0 items-center justify-between gap-2 px-3.5 text-[13px] font-normal leading-5 text-left cursor-pointer transition-colors ${
         selected
           ? 'bg-white/[0.08] text-white'
-          : 'text-zinc-300 hover:text-white'
+          : active
+            ? 'text-white'
+            : 'text-zinc-300 hover:text-white'
       }`}
     >
       <span className="truncate">{option.label}</span>
@@ -30,13 +39,21 @@ const CleanSelectOption = ({ option, index, selected, registerItem, onSelect }) 
   );
 };
 
-const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSelect }) => {
+const CleanSelectMenu = ({ menuRef, menuStyle, listboxId, ariaLabel, options, value, activeIndex, onSelect }) => {
   const listRef = useRef(null);
   const selectedIndex = options.findIndex((opt) => String(opt.value) === String(value));
   const hover = useFluidHover(listRef, {
     axis: 'y',
     skipIndex: selectedIndex >= 0 ? selectedIndex : null,
   });
+
+  useEffect(() => {
+    if (activeIndex >= 0 && activeIndex < options.length) {
+      hover.setHovered(activeIndex);
+    } else {
+      hover.hide();
+    }
+  }, [activeIndex, options.length, hover.setHovered, hover.hide]);
 
   return (
     <div
@@ -54,6 +71,7 @@ const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSele
     >
       <div
         ref={listRef}
+        id={listboxId}
         role="listbox"
         aria-label={ariaLabel}
         {...hover.handlers}
@@ -64,9 +82,11 @@ const CleanSelectMenu = ({ menuRef, menuStyle, ariaLabel, options, value, onSele
         {options.map((opt, idx) => (
           <CleanSelectOption
             key={String(opt.value)}
+            id={`${listboxId}-opt-${idx}`}
             option={opt}
             index={idx}
             selected={idx === selectedIndex}
+            active={idx === activeIndex}
             registerItem={hover.registerItem}
             onSelect={onSelect}
           />
@@ -86,11 +106,14 @@ export const CleanSelect = ({
   disabled = false,
 }) => {
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [menuStyle, setMenuStyle] = useState(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
+  const listboxIdRef = useRef(`clean-select-${Math.random().toString(36).slice(2, 9)}`);
 
-  const selectedOption = options.find((opt) => String(opt.value) === String(value));
+  const selectedIndex = options.findIndex((opt) => String(opt.value) === String(value));
+  const selectedOption = selectedIndex >= 0 ? options[selectedIndex] : undefined;
 
   const updateMenuPosition = () => {
     const el = triggerRef.current;
@@ -115,6 +138,15 @@ export const CleanSelect = ({
   }, [open, options.length]);
 
   useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+  }, [open, selectedIndex]);
+
+  useEffect(() => {
     if (!open) return undefined;
     const onPointerDown = (e) => {
       if (
@@ -127,8 +159,33 @@ export const CleanSelect = ({
     };
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      } else if (e.key === 'Tab') {
+        setOpen(false);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActiveIndex((curr) => (options.length ? (curr + 1) % options.length : -1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIndex((curr) =>
+          options.length ? (curr <= 0 ? options.length - 1 : curr - 1) : -1,
+        );
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        if (options.length) setActiveIndex(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        if (options.length) setActiveIndex(options.length - 1);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        if (activeIndex >= 0 && activeIndex < options.length) {
+          e.preventDefault();
+          onChange?.(options[activeIndex].value);
+          setOpen(false);
+          triggerRef.current?.focus({ preventScroll: true });
+        }
       }
     };
     const onViewportChange = (e) => {
@@ -148,7 +205,7 @@ export const CleanSelect = ({
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open]);
+  }, [open, options, activeIndex, onChange]);
 
   return (
     <div className={`relative ${className}`}>
@@ -158,8 +215,18 @@ export const CleanSelect = ({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxIdRef.current : undefined}
+        aria-activedescendant={
+          open && activeIndex >= 0 ? `${listboxIdRef.current}-opt-${activeIndex}` : undefined
+        }
         aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
         className="w-full h-8 bg-[#202123] hover:bg-[#252629] text-zinc-100 text-[13.5px] font-normal px-3.5 pr-9 rounded-md border border-white/[0.08] focus:outline-none focus:border-zinc-500 transition-colors cursor-pointer flex items-center justify-between text-left disabled:cursor-not-allowed disabled:opacity-45"
       >
         <span className="truncate">{selectedOption?.label ?? placeholder}</span>
@@ -177,12 +244,15 @@ export const CleanSelect = ({
           <CleanSelectMenu
             menuRef={menuRef}
             menuStyle={menuStyle}
+            listboxId={listboxIdRef.current}
             ariaLabel={ariaLabel}
             options={options}
             value={value}
+            activeIndex={activeIndex}
             onSelect={(val) => {
               onChange?.(val);
               setOpen(false);
+              triggerRef.current?.focus({ preventScroll: true });
             }}
           />,
           document.body,

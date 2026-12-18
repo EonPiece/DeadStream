@@ -14,6 +14,10 @@ use peerbus_node::{
 };
 #[cfg(windows)]
 use peerbus_node::{locate_wintun_dll, WintunNic, WintunNicConfig};
+#[cfg(windows)]
+type PlatformWintunNic = WintunNic;
+#[cfg(not(windows))]
+type PlatformWintunNic = ();
 use peerbus_proto::{
     identity::{sanitize_display_name, PeerId, PeerIdentity, SavedIdentity},
     lobby::{BlockEntry, ConnectedPeerInfo, GameDescriptor, LobbyInfo, LobbyVisibility},
@@ -286,6 +290,38 @@ pub struct LobbyInner {
     pub sessions: Vec<ActiveSession>,
     pub cached_wintun_custom: Option<String>,
     pub cached_wintun_path: Option<PathBuf>,
+    pub in_flight_octets: HashSet<u8>,
+    pub in_flight_adapters: HashSet<String>,
+    pub in_flight_ports: HashSet<u16>,
+    pub in_flight_lobby_ids: HashSet<String>,
+}
+
+fn write_json_atomic(path: &Path, json: &str) {
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, json).is_ok() {
+        if fs::rename(&tmp, path).is_ok() {
+            return;
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    let _ = fs::write(path, json);
+}
+
+fn parse_peer_id(raw: &str) -> Result<PeerId, String> {
+    let pid = PeerId(raw.trim().to_owned());
+    if !pid.is_valid_format() {
+        return Err("Invalid Peer ID (expected pb_...).".into());
+    }
+    Ok(pid)
+}
+
+async fn shutdown_platform_nic(nic: Option<PlatformWintunNic>) {
+    #[cfg(windows)]
+    if let Some(wintun) = nic {
+        let _ = tokio::time::timeout(Duration::from_secs(3), wintun.shutdown()).await;
+    }
+    #[cfg(not(windows))]
+    let _ = nic;
 }
 
 pub struct LobbyService {
@@ -307,14 +343,32 @@ impl LobbyService {
         let config_path = dir.join("lobbies_config.json");
         let cache_path = dir.join("lobbies_game_cache.json");
 
-        let persisted = fs::read_to_string(&config_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<PersistedLobbiesConfig>(&s).ok());
+        let mut config_missing_or_corrupt = false;
+        let persisted = match fs::read_to_string(&config_path) {
+            Ok(raw) => match serde_json::from_str::<PersistedLobbiesConfig>(&raw) {
+                Ok(cfg) => Some(cfg),
+                Err(_) => {
+                    config_missing_or_corrupt = true;
+                    let backup = config_path.with_extension(format!("corrupt.{}.json", unix_now()));
+                    let _ = fs::rename(&config_path, &backup);
+                    None
+                }
+            },
+            Err(_) => {
+                config_missing_or_corrupt = true;
+                None
+            }
+        };
 
         let (identity, settings, recent_rooms) = match persisted {
             Some(cfg) => {
-                let id = PeerIdentity::from_saved(&cfg.identity)
-                    .unwrap_or_else(|_| PeerIdentity::generate(default_username()));
+                let id = match PeerIdentity::from_saved(&cfg.identity) {
+                    Ok(saved) => saved,
+                    Err(_) => {
+                        config_missing_or_corrupt = true;
+                        PeerIdentity::generate(default_username())
+                    }
+                };
                 (id, cfg.settings, cfg.recent_rooms)
             }
             None => (
@@ -337,8 +391,14 @@ impl LobbyService {
             sessions: Vec::new(),
             cached_wintun_custom: None,
             cached_wintun_path: None,
+            in_flight_octets: HashSet::new(),
+            in_flight_adapters: HashSet::new(),
+            in_flight_ports: HashSet::new(),
+            in_flight_lobby_ids: HashSet::new(),
         };
-        inner.save_config();
+        if config_missing_or_corrupt {
+            inner.save_config();
+        }
 
         Self {
             inner: Arc::new(Mutex::new(inner)),
@@ -352,7 +412,9 @@ impl LobbyService {
         tauri::async_runtime::block_on(async move {
             let drained = {
                 let mut guard = inner.lock().await;
-                guard.take_all()
+                let taken = guard.take_all();
+                guard.cleanup_unused_goldberg_broadcasts(&taken);
+                taken
             };
             LobbyInner::shutdown_many(drained).await;
         });
@@ -361,7 +423,7 @@ impl LobbyService {
     async fn save_meta_cache(&self) {
         let snapshot = self.meta_cache.lock().await.clone();
         if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
-            let _ = fs::write(&self.cache_path, json);
+            write_json_atomic(&self.cache_path, &json);
         }
     }
 }
@@ -374,7 +436,7 @@ impl LobbyInner {
             recent_rooms: self.recent_rooms.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-            let _ = fs::write(&self.config_path, json);
+            write_json_atomic(&self.config_path, &json);
         }
     }
 
@@ -434,7 +496,14 @@ impl LobbyInner {
             true
         });
         self.recent_rooms.insert(0, entry);
-        self.recent_rooms.truncate(48);
+        let mut unsaved_count = 0usize;
+        self.recent_rooms.retain(|r| {
+            if r.saved || active_ids.contains(&r.lobby_id) {
+                return true;
+            }
+            unsaved_count += 1;
+            unsaved_count <= 48
+        });
         self.save_config();
     }
 
@@ -484,11 +553,12 @@ impl LobbyInner {
 
     pub fn next_subnet_octet(&self) -> u8 {
         for oct in (88u8..=127).chain(64u8..=87) {
-            if !self
-                .sessions
-                .iter()
-                .any(|s| Self::session_subnet_octet(s) == oct)
-            {
+            let in_use = self.in_flight_octets.contains(&oct)
+                || self
+                    .sessions
+                    .iter()
+                    .any(|s| Self::session_subnet_octet(s) == oct);
+            if !in_use {
                 return oct;
             }
         }
@@ -501,20 +571,19 @@ impl LobbyInner {
         } else {
             self.settings.adapter_name.trim()
         };
-        if !self
-            .sessions
-            .iter()
-            .any(|s| Self::session_adapter_name(s) == base)
-        {
+        let is_used = |name: &str| {
+            self.in_flight_adapters.contains(name)
+                || self
+                    .sessions
+                    .iter()
+                    .any(|s| Self::session_adapter_name(s) == name)
+        };
+        if !is_used(base) {
             return base.to_owned();
         }
         for idx in 2..=64 {
             let candidate = format!("{base} {idx}");
-            if !self
-                .sessions
-                .iter()
-                .any(|s| Self::session_adapter_name(s) == candidate)
-            {
+            if !is_used(&candidate) {
                 return candidate;
             }
         }
@@ -526,15 +595,31 @@ impl LobbyInner {
         if port == 0 {
             return 0;
         }
-        let in_use = self.sessions.iter().any(|s| match s {
-            ActiveSession::Host(rt) => rt.bind_port == port,
-            ActiveSession::Guest(_) => false,
-        });
+        let in_use = self.in_flight_ports.contains(&port)
+            || self.sessions.iter().any(|s| match s {
+                ActiveSession::Host(rt) => rt.bind_port == port,
+                ActiveSession::Guest(_) => false,
+            });
         if in_use {
             0
         } else {
             port
         }
+    }
+
+    pub fn release_reservation(
+        &mut self,
+        octet: u8,
+        adapter_name: &str,
+        bind_port: u16,
+        lobby_id: &str,
+    ) {
+        self.in_flight_octets.remove(&octet);
+        self.in_flight_adapters.remove(adapter_name);
+        if bind_port != 0 {
+            self.in_flight_ports.remove(&bind_port);
+        }
+        self.in_flight_lobby_ids.remove(lobby_id);
     }
 
     pub fn find_host(&self, lobby_id: Option<&str>) -> Result<&HostRuntime, String> {
@@ -674,10 +759,22 @@ impl LobbyInner {
         let mut networks = Vec::with_capacity(self.sessions.len());
         let mut nic_mode = NicMode::None;
         let mut nic_note: Option<String> = None;
+        let mut dead_host_ids: Vec<String> = Vec::new();
 
         for session in &mut self.sessions {
             match session {
                 ActiveSession::Host(rt) => {
+                    let (info_res, peers_res, wl_res, bl_res, ticket_res) = tokio::join!(
+                        rt.handle.lobby_info(),
+                        rt.handle.connected_peers(),
+                        rt.handle.whitelist(),
+                        rt.handle.blocklist(),
+                        rt.handle.invite_ticket(),
+                    );
+                    let Ok(info) = info_res else {
+                        dead_host_ids.push(rt.lobby_id.clone());
+                        continue;
+                    };
                     if rt.nic_mode == NicMode::Wintun {
                         nic_mode = NicMode::Wintun;
                     } else if nic_mode == NicMode::None {
@@ -686,14 +783,6 @@ impl LobbyInner {
                     if nic_note.is_none() {
                         nic_note = rt.nic_note.clone();
                     }
-                    let (info_res, peers_res, wl_res, bl_res, ticket_res) = tokio::join!(
-                        rt.handle.lobby_info(),
-                        rt.handle.connected_peers(),
-                        rt.handle.whitelist(),
-                        rt.handle.blocklist(),
-                        rt.handle.invite_ticket(),
-                    );
-                    let lobby_info = info_res.ok();
                     let peers = peers_res.unwrap_or_default();
                     let whitelist = wl_res
                         .unwrap_or_default()
@@ -738,44 +827,42 @@ impl LobbyInner {
                         }
                     }
 
-                    if let Some(info) = lobby_info {
-                        let dir_meta = rt
-                            .directory_meta
-                            .read()
-                            .map(|m| m.clone())
-                            .unwrap_or_default();
-                        let vis = if info.visibility == LobbyVisibility::Public {
-                            "public".to_owned()
+                    let dir_meta = rt
+                        .directory_meta
+                        .read()
+                        .map(|m| m.clone())
+                        .unwrap_or_default();
+                    let vis = if info.visibility == LobbyVisibility::Public {
+                        "public".to_owned()
+                    } else {
+                        "private".to_owned()
+                    };
+                    networks.push(ActiveLobbyView {
+                        lobby_id: rt.lobby_id.clone(),
+                        app_id: rt.app_id,
+                        game_title: rt.game_title.clone(),
+                        mode: "host".into(),
+                        is_connected: true,
+                        room_name: if info.name.is_empty() {
+                            info.lobby_id.clone()
                         } else {
-                            "private".to_owned()
-                        };
-                        networks.push(ActiveLobbyView {
-                            lobby_id: rt.lobby_id.clone(),
-                            app_id: rt.app_id,
-                            game_title: rt.game_title.clone(),
-                            mode: "host".into(),
-                            is_connected: true,
-                            room_name: if info.name.is_empty() {
-                                info.lobby_id.clone()
-                            } else {
-                                info.name.clone()
-                            },
-                            visibility: vis,
-                            mode_tag: dir_meta.mode_tag,
-                            public_listed: dir_meta.listed && info.visibility == LobbyVisibility::Public,
-                            directory_error: dir_meta.last_error,
-                            virtual_ip: rt.handle.virtual_ip(),
-                            host_ip: rt.handle.virtual_ip(),
-                            invite_ticket,
-                            endpoints,
-                            lobby_info: info,
-                            peers,
-                            whitelist,
-                            blocklist,
-                            ping_ms: Some(0),
-                            disconnect_reason: None,
-                        });
-                    }
+                            info.name.clone()
+                        },
+                        visibility: vis,
+                        mode_tag: dir_meta.mode_tag,
+                        public_listed: dir_meta.listed && info.visibility == LobbyVisibility::Public,
+                        directory_error: dir_meta.last_error,
+                        virtual_ip: rt.handle.virtual_ip(),
+                        host_ip: rt.handle.virtual_ip(),
+                        invite_ticket,
+                        endpoints,
+                        lobby_info: info,
+                        peers,
+                        whitelist,
+                        blocklist,
+                        ping_ms: Some(0),
+                        disconnect_reason: None,
+                    });
                 }
                 ActiveSession::Guest(rt) => {
                     if rt.nic_mode == NicMode::Wintun {
@@ -845,6 +932,21 @@ impl LobbyInner {
                         disconnect_reason: rt.handle.disconnect_reason(),
                     });
                 }
+            }
+        }
+
+        if !dead_host_ids.is_empty() {
+            let mut dead_sessions = Vec::with_capacity(dead_host_ids.len());
+            for dead_id in dead_host_ids {
+                if let Some(sess) = self.take_session(&dead_id) {
+                    dead_sessions.push(sess);
+                }
+            }
+            if !dead_sessions.is_empty() {
+                self.cleanup_unused_goldberg_broadcasts(&dead_sessions);
+                tokio::spawn(async move {
+                    Self::shutdown_many(dead_sessions).await;
+                });
             }
         }
 
@@ -1635,16 +1737,18 @@ async fn lookup_directory_lobby(backend_url: &str, lobby_id: &str) -> Result<Pub
     if clean_id.is_empty() {
         return Err("Enter a Room ID or pb1: invite code.".into());
     }
-    if let Some(item) = fetch_directory_lobby_raw(backend_url, clean_id).await? {
-        return Ok(item);
-    }
     if clean_id.len() == 6 && clean_id.chars().all(|c| c.is_ascii_alphanumeric()) {
         let upper = clean_id.to_ascii_uppercase();
+        if let Some(item) = fetch_directory_lobby_raw(backend_url, &upper).await? {
+            return Ok(item);
+        }
         if upper != clean_id {
-            if let Some(item) = fetch_directory_lobby_raw(backend_url, &upper).await? {
+            if let Some(item) = fetch_directory_lobby_raw(backend_url, clean_id).await? {
                 return Ok(item);
             }
         }
+    } else if let Some(item) = fetch_directory_lobby_raw(backend_url, clean_id).await? {
+        return Ok(item);
     }
     Err(format!("Lobby \"{clean_id}\" was not found or is offline."))
 }
@@ -1701,6 +1805,56 @@ pub async fn lobbies_list_public_lobbies(
     Ok(env.lobbies)
 }
 
+struct InFlightReservation {
+    inner: Arc<Mutex<LobbyInner>>,
+    octet: u8,
+    adapter_name: String,
+    bind_port: u16,
+    lobby_id: String,
+    released: bool,
+}
+
+impl InFlightReservation {
+    fn release_locked(&mut self, inner: &mut LobbyInner) {
+        if !self.released {
+            inner.release_reservation(
+                self.octet,
+                &self.adapter_name,
+                self.bind_port,
+                &self.lobby_id,
+            );
+            self.released = true;
+        }
+    }
+
+    async fn release(&mut self) {
+        if !self.released {
+            let inner = self.inner.clone();
+            let mut guard = inner.lock().await;
+            self.release_locked(&mut guard);
+        }
+    }
+}
+
+impl Drop for InFlightReservation {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        let inner = self.inner.clone();
+        let octet = self.octet;
+        let adapter_name = std::mem::take(&mut self.adapter_name);
+        let bind_port = self.bind_port;
+        let lobby_id = std::mem::take(&mut self.lobby_id);
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                let mut guard = inner.lock().await;
+                guard.release_reservation(octet, &adapter_name, bind_port, &lobby_id);
+            });
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn lobbies_host_room(
@@ -1718,7 +1872,6 @@ pub async fn lobbies_host_room(
     backend_url: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let mut guard = service.inner.lock().await;
     let clean_title = if game_title.trim().is_empty() {
         format!("Game {app_id}")
     } else {
@@ -1741,97 +1894,156 @@ pub async fn lobbies_host_room(
         .map(|s| s.chars().take(24).collect())
         .unwrap_or_else(|| "LAN".into());
     let base_url = normalize_backend_url(backend_url.as_deref());
-
     let provided_id = lobby_id
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
 
-    if let Some(ref id) = provided_id {
-        if guard
-            .sessions
-            .iter()
-            .any(|s| LobbyInner::session_lobby_id(s) == id)
-        {
-            return Err(format!("Lobby \"{clean_name}\" is already live."));
-        }
-    }
-
-    match find_duplicate_hosted_name(
-        &guard.recent_rooms,
-        &guard.sessions,
-        app_id,
-        &clean_name,
-        provided_id.as_deref(),
-    ) {
-        Some(DuplicateNameReason::Active) => {
-            return Err(format!(
-                "You already have an active \"{clean_name}\" lobby for this game."
-            ));
-        }
-        Some(DuplicateNameReason::Saved) => {
-            return Err(format!(
-                "A lobby named \"{clean_name}\" is already saved for this game. Host it from Saved Lobbies or choose a different name."
-            ));
-        }
-        None => {}
-    }
-
-    let subnet_octet = guard.next_subnet_octet();
-    let adapter_name = guard.next_adapter_name();
-    let bind_port = guard.next_bind_port();
-
-    let custom_dll = guard
-        .settings
-        .wintun_dll_path
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(Path::new);
-
-    let (tun, wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
-        &adapter_name,
-        Ipv4Addr::new(100, subnet_octet, 0, 1),
-        custom_dll,
-        &guard.settings,
-    );
-
-    let bind_addr: SocketAddr = format!("0.0.0.0:{bind_port}")
-        .parse()
-        .map_err(|e| format!("Invalid bind port: {e}"))?;
-
-    let host_token = provided_id
-        .as_deref()
-        .and_then(|id| {
-            guard
-                .recent_rooms
-                .iter()
-                .find(|r| r.lobby_id == id)
-                .and_then(|r| r.host_token.clone())
-                .filter(|t| t.len() >= 16)
-        })
-        .unwrap_or_else(generate_host_token);
-    let resolved_lobby_id = if let Some(id) = provided_id {
-        id
-    } else {
-        let mut candidate = generate_room_id();
-        for _ in 0..12 {
-            let clash = guard
-                .sessions
-                .iter()
-                .any(|s| LobbyInner::session_lobby_id(s) == candidate)
-                || guard.recent_rooms.iter().any(|r| r.lobby_id == candidate);
-            if !clash {
-                break;
+    let (
+        subnet_octet,
+        adapter_name,
+        bind_port,
+        settings_snapshot,
+        identity,
+        resolved_lobby_id,
+        host_token,
+        restored_acl,
+    ) = {
+        let mut guard = service.inner.lock().await;
+        if let Some(ref id) = provided_id {
+            if guard.in_flight_lobby_ids.contains(id)
+                || guard
+                    .sessions
+                    .iter()
+                    .any(|s| LobbyInner::session_lobby_id(s) == id)
+            {
+                return Err(format!("Lobby \"{clean_name}\" is already live."));
             }
-            candidate = generate_room_id();
         }
-        candidate
+
+        match find_duplicate_hosted_name(
+            &guard.recent_rooms,
+            &guard.sessions,
+            app_id,
+            &clean_name,
+            provided_id.as_deref(),
+        ) {
+            Some(DuplicateNameReason::Active) => {
+                return Err(format!(
+                    "You already have an active \"{clean_name}\" lobby for this game."
+                ));
+            }
+            Some(DuplicateNameReason::Saved) => {
+                return Err(format!(
+                    "A lobby named \"{clean_name}\" is already saved for this game. Host it from Saved Lobbies or choose a different name."
+                ));
+            }
+            None => {}
+        }
+
+        let subnet_octet = guard.next_subnet_octet();
+        let adapter_name = guard.next_adapter_name();
+        let bind_port = guard.next_bind_port();
+        let settings_snapshot = guard.settings.clone();
+        let identity = guard.identity.clone();
+
+        let resolved_lobby_id = if let Some(id) = provided_id.clone() {
+            id
+        } else {
+            let mut candidate = generate_room_id();
+            for _ in 0..12 {
+                let clash = guard.in_flight_lobby_ids.contains(&candidate)
+                    || guard
+                        .sessions
+                        .iter()
+                        .any(|s| LobbyInner::session_lobby_id(s) == candidate)
+                    || guard.recent_rooms.iter().any(|r| r.lobby_id == candidate);
+                if !clash {
+                    break;
+                }
+                candidate = generate_room_id();
+            }
+            candidate
+        };
+
+        let host_token = provided_id
+            .as_deref()
+            .and_then(|id| {
+                guard
+                    .recent_rooms
+                    .iter()
+                    .find(|r| r.lobby_id == id)
+                    .and_then(|r| r.host_token.clone())
+                    .filter(|t| t.len() >= 16)
+            })
+            .unwrap_or_else(generate_host_token);
+        let restored_acl = guard
+            .recent_rooms
+            .iter()
+            .find(|r| r.lobby_id == resolved_lobby_id)
+            .map(|r| (r.blocked_peers.clone(), r.whitelist.clone()));
+
+        guard.in_flight_octets.insert(subnet_octet);
+        guard.in_flight_adapters.insert(adapter_name.clone());
+        if bind_port != 0 {
+            guard.in_flight_ports.insert(bind_port);
+        }
+        guard.in_flight_lobby_ids.insert(resolved_lobby_id.clone());
+
+        (
+            subnet_octet,
+            adapter_name,
+            bind_port,
+            settings_snapshot,
+            identity,
+            resolved_lobby_id,
+            host_token,
+            restored_acl,
+        )
     };
 
-    let restored_acl = guard
-        .recent_rooms
-        .iter()
-        .find(|r| r.lobby_id == resolved_lobby_id)
-        .map(|r| (r.blocked_peers.clone(), r.whitelist.clone()));
+    let mut reservation = InFlightReservation {
+        inner: service.inner.clone(),
+        octet: subnet_octet,
+        adapter_name: adapter_name.clone(),
+        bind_port,
+        lobby_id: resolved_lobby_id.clone(),
+        released: false,
+    };
+
+    let custom_dll = settings_snapshot
+        .wintun_dll_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let nic_adapter = adapter_name.clone();
+    let nic_settings = settings_snapshot.clone();
+    let (tun, wintun_nic, fallback_nic, nic_mode, nic_note) =
+        match tokio::task::spawn_blocking(move || {
+            open_nic(
+                &nic_adapter,
+                Ipv4Addr::new(100, subnet_octet, 0, 1),
+                custom_dll.as_deref(),
+                &nic_settings,
+            )
+        })
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                reservation.release().await;
+                return Err(format!("Failed to initialize virtual adapter: {err}"));
+            }
+        };
+
+    let bind_addr: SocketAddr = match format!("0.0.0.0:{bind_port}").parse() {
+        Ok(addr) => addr,
+        Err(err) => {
+            shutdown_platform_nic(wintun_nic).await;
+            reservation.release().await;
+            return Err(format!("Invalid bind port: {err}"));
+        }
+    };
 
     let relay_ws_url = Some(build_relay_ws_url(
         &base_url,
@@ -1855,19 +2067,16 @@ pub async fn lobbies_host_room(
         max_players: max_players.clamp(2, 64),
         bind_addr,
         subnet_prefix: [100, subnet_octet],
-        enable_stun: guard.settings.stun_enabled,
-        enable_upnp: guard.settings.upnp_enabled,
+        enable_stun: settings_snapshot.stun_enabled,
+        enable_upnp: settings_snapshot.upnp_enabled,
         relay_ws_url,
     };
 
-    let identity = guard.identity.clone();
-    let handle = match HostHub::start(identity, cfg, tun).await {
+    let handle = match HostHub::start(identity.clone(), cfg, tun).await {
         Ok(h) => h,
         Err(err) => {
-            #[cfg(windows)]
-            if let Some(nic) = wintun_nic {
-                nic.shutdown().await;
-            }
+            shutdown_platform_nic(wintun_nic).await;
+            reservation.release().await;
             return Err(err.to_string());
         }
     };
@@ -1877,12 +2086,14 @@ pub async fn lobbies_host_room(
     }
     if let Some((saved_blocks, saved_wl)) = restored_acl {
         for pid_str in saved_wl {
-            let pid = PeerId(pid_str);
-            if pid.is_valid_format() {
+            if let Ok(pid) = parse_peer_id(&pid_str) {
                 let _ = handle.add_whitelist(pid).await;
             }
         }
         for entry in saved_blocks {
+            if !entry.peer_id.is_valid_format() {
+                continue;
+            }
             let reason = if entry.reason.trim().is_empty() {
                 "Blocked by host".to_owned()
             } else {
@@ -1893,10 +2104,10 @@ pub async fn lobbies_host_room(
     }
 
     let actual_port = handle.local_addr().port();
-                    let (invite_ticket, lobby_info) = tokio::join!(
-                        async { handle.invite_ticket().await.ok() },
-                        async { handle.lobby_info().await.ok() },
-                    );
+    let (invite_ticket, lobby_info) = tokio::join!(
+        async { handle.invite_ticket().await.ok() },
+        async { handle.lobby_info().await.ok() },
+    );
 
     let dir_meta = Arc::new(std::sync::RwLock::new(DirectorySyncMeta {
         visibility: visibility_str(lobby_vis).into(),
@@ -1916,10 +2127,8 @@ pub async fn lobbies_host_room(
             Err(err) => {
                 if let Some(conflict_msg) = err.strip_prefix(DIRECTORY_CONFLICT_PREFIX) {
                     handle.shutdown().await;
-                    #[cfg(windows)]
-                    if let Some(nic) = wintun_nic {
-                        nic.shutdown().await;
-                    }
+                    shutdown_platform_nic(wintun_nic).await;
+                    reservation.release().await;
                     return Err(conflict_msg.to_owned());
                 }
                 if let Ok(mut m) = dir_meta.write() {
@@ -1930,35 +2139,15 @@ pub async fn lobbies_host_room(
         }
     }
 
-    guard.upsert_recent(
-        SavedLobbyEntry {
-            lobby_id: resolved_lobby_id.clone(),
-            app_id,
-            game_title: clean_title.clone(),
-            name: clean_name.clone(),
-            role: "host".into(),
-            invite_ticket: invite_ticket.clone(),
-            last_used_at: unix_now(),
-            saved: false,
-            max_players: Some(max_players.clamp(2, 64)),
-            whitelist_only: Some(whitelist_only),
-            visibility: Some(visibility_str(lobby_vis).into()),
-            mode_tag: Some(clean_mode_tag.clone()),
-            host_token: Some(host_token.clone()),
-            blocked_peers: Vec::new(),
-            whitelist: Vec::new(),
-        },
-        true,
-    );
-
     if app_id > 0 {
-        sync_identity_to_goldberg(
-            app_id,
-            steam_folder.as_deref(),
-            custom_target_folder.as_deref(),
-            &guard.identity.peer_id.0,
-            &guard.identity.display_name,
-        );
+        let sf = steam_folder.clone();
+        let ctf = custom_target_folder.clone();
+        let pid_str = identity.peer_id.0.clone();
+        let nick = identity.display_name.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            sync_identity_to_goldberg(app_id, sf.as_deref(), ctf.as_deref(), &pid_str, &nick);
+        })
+        .await;
     }
 
     let (hb_stop_tx, mut hb_stop_rx) = oneshot::channel::<()>();
@@ -2023,6 +2212,44 @@ pub async fn lobbies_host_room(
         }
     });
 
+    let mut guard = service.inner.lock().await;
+    reservation.release_locked(&mut guard);
+
+    if guard
+        .sessions
+        .iter()
+        .any(|s| LobbyInner::session_lobby_id(s) == resolved_lobby_id)
+    {
+        drop(guard);
+        let _ = hb_stop_tx.send(());
+        let _ = hb_task.await;
+        handle.shutdown().await;
+        shutdown_platform_nic(wintun_nic).await;
+        let _ = close_directory_lobby(&base_url, &resolved_lobby_id, &host_token).await;
+        return Err(format!("Lobby \"{clean_name}\" is already live."));
+    }
+
+    guard.upsert_recent(
+        SavedLobbyEntry {
+            lobby_id: resolved_lobby_id.clone(),
+            app_id,
+            game_title: clean_title.clone(),
+            name: clean_name.clone(),
+            role: "host".into(),
+            invite_ticket: invite_ticket.clone(),
+            last_used_at: unix_now(),
+            saved: false,
+            max_players: Some(max_players.clamp(2, 64)),
+            whitelist_only: Some(whitelist_only),
+            visibility: Some(visibility_str(lobby_vis).into()),
+            mode_tag: Some(clean_mode_tag.clone()),
+            host_token: Some(host_token.clone()),
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
+        },
+        true,
+    );
+
     guard.sessions.push(ActiveSession::Host(HostRuntime {
         lobby_id: resolved_lobby_id,
         app_id,
@@ -2065,18 +2292,15 @@ pub async fn lobbies_join_room(
         return Err("Enter a Room ID or pb1: invite code.".into());
     }
     let join_base_url = normalize_backend_url(backend_url.as_deref());
-    let resolved_ticket_str = if trimmed.starts_with("pb1:") {
-        trimmed.to_owned()
+    let resolved_ticket_str = if trimmed
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("pb1:"))
+    {
+        format!("pb1:{}", &trimmed[4..])
     } else {
         let item = lookup_directory_lobby(&join_base_url, trimmed).await?;
         if item.locked {
             return Err(format!("Lobby \"{}\" is locked by the host.", item.name));
-        }
-        if item.player_count >= item.max_players {
-            return Err(format!(
-                "Lobby \"{}\" is full ({}/{}).",
-                item.name, item.player_count, item.max_players
-            ));
         }
         item.invite_ticket
     };
@@ -2110,48 +2334,80 @@ pub async fn lobbies_join_room(
         .ok()
         .unwrap_or_else(|| invite_code.trim().to_owned());
 
-    let mut guard = service.inner.lock().await;
-    check_single_joined_lobby_limit(&guard.sessions, &ticket.lobby_id)?;
-    if ticket.host_peer_id == guard.identity.peer_id {
-        return Err("You cannot join your own lobby as a guest.".into());
-    }
+    let (subnet_octet, adapter_name, settings_snapshot, identity) = {
+        let mut guard = service.inner.lock().await;
+        check_single_joined_lobby_limit(&guard.sessions, &ticket.lobby_id)?;
+        if guard.in_flight_lobby_ids.contains(&ticket.lobby_id) {
+            return Err("Already connecting to a lobby.".into());
+        }
+        if ticket.host_peer_id == guard.identity.peer_id {
+            return Err("You cannot join your own lobby as a guest.".into());
+        }
 
-    let subnet_octet = guard.next_subnet_octet();
-    let adapter_name = guard.next_adapter_name();
-    let custom_dll = guard
-        .settings
+        let subnet_octet = guard.next_subnet_octet();
+        let adapter_name = guard.next_adapter_name();
+        let settings_snapshot = guard.settings.clone();
+        let identity = guard.identity.clone();
+
+        guard.in_flight_octets.insert(subnet_octet);
+        guard.in_flight_adapters.insert(adapter_name.clone());
+        guard.in_flight_lobby_ids.insert(ticket.lobby_id.clone());
+
+        (subnet_octet, adapter_name, settings_snapshot, identity)
+    };
+
+    let mut reservation = InFlightReservation {
+        inner: service.inner.clone(),
+        octet: subnet_octet,
+        adapter_name: adapter_name.clone(),
+        bind_port: 0,
+        lobby_id: ticket.lobby_id.clone(),
+        released: false,
+    };
+
+    let custom_dll = settings_snapshot
         .wintun_dll_path
         .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(Path::new);
-
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let nic_adapter = adapter_name.clone();
+    let nic_settings = settings_snapshot.clone();
     #[allow(unused_mut)]
-    let (tun, mut wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
-        &adapter_name,
-        Ipv4Addr::new(100, subnet_octet, 0, 254),
-        custom_dll,
-        &guard.settings,
-    );
+    let (tun, mut wintun_nic, fallback_nic, nic_mode, nic_note) =
+        match tokio::task::spawn_blocking(move || {
+            open_nic(
+                &nic_adapter,
+                Ipv4Addr::new(100, subnet_octet, 0, 254),
+                custom_dll.as_deref(),
+                &nic_settings,
+            )
+        })
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                reservation.release().await;
+                return Err(format!("Failed to initialize virtual adapter: {err}"));
+            }
+        };
 
     let relay_ws_url = build_relay_ws_url(
         &join_base_url,
         &ticket.lobby_id,
         "guest",
-        &guard.identity.peer_id.0,
+        &identity.peer_id.0,
     );
     let cfg = GuestConfig::from_invite(
         ticket.clone(),
         password.filter(|p| !p.trim().is_empty()),
     )
     .with_relay_ws_url(relay_ws_url);
-    let identity = guard.identity.clone();
-    let handle = match GuestNode::connect(identity, cfg, tun).await {
+    let handle = match GuestNode::connect(identity.clone(), cfg, tun).await {
         Ok(h) => h,
         Err(err) => {
-            #[cfg(windows)]
-            if let Some(nic) = wintun_nic {
-                nic.shutdown().await;
-            }
+            shutdown_platform_nic(wintun_nic).await;
+            reservation.release().await;
             return Err(err.to_string());
         }
     };
@@ -2161,8 +2417,9 @@ pub async fn lobbies_join_room(
         if let Err(err) = nic.set_virtual_ip(handle.assigned_ip(), handle.subnet_mask()) {
             let _ = tokio::time::timeout(Duration::from_secs(3), handle.disconnect()).await;
             if let Some(n) = wintun_nic.take() {
-                let _ = tokio::time::timeout(Duration::from_secs(3), n.shutdown()).await;
+                shutdown_platform_nic(Some(n)).await;
             }
+            reservation.release().await;
             return Err(err.to_string());
         }
     }
@@ -2174,13 +2431,24 @@ pub async fn lobbies_join_room(
     };
 
     if app_id > 0 {
-        sync_identity_to_goldberg(
-            app_id,
-            steam_folder.as_deref(),
-            custom_target_folder.as_deref(),
-            &guard.identity.peer_id.0,
-            &guard.identity.display_name,
-        );
+        let sf = steam_folder.clone();
+        let ctf = custom_target_folder.clone();
+        let pid_str = identity.peer_id.0.clone();
+        let nick = identity.display_name.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            sync_identity_to_goldberg(app_id, sf.as_deref(), ctf.as_deref(), &pid_str, &nick);
+        })
+        .await;
+    }
+
+    let mut guard = service.inner.lock().await;
+    reservation.release_locked(&mut guard);
+
+    if let Err(err) = check_single_joined_lobby_limit(&guard.sessions, &ticket.lobby_id) {
+        drop(guard);
+        let _ = tokio::time::timeout(Duration::from_secs(3), handle.disconnect()).await;
+        shutdown_platform_nic(wintun_nic).await;
+        return Err(err);
     }
 
     guard.upsert_recent(
@@ -2406,23 +2674,31 @@ pub async fn lobbies_set_whitelist_only(
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
     let (info, ticket, backend_url, host_token, meta) = {
-        let guard = service.inner.lock().await;
-        let rt = guard.find_host(lobby_id.as_deref())?;
-        rt.handle
-            .set_whitelist_only(enabled)
-            .await
-            .map_err(|e| e.to_string())?;
-        let (info_res, ticket_res) = tokio::join!(
-            rt.handle.lobby_info(),
-            rt.handle.invite_ticket(),
-        );
-        (
-            info_res.ok(),
-            ticket_res.ok(),
-            rt.backend_url.clone(),
-            rt.host_token.clone(),
-            rt.directory_meta.clone(),
-        )
+        let mut guard = service.inner.lock().await;
+        let (target_id, info, ticket, backend_url, host_token, meta) = {
+            let rt = guard.find_host(lobby_id.as_deref())?;
+            rt.handle
+                .set_whitelist_only(enabled)
+                .await
+                .map_err(|e| e.to_string())?;
+            let (info_res, ticket_res) = tokio::join!(
+                rt.handle.lobby_info(),
+                rt.handle.invite_ticket(),
+            );
+            (
+                rt.lobby_id.clone(),
+                info_res.ok(),
+                ticket_res.ok(),
+                rt.backend_url.clone(),
+                rt.host_token.clone(),
+                rt.directory_meta.clone(),
+            )
+        };
+        if let Some(room) = guard.recent_rooms.iter_mut().find(|r| r.lobby_id == target_id) {
+            room.whitelist_only = Some(enabled);
+            guard.save_config();
+        }
+        (info, ticket, backend_url, host_token, meta)
     };
     if let Some(info) = info {
         let mode_tag = meta
@@ -2451,10 +2727,7 @@ pub async fn lobbies_add_whitelist(
     peer_id: String,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let pid = PeerId(peer_id.trim().to_owned());
-    if !pid.is_valid_format() {
-        return Err("Invalid Peer ID (expected pb_...).".into());
-    }
+    let pid = parse_peer_id(&peer_id)?;
     let mut guard = service.inner.lock().await;
     let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
@@ -2483,11 +2756,12 @@ pub async fn lobbies_remove_whitelist(
     peer_id: String,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
+    let pid = parse_peer_id(&peer_id)?;
     let mut guard = service.inner.lock().await;
     let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
-            .remove_whitelist(PeerId(peer_id))
+            .remove_whitelist(pid)
             .await
             .map_err(|e| e.to_string())?;
         let (wl_res, bl_res) = tokio::join!(rt.handle.whitelist(), rt.handle.blocklist());
@@ -2512,11 +2786,12 @@ pub async fn lobbies_kick_peer(
     reason: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
+    let pid = parse_peer_id(&peer_id)?;
     let (info, ticket, backend_url, host_token, meta) = {
         let guard = service.inner.lock().await;
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
-            .kick_peer(PeerId(peer_id), reason.unwrap_or_else(|| "Kicked by host".into()))
+            .kick_peer(pid, reason.unwrap_or_else(|| "Kicked by host".into()))
             .await
             .map_err(|e| e.to_string())?;
         let (info_res, ticket_res) = tokio::join!(
@@ -2559,36 +2834,38 @@ pub async fn lobbies_block_peer(
     reason: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let (resolved_id, wl_list, bl_list, info, ticket, backend_url, host_token, meta) = {
-        let guard = service.inner.lock().await;
-        let rt = guard.find_host(lobby_id.as_deref())?;
-        rt.handle
-            .block_peer(
-                PeerId(peer_id),
-                reason.unwrap_or_else(|| "Blocked by host".into()),
+    let pid = parse_peer_id(&peer_id)?;
+    let (info, ticket, backend_url, host_token, meta) = {
+        let mut guard = service.inner.lock().await;
+        let (resolved_id, wl_list, bl_list, info, ticket, backend_url, host_token, meta) = {
+            let rt = guard.find_host(lobby_id.as_deref())?;
+            rt.handle
+                .block_peer(pid, reason.unwrap_or_else(|| "Blocked by host".into()))
+                .await
+                .map_err(|e| e.to_string())?;
+            let (info_res, ticket_res, wl_res, bl_res) = tokio::join!(
+                rt.handle.lobby_info(),
+                rt.handle.invite_ticket(),
+                rt.handle.whitelist(),
+                rt.handle.blocklist(),
+            );
+            (
+                rt.lobby_id.clone(),
+                wl_res
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.0)
+                    .collect::<Vec<_>>(),
+                bl_res.unwrap_or_default(),
+                info_res.ok(),
+                ticket_res.ok(),
+                rt.backend_url.clone(),
+                rt.host_token.clone(),
+                rt.directory_meta.clone(),
             )
-            .await
-            .map_err(|e| e.to_string())?;
-        let (info_res, ticket_res, wl_res, bl_res) = tokio::join!(
-            rt.handle.lobby_info(),
-            rt.handle.invite_ticket(),
-            rt.handle.whitelist(),
-            rt.handle.blocklist(),
-        );
-        (
-            rt.lobby_id.clone(),
-            wl_res
-                .unwrap_or_default()
-                .into_iter()
-                .map(|p| p.0)
-                .collect::<Vec<_>>(),
-            bl_res.unwrap_or_default(),
-            info_res.ok(),
-            ticket_res.ok(),
-            rt.backend_url.clone(),
-            rt.host_token.clone(),
-            rt.directory_meta.clone(),
-        )
+        };
+        guard.sync_host_acl_to_saved(&resolved_id, wl_list, bl_list);
+        (info, ticket, backend_url, host_token, meta)
     };
     if let Some(info) = info {
         let mode_tag = meta
@@ -2608,7 +2885,6 @@ pub async fn lobbies_block_peer(
         }
     }
     let mut guard = service.inner.lock().await;
-    guard.sync_host_acl_to_saved(&resolved_id, wl_list, bl_list);
     Ok(guard.snapshot().await)
 }
 
@@ -2618,11 +2894,12 @@ pub async fn lobbies_unblock_peer(
     peer_id: String,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
+    let pid = parse_peer_id(&peer_id)?;
     let mut guard = service.inner.lock().await;
     let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
-            .unblock_peer(PeerId(peer_id))
+            .unblock_peer(pid)
             .await
             .map_err(|e| e.to_string())?;
         let (wl_res, bl_res) = tokio::join!(rt.handle.whitelist(), rt.handle.blocklist());
@@ -2737,20 +3014,29 @@ pub async fn lobbies_set_room_saved(
         room.saved = saved;
         guard.save_config();
     } else if saved {
-        let active_guest = guard.sessions.iter().find_map(|s| match s {
-            ActiveSession::Guest(rt) if rt.lobby_id == lobby_id => {
-                Some((rt.app_id, rt.game_title.clone(), rt.room_name.clone()))
-            }
+        let active_entry = guard.sessions.iter().find_map(|s| match s {
+            ActiveSession::Host(rt) if rt.lobby_id == lobby_id => Some((
+                rt.app_id,
+                rt.game_title.clone(),
+                rt.room_name.clone(),
+                "host",
+            )),
+            ActiveSession::Guest(rt) if rt.lobby_id == lobby_id => Some((
+                rt.app_id,
+                rt.game_title.clone(),
+                rt.room_name.clone(),
+                "guest",
+            )),
             _ => None,
         });
-        if let Some((app_id, game_title, name)) = active_guest {
+        if let Some((app_id, game_title, name, role)) = active_entry {
             guard.upsert_recent(
                 SavedLobbyEntry {
                     lobby_id,
                     app_id,
                     game_title,
                     name,
-                    role: "guest".into(),
+                    role: role.into(),
                     invite_ticket: None,
                     last_used_at: 0,
                     saved: true,
@@ -2883,10 +3169,15 @@ pub async fn lobbies_download_wintun(
 }
 
 #[tauri::command]
-pub async fn lobbies_relaunch_as_admin(service: State<'_, LobbyService>) -> Result<(), String> {
+pub async fn lobbies_relaunch_as_admin(
+    app: AppHandle,
+    service: State<'_, LobbyService>,
+) -> Result<(), String> {
     let drained = {
         let mut guard = service.inner.lock().await;
-        guard.take_all()
+        let taken = guard.take_all();
+        guard.cleanup_unused_goldberg_broadcasts(&taken);
+        taken
     };
     LobbyInner::shutdown_many(drained).await;
     #[cfg(windows)]
@@ -2911,10 +3202,14 @@ pub async fn lobbies_relaunch_as_admin(service: State<'_, LobbyService>) -> Resu
         if (res as isize) <= 32 {
             return Err("Elevation was cancelled or failed.".into());
         }
-        std::process::exit(0);
+        crate::trigger_clean_exit(&app);
+        return Ok(());
     }
     #[cfg(not(windows))]
-    Ok(())
+    {
+        let _ = app;
+        Ok(())
+    }
 }
 
 #[cfg(windows)]
@@ -2983,11 +3278,18 @@ fn open_nic(
     _initial_ip: Ipv4Addr,
     _custom_dll: Option<&Path>,
     _settings: &LobbySettings,
-) -> (TunIO, Option<AppNicHandle>, NicMode, Option<String>) {
+) -> (
+    TunIO,
+    Option<PlatformWintunNic>,
+    Option<AppNicHandle>,
+    NicMode,
+    Option<String>,
+) {
     let _ = is_elevated();
     let (tun, fallback) = loopback_nic(256);
     (
         tun,
+        None,
         Some(fallback),
         NicMode::Userspace,
         Some("Running in userspace tunnel mode.".into()),

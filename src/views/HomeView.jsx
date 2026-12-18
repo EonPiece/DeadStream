@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ChevronDown, LoaderCircle, Play, X, Check } 
 import { useOverlayScrollbar, OverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage } from '../lib/gameMedia';
 import { toGame } from '../data/gameCatalog';
+import { sanitizeBackendUrl } from '../lib/preferences';
 import { isValidGameId } from '../lib/gameIds';
 import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
@@ -42,6 +43,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
+  const [failedNewsImageIds, setFailedNewsImageIds] = useState(() => new Set());
   const [selectedRecentGameId, setSelectedRecentGameId] = useState(null);
   const [heroManifest, setHeroManifest] = useState(() => {
     try {
@@ -90,7 +92,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   }, [autoRotate, isActive, bannerGames.length]);
 
   useEffect(() => {
-    const baseUrl = String(backendApiUrl || '').trim().replace(/\/$/, '');
+    const baseUrl = sanitizeBackendUrl(backendApiUrl);
     let requestController = null;
     const loadHeroes = () => {
       requestController?.abort();
@@ -153,11 +155,15 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
       <div ref={pageScrollRef} className="w-full h-full flex flex-col overflow-y-auto overscroll-y-none pb-10">
       {/* Featured Games Banner */}
       <div className="relative w-full h-[clamp(360px,75vh,760px)] flex-shrink-0 overflow-hidden">
-        {bannerGames.map((game, index) => (
+        {bannerGames.map((game, index) => {
+          const isCurrent = index === currentIndex;
+          return (
           <div
             key={game.id}
+            aria-hidden={!isCurrent}
+            inert={!isCurrent ? '' : undefined}
             className={`absolute inset-0 transition-opacity duration-300 ${
-              index === currentIndex ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
             {/* Background Image */}
@@ -189,7 +195,8 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
 
         {/* Carousel Indicators */}
         <div className="absolute bottom-6 right-4 flex gap-2 z-20 sm:bottom-10 sm:right-10">
@@ -211,18 +218,22 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
       <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-8 sm:px-6 sm:mt-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
-          <h2
-            onClick={() => setIsRecentOpen(!isRecentOpen)}
-            className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
-          >
-            Recent Games <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isRecentOpen ? '-rotate-90' : ''}`} />
+          <h2>
+            <button
+              type="button"
+              aria-expanded={isRecentOpen}
+              onClick={() => setIsRecentOpen(!isRecentOpen)}
+              className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
+            >
+              Recent Games <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isRecentOpen ? '-rotate-90' : ''}`} />
+            </button>
           </h2>
           <div className="flex-1 h-px bg-white/10 mx-2"></div>
           <div className="flex items-center gap-1">
-            <button onClick={() => handleScroll('left')} className="p-1 text-gray-500 hover:text-white hover:bg-white/10 rounded transition-colors">
+            <button type="button" aria-label="Scroll recent games left" onClick={() => handleScroll('left')} className="p-1 text-gray-500 hover:text-white hover:bg-white/10 rounded transition-colors">
               <ChevronLeft size={20} />
             </button>
-            <button onClick={() => handleScroll('right')} className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors">
+            <button type="button" aria-label="Scroll recent games right" onClick={() => handleScroll('right')} className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors">
               <ChevronRight size={20} />
             </button>
           </div>
@@ -266,7 +277,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                     <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
 
                     {/* Active State Overlay (Frosted Glass & Controls) */}
-                    <div className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
+                    <div aria-hidden={!isActive} inert={!isActive ? '' : undefined} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
                       <div className="relative z-10 p-4 flex items-center justify-between gap-3">
                         <div className="flex flex-col overflow-hidden">
                           <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
@@ -365,12 +376,16 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
       <div style={sidebarInset ? { marginLeft: 'var(--sidebar-width)', paddingLeft: '1rem' } : undefined} className="px-4 mt-10 pb-8 sm:px-6 sm:mt-12 sm:pb-10 lg:px-10">
         {/* Header Row */}
         <div className="flex items-center gap-2 mb-2">
-          <h2
-            onClick={() => setIsNewsOpen(!isNewsOpen)}
-            className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
-          >
-            DeadStream News
-            <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isNewsOpen ? '-rotate-90' : ''}`} />
+          <h2>
+            <button
+              type="button"
+              aria-expanded={isNewsOpen}
+              onClick={() => setIsNewsOpen(!isNewsOpen)}
+              className={`${typeClass('title')} text-white flex items-center gap-1 cursor-pointer hover:text-gray-200 transition-colors select-none`}
+            >
+              DeadStream News
+              <ChevronDown size={20} className={`text-gray-400 mt-1 transition-transform duration-200 ease-out ${!isNewsOpen ? '-rotate-90' : ''}`} />
+            </button>
           </h2>
           <div className="flex-1 h-px bg-white/10 mx-2"></div>
         </div>
@@ -383,19 +398,33 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
 
             {/* App News Grid */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-6">
-              {newsItems.map((item) => (
+              {newsItems.map((item) => {
+                const showNewsImage = Boolean(item.imageUrl || item.appId) && !failedNewsImageIds.has(item.id);
+                return (
                 <div key={item.id} className="flex flex-col group bg-[#111] rounded-sm overflow-hidden shadow-lg">
                   {/* News Image Thumbnail */}
                   <div className="relative aspect-[16/9] overflow-hidden bg-black">
-                    {!item.imageUrl && !item.appId && (
+                    {!showNewsImage && (
                       <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_rgba(90,120,100,0.2),_transparent_55%),linear-gradient(135deg,_#242827,_#111)]" />
                     )}
-                    {(item.imageUrl || item.appId) && (
+                    {showNewsImage && (
                       <img
                         src={item.imageUrl || gameMediaUrl(item, 'header', backendApiUrl)}
                         onError={(event) => {
-                          if (item.appId) handleGameImageError(event, item, 'header', backendApiUrl);
-                          else event.currentTarget.hidden = true;
+                          const markFailed = () => {
+                            setFailedNewsImageIds((prev) => {
+                              if (prev.has(item.id)) return prev;
+                              const next = new Set(prev);
+                              next.add(item.id);
+                              return next;
+                            });
+                          };
+                          if (item.appId && !item.imageUrl) {
+                            const applied = handleGameImageError(event, item, 'header', backendApiUrl);
+                            if (!applied) markFailed();
+                          } else {
+                            markFailed();
+                          }
                         }}
                         loading="lazy"
                         decoding="async"
@@ -421,7 +450,8 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                     {item.summary && <span className="mt-1 text-sm leading-relaxed text-gray-400 line-clamp-3">{item.summary}</span>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {newsItems.length === 0 && (
                 <p className="text-sm text-gray-500">
                   {newsStatus === 'loading' ? 'Loading DeadStream News…' : newsStatus === 'offline' ? 'DeadStream News is unavailable right now.' : 'No DeadStream News has been published yet.'}

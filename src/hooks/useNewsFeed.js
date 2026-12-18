@@ -1,16 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { DEFAULT_BACKEND_API_URL } from '../lib/preferences';
-
-const sanitizeBackendUrl = (url) => {
-  const clean = String(url || DEFAULT_BACKEND_API_URL).trim().replace(/\/+$/, '');
-  return clean.replace(/deadsteam-backend\.unt1tletalks\.workers\.dev/g, 'deadstream-backend.unt1tletalks.workers.dev');
-};
+import { DEFAULT_BACKEND_API_URL, sanitizeBackendUrl } from '../lib/preferences';
 
 export function useNewsFeed(backendApiUrl) {
   const [newsItems, setNewsItems] = useState([]);
   const [newsStatus, setNewsStatus] = useState('loading');
   const [isApiOffline, setIsApiOffline] = useState(false);
+  const [newsRefreshTick, setNewsRefreshTick] = useState(0);
   const healthCheckTimeoutRef = useRef(null);
+  const healthRunSeqRef = useRef(0);
+  const isApiOfflineRef = useRef(isApiOffline);
+  isApiOfflineRef.current = isApiOffline;
 
   // Fetch news items
   useEffect(() => {
@@ -63,15 +62,17 @@ export function useNewsFeed(backendApiUrl) {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [backendApiUrl]);
+  }, [backendApiUrl, newsRefreshTick]);
 
   // Robust API health check with retry and auto-recovery
   useEffect(() => {
     let active = true;
     const baseUrl = sanitizeBackendUrl(backendApiUrl);
+    const activeControllers = new Set();
 
     const checkEndpoint = async (url, timeoutMs) => {
       const controller = new AbortController();
+      activeControllers.add(controller);
       const timer = window.setTimeout(() => controller.abort(), timeoutMs);
       try {
         const response = await fetch(`${url}/api/health`, {
@@ -86,71 +87,78 @@ export function useNewsFeed(backendApiUrl) {
         return false;
       } finally {
         window.clearTimeout(timer);
+        activeControllers.delete(controller);
       }
     };
 
     const runHealthCheck = async () => {
-      // First attempt: give up to 10 seconds (handles cold starts and initial network negotiation)
+      const seq = ++healthRunSeqRef.current;
+      window.clearTimeout(healthCheckTimeoutRef.current);
+
       const firstOk = await checkEndpoint(baseUrl, 10000);
-      if (!active) return;
+      if (!active || seq !== healthRunSeqRef.current) return;
       if (firstOk) {
-        setIsApiOffline(false);
+        if (isApiOfflineRef.current) {
+          setIsApiOffline(false);
+          setNewsRefreshTick((t) => t + 1);
+        }
         return;
       }
 
-      // First attempt failed: wait 2 seconds before retry to smooth over transient glitches
       await new Promise((resolve) => {
         healthCheckTimeoutRef.current = window.setTimeout(resolve, 2000);
       });
-      if (!active) return;
+      if (!active || seq !== healthRunSeqRef.current) return;
 
-      // Second attempt: give up to 12 seconds
       const secondOk = await checkEndpoint(baseUrl, 12000);
-      if (!active) return;
+      if (!active || seq !== healthRunSeqRef.current) return;
       if (secondOk) {
-        setIsApiOffline(false);
+        if (isApiOfflineRef.current) {
+          setIsApiOffline(false);
+          setNewsRefreshTick((t) => t + 1);
+        }
         return;
       }
 
-      // If baseUrl was a custom endpoint that failed, verify against default backend as fallback
       if (baseUrl !== DEFAULT_BACKEND_API_URL) {
         const fallbackOk = await checkEndpoint(DEFAULT_BACKEND_API_URL, 8000);
-        if (!active) return;
+        if (!active || seq !== healthRunSeqRef.current) return;
         if (fallbackOk) {
-          setIsApiOffline(false);
+          if (isApiOfflineRef.current) {
+            setIsApiOffline(false);
+            setNewsRefreshTick((t) => t + 1);
+          }
           return;
         }
       }
 
-      // Both attempts (and fallback if applicable) failed: mark API offline
-      if (active) {
+      if (active && seq === healthRunSeqRef.current) {
         setIsApiOffline(true);
       }
     };
 
-    runHealthCheck();
+    void runHealthCheck();
 
-    // Auto-recovery: recheck periodically if offline, or when internet connectivity returns
     const recoveryInterval = window.setInterval(() => {
-      if (!active) return;
-      checkEndpoint(baseUrl, 6000).then((isOk) => {
-        if (active && isOk) {
-          setIsApiOffline(false);
-        }
-      });
+      if (!active || !isApiOfflineRef.current) return;
+      void runHealthCheck();
     }, 30000);
 
     const handleOnline = () => {
       if (!active) return;
-      runHealthCheck();
+      void runHealthCheck();
+      setNewsRefreshTick((t) => t + 1);
     };
     window.addEventListener('online', handleOnline);
 
     return () => {
       active = false;
+      healthRunSeqRef.current += 1;
       window.clearTimeout(healthCheckTimeoutRef.current);
       window.clearInterval(recoveryInterval);
       window.removeEventListener('online', handleOnline);
+      activeControllers.forEach((c) => c.abort());
+      activeControllers.clear();
     };
   }, [backendApiUrl]);
 

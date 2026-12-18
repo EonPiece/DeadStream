@@ -44,7 +44,7 @@ export function useFluidHover(containerRef, { axis = 'y', skipIndex = null } = {
   }, []);
 
   const setHovered = useCallback((index) => {
-    if (index == null || !itemsRef.current.has(index)) return;
+    if (index == null || index === skipIndexRef.current || !itemsRef.current.has(index)) return;
     const isFresh = styleRef.current.opacity === 0;
     activeIndexRef.current = index;
     updatePosition(index, isFresh);
@@ -52,13 +52,20 @@ export function useFluidHover(containerRef, { axis = 'y', skipIndex = null } = {
 
   const hide = useCallback(() => {
     activeIndexRef.current = null;
+    if (styleRef.current.opacity === 0 && !styleRef.current.isFresh) return;
     const nextStyle = { ...styleRef.current, opacity: 0, isFresh: false };
     styleRef.current = nextStyle;
     setStyle(nextStyle);
   }, []);
 
+  useEffect(() => {
+    if (skipIndex !== null && activeIndexRef.current === skipIndex) {
+      hide();
+    }
+  }, [skipIndex, hide]);
+
   const handlers = {
-    onMouseMove(event) {
+    onPointerMove(event) {
       if (event.pointerType === 'touch') return;
       let closestIndex = null;
       let closestDistance = Number.POSITIVE_INFINITY;
@@ -80,11 +87,6 @@ export function useFluidHover(containerRef, { axis = 'y', skipIndex = null } = {
       if (closestIndex !== null && closestIndex !== activeIndexRef.current) setHovered(closestIndex);
     },
     onMouseLeave: hide,
-    onClick(event) {
-      if (event.target !== event.currentTarget) return;
-      const activeElement = itemsRef.current.get(activeIndexRef.current);
-      activeElement?.click();
-    },
   };
 
   useEffect(() => {

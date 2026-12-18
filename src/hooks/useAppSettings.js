@@ -55,12 +55,10 @@ export function useAppSettings() {
     setNavigationState((prev) => {
       if (prev.index <= 0) return prev;
       const targetIndex = prev.index - 1;
-      const targetTab = prev.history[targetIndex];
-      setMountedTabs((current) => (current.has(targetTab) ? current : new Set([...current, targetTab])));
       return {
         ...prev,
         index: targetIndex,
-        activeTab: targetTab,
+        activeTab: prev.history[targetIndex],
       };
     });
   }, []);
@@ -69,19 +67,23 @@ export function useAppSettings() {
     setNavigationState((prev) => {
       if (prev.index >= prev.history.length - 1) return prev;
       const targetIndex = prev.index + 1;
-      const targetTab = prev.history[targetIndex];
-      setMountedTabs((current) => (current.has(targetTab) ? current : new Set([...current, targetTab])));
       return {
         ...prev,
         index: targetIndex,
-        activeTab: targetTab,
+        activeTab: prev.history[targetIndex],
       };
     });
   }, []);
 
+  useEffect(() => {
+    setMountedTabs((current) => (current.has(activeTab) ? current : new Set([...current, activeTab])));
+  }, [activeTab]);
+
   // Keyboard (Alt+Left / Alt+Right) and Mouse (Button 3 / Button 4) navigation shortcuts
   useEffect(() => {
+    const isModalOpen = () => Boolean(document.querySelector('[aria-modal="true"]'));
     const handleKeyDown = (event) => {
+      if (event.defaultPrevented || isModalOpen()) return;
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
         goBack();
@@ -92,6 +94,7 @@ export function useAppSettings() {
     };
 
     const handleMouseUp = (event) => {
+      if (event.defaultPrevented || isModalOpen()) return;
       if (event.button === 3) {
         event.preventDefault();
         goBack();
@@ -149,7 +152,6 @@ export function useAppSettings() {
   }, []);
 
   const appRootRef = useRef(null);
-  const resizeStatusTimer = useRef(null);
 
 
   // Save UI preferences on change to both localStorage and Rust file store

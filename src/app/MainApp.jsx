@@ -4,7 +4,12 @@ import { isValidGameId } from '../lib/gameIds';
 import { useProfiles } from '../hooks/useProfiles';
 import { clearArtworkCache as clearArtworkCacheEntries, gameMediaUrl } from '../lib/gameMedia';
 import { getDirectGames } from '../lib/directGames';
-import { loadBackendApiUrl, loadBooleanPreference, loadLastPlayedAt } from '../lib/preferences';
+import {
+  loadBackendApiUrl,
+  loadBooleanPreference,
+  loadCachedSteamLibrary,
+  loadLastPlayedAt,
+} from '../lib/preferences';
 import { initStorageSync, safeClearWebviewCache, setStorageItem } from '../lib/storage';
 import { initCloudProfileAutoSync } from '../lib/cloudSync';
 import { useAppSettings } from '../hooks/useAppSettings';
@@ -228,7 +233,9 @@ export default function MainApp() {
   }, []);
 
   // Installed Steam games
-  const [installedGameIds, setInstalledGameIds] = useState(() => new Set());
+  const [installedGameIds, setInstalledGameIds] = useState(
+    () => new Set(loadCachedSteamLibrary()?.installedAppIds || []),
+  );
   const allInstalledGameIds = useMemo(() => {
     return new Set([...installedGameIds, ...directInstalledIds]);
   }, [installedGameIds, directInstalledIds]);
@@ -351,15 +358,6 @@ export default function MainApp() {
     isAppUpdateDialogOpen: Boolean(autoUpdater?.showUpdateDialog),
     onReinstallBetterSteamTools: handleReinstallBetterSteamTools,
   });
-
-  // Persist library and favorite lists
-  useEffect(() => {
-    setStorageItem('deadstream:library', JSON.stringify([...libraryGameIds]));
-  }, [libraryGameIds]);
-
-  useEffect(() => {
-    setStorageItem('deadstream:favorites', JSON.stringify([...favoriteGameIds]));
-  }, [favoriteGameIds]);
 
   // Favorite games calculation
   const favoriteGames = useMemo(() => {

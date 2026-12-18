@@ -444,6 +444,7 @@ export default function AppShell({
                   directGamesMap={directGamesMap}
                   customSteamFolder={customSteamFolder}
                   steamSnapshot={steamSnapshot}
+                  steamScanStatus={steamScanStatus}
                   runningGameIds={runningGameIds}
                   gameActionIds={gameActionIds}
                   onToggleRunning={toggleRunning}
@@ -528,8 +529,8 @@ export default function AppShell({
             onSave={async (folderPath) => {
               setCustomSteamFolder(folderPath);
               const gameToInstall = pendingSteamFolderInstall;
-              setPendingSteamFolderInstall(null);
               await executeInstall(gameToInstall, folderPath);
+              setPendingSteamFolderInstall(null);
             }}
           />
         )}
