@@ -88,6 +88,10 @@ pub struct SavedLobbyEntry {
     pub mode_tag: Option<String>,
     #[serde(default)]
     pub host_token: Option<String>,
+    #[serde(default)]
+    pub blocked_peers: Vec<BlockEntry>,
+    #[serde(default)]
+    pub whitelist: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -395,6 +399,16 @@ impl LobbyInner {
         if entry.mode_tag.is_none() {
             entry.mode_tag = prev.as_ref().and_then(|r| r.mode_tag.clone());
         }
+        if entry.blocked_peers.is_empty() {
+            if let Some(ref old) = prev {
+                entry.blocked_peers = old.blocked_peers.clone();
+            }
+        }
+        if entry.whitelist.is_empty() {
+            if let Some(ref old) = prev {
+                entry.whitelist = old.whitelist.clone();
+            }
+        }
         if entry.last_used_at == 0 {
             entry.last_used_at = prev.as_ref().map(|r| r.last_used_at).unwrap_or(0);
         }
@@ -421,6 +435,29 @@ impl LobbyInner {
         });
         self.recent_rooms.insert(0, entry);
         self.recent_rooms.truncate(48);
+        self.save_config();
+    }
+
+    pub fn sync_host_acl_to_saved(
+        &mut self,
+        lobby_id: &str,
+        whitelist: Vec<String>,
+        mut blocklist: Vec<BlockEntry>,
+    ) {
+        let Some(room) = self.recent_rooms.iter_mut().find(|r| r.lobby_id == lobby_id) else {
+            return;
+        };
+        for entry in &mut blocklist {
+            if entry.display_name == "Unknown" {
+                if let Some(prev) = room.blocked_peers.iter().find(|p| p.peer_id == entry.peer_id) {
+                    if prev.display_name != "Unknown" && !prev.display_name.is_empty() {
+                        entry.display_name = prev.display_name.clone();
+                    }
+                }
+            }
+        }
+        room.whitelist = whitelist;
+        room.blocked_peers = blocklist;
         self.save_config();
     }
 
@@ -663,7 +700,22 @@ impl LobbyInner {
                         .into_iter()
                         .map(|p| p.0)
                         .collect();
-                    let blocklist = bl_res.unwrap_or_default();
+                    let mut blocklist = bl_res.unwrap_or_default();
+                    if let Some(saved_room) = self.recent_rooms.iter().find(|r| r.lobby_id == rt.lobby_id) {
+                        for entry in &mut blocklist {
+                            if entry.display_name == "Unknown" {
+                                if let Some(prev) = saved_room
+                                    .blocked_peers
+                                    .iter()
+                                    .find(|p| p.peer_id == entry.peer_id)
+                                {
+                                    if prev.display_name != "Unknown" && !prev.display_name.is_empty() {
+                                        entry.display_name = prev.display_name.clone();
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let invite_ticket = ticket_res.ok();
                     let endpoints = rt
                         .handle
@@ -1775,6 +1827,12 @@ pub async fn lobbies_host_room(
         candidate
     };
 
+    let restored_acl = guard
+        .recent_rooms
+        .iter()
+        .find(|r| r.lobby_id == resolved_lobby_id)
+        .map(|r| (r.blocked_peers.clone(), r.whitelist.clone()));
+
     let relay_ws_url = Some(build_relay_ws_url(
         &base_url,
         &resolved_lobby_id,
@@ -1816,6 +1874,22 @@ pub async fn lobbies_host_room(
 
     if whitelist_only {
         let _ = handle.set_whitelist_only(true).await;
+    }
+    if let Some((saved_blocks, saved_wl)) = restored_acl {
+        for pid_str in saved_wl {
+            let pid = PeerId(pid_str);
+            if pid.is_valid_format() {
+                let _ = handle.add_whitelist(pid).await;
+            }
+        }
+        for entry in saved_blocks {
+            let reason = if entry.reason.trim().is_empty() {
+                "Blocked by host".to_owned()
+            } else {
+                entry.reason
+            };
+            let _ = handle.block_peer(entry.peer_id, reason).await;
+        }
     }
 
     let actual_port = handle.local_addr().port();
@@ -1871,6 +1945,8 @@ pub async fn lobbies_host_room(
             visibility: Some(visibility_str(lobby_vis).into()),
             mode_tag: Some(clean_mode_tag.clone()),
             host_token: Some(host_token.clone()),
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         },
         true,
     );
@@ -2122,6 +2198,8 @@ pub async fn lobbies_join_room(
             visibility: None,
             mode_tag: None,
             host_token: None,
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         },
         true,
     );
@@ -2378,13 +2456,24 @@ pub async fn lobbies_add_whitelist(
         return Err("Invalid Peer ID (expected pb_...).".into());
     }
     let mut guard = service.inner.lock().await;
-    {
+    let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
             .add_whitelist(pid)
             .await
             .map_err(|e| e.to_string())?;
-    }
+        let (wl_res, bl_res) = tokio::join!(rt.handle.whitelist(), rt.handle.blocklist());
+        (
+            rt.lobby_id.clone(),
+            wl_res
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>(),
+            bl_res.unwrap_or_default(),
+        )
+    };
+    guard.sync_host_acl_to_saved(&acl_sync.0, acl_sync.1, acl_sync.2);
     Ok(guard.snapshot().await)
 }
 
@@ -2395,13 +2484,24 @@ pub async fn lobbies_remove_whitelist(
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
     let mut guard = service.inner.lock().await;
-    {
+    let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
             .remove_whitelist(PeerId(peer_id))
             .await
             .map_err(|e| e.to_string())?;
-    }
+        let (wl_res, bl_res) = tokio::join!(rt.handle.whitelist(), rt.handle.blocklist());
+        (
+            rt.lobby_id.clone(),
+            wl_res
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>(),
+            bl_res.unwrap_or_default(),
+        )
+    };
+    guard.sync_host_acl_to_saved(&acl_sync.0, acl_sync.1, acl_sync.2);
     Ok(guard.snapshot().await)
 }
 
@@ -2459,7 +2559,7 @@ pub async fn lobbies_block_peer(
     reason: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
-    let (info, ticket, backend_url, host_token, meta) = {
+    let (resolved_id, wl_list, bl_list, info, ticket, backend_url, host_token, meta) = {
         let guard = service.inner.lock().await;
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
@@ -2469,11 +2569,20 @@ pub async fn lobbies_block_peer(
             )
             .await
             .map_err(|e| e.to_string())?;
-        let (info_res, ticket_res) = tokio::join!(
+        let (info_res, ticket_res, wl_res, bl_res) = tokio::join!(
             rt.handle.lobby_info(),
             rt.handle.invite_ticket(),
+            rt.handle.whitelist(),
+            rt.handle.blocklist(),
         );
         (
+            rt.lobby_id.clone(),
+            wl_res
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>(),
+            bl_res.unwrap_or_default(),
             info_res.ok(),
             ticket_res.ok(),
             rt.backend_url.clone(),
@@ -2499,6 +2608,7 @@ pub async fn lobbies_block_peer(
         }
     }
     let mut guard = service.inner.lock().await;
+    guard.sync_host_acl_to_saved(&resolved_id, wl_list, bl_list);
     Ok(guard.snapshot().await)
 }
 
@@ -2509,13 +2619,24 @@ pub async fn lobbies_unblock_peer(
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
     let mut guard = service.inner.lock().await;
-    {
+    let acl_sync = {
         let rt = guard.find_host(lobby_id.as_deref())?;
         rt.handle
             .unblock_peer(PeerId(peer_id))
             .await
             .map_err(|e| e.to_string())?;
-    }
+        let (wl_res, bl_res) = tokio::join!(rt.handle.whitelist(), rt.handle.blocklist());
+        (
+            rt.lobby_id.clone(),
+            wl_res
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>(),
+            bl_res.unwrap_or_default(),
+        )
+    };
+    guard.sync_host_acl_to_saved(&acl_sync.0, acl_sync.1, acl_sync.2);
     Ok(guard.snapshot().await)
 }
 
@@ -2593,6 +2714,8 @@ pub async fn lobbies_save_room(
             visibility: visibility.or_else(|| Some("public".into())),
             mode_tag: mode_tag.or_else(|| Some("LAN".into())),
             host_token: preserved_host_token,
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         },
         false,
     );
@@ -2636,6 +2759,8 @@ pub async fn lobbies_set_room_saved(
                     visibility: None,
                     mode_tag: None,
                     host_token: None,
+                    blocked_peers: Vec::new(),
+                    whitelist: Vec::new(),
                 },
                 false,
             );
@@ -3048,6 +3173,8 @@ mod tests {
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
             host_token: None,
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         };
         let unsaved_history = SavedLobbyEntry {
             lobby_id: "ds-2".into(),
@@ -3063,6 +3190,8 @@ mod tests {
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
             host_token: None,
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         };
         let guest_saved = SavedLobbyEntry {
             lobby_id: "ds-3".into(),
@@ -3078,6 +3207,8 @@ mod tests {
             visibility: None,
             mode_tag: None,
             host_token: None,
+            blocked_peers: Vec::new(),
+            whitelist: Vec::new(),
         };
         let rooms = vec![saved_entry, unsaved_history, guest_saved];
 

@@ -3,14 +3,17 @@ import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import {
   ArrowLeft,
+  Ban,
   Bookmark,
   Check,
   Copy,
   LoaderCircle,
   MoreHorizontal,
+  MoreVertical,
   Play,
   RefreshCw,
   Search,
+  UserX,
   X,
 } from 'lucide-react';
 import { OverlayScrollbar, useOverlayScrollbar } from '../hooks/useOverlayScrollbar';
@@ -961,7 +964,7 @@ export function LobbiesView({
     const game = gamesById.get(Number(room.appId));
     if (room.role === 'host') {
       void runAction(
-        `${keyPrefix}-${room.lobbyId}`,
+        `host-${keyPrefix}-${room.lobbyId}`,
         () =>
           invoke('lobbies_host_room', {
             appId: room.appId,
@@ -1113,6 +1116,34 @@ export function LobbiesView({
       );
     });
 
+    const runPeerModeration = (actionId, peer, isWhitelisted) => {
+      if (actionId === 'wl') {
+        void runAction(
+          `wl-${peer.peerId}`,
+          () =>
+            invoke(
+              isWhitelisted ? 'lobbies_remove_whitelist' : 'lobbies_add_whitelist',
+              { lobbyId: activeGameNetwork.lobbyId, peerId: peer.peerId },
+            ),
+          isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
+        );
+        return;
+      }
+      const isBlock = actionId === 'block';
+      void runAction(
+        `${actionId}-${peer.peerId}`,
+        () =>
+          invoke(isBlock ? 'lobbies_block_peer' : 'lobbies_kick_peer', {
+            lobbyId: activeGameNetwork.lobbyId,
+            peerId: peer.peerId,
+            reason: isBlock ? 'Blocked by host' : 'Kicked by host',
+          }),
+        isBlock
+          ? `Blocked ${peer.displayName} (added to blacklist).`
+          : `Kicked ${peer.displayName} (can rejoin).`,
+      );
+    };
+
     return (
       <section className={isHostView ? 'lg:col-span-7' : 'max-w-4xl'}>
         <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
@@ -1196,7 +1227,38 @@ export function LobbiesView({
                     </div>
 
                     {isHostView && !peer.isHost && !isSelf && (
-                      <div className="relative shrink-0 font-sans" onClick={(e) => e.stopPropagation()}>
+                      <div
+                        className="relative flex shrink-0 items-center gap-1 font-sans"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={actingOnPeer}
+                          onClick={() => runPeerModeration('kick', peer, isWhitelisted)}
+                          title="Kick player (can rejoin)"
+                          aria-label={`Kick ${peer.displayName}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-45"
+                        >
+                          {busyKey === `kick-${peer.peerId}` ? (
+                            <LoaderCircle size={14} className="animate-spin" />
+                          ) : (
+                            <UserX size={14} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actingOnPeer}
+                          onClick={() => runPeerModeration('block', peer, isWhitelisted)}
+                          title="Block player (add to blacklist)"
+                          aria-label={`Block ${peer.displayName}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:opacity-45"
+                        >
+                          {busyKey === `block-${peer.peerId}` ? (
+                            <LoaderCircle size={14} className="animate-spin" />
+                          ) : (
+                            <Ban size={14} />
+                          )}
+                        </button>
                         <button
                           type="button"
                           disabled={actingOnPeer}
@@ -1204,56 +1266,17 @@ export function LobbiesView({
                           aria-label={`Manage ${peer.displayName}`}
                           className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-45"
                         >
-                          {actingOnPeer ? (
+                          {busyKey === `wl-${peer.peerId}` ? (
                             <LoaderCircle size={14} className="animate-spin" />
                           ) : (
-                            <MoreHorizontal size={16} />
+                            <MoreVertical size={15} />
                           )}
                         </button>
                         <FluidMenu
                           open={menuOpen}
                           onSelect={(item) => {
                             setOpenPeerMenuId(null);
-                            if (item.id === 'wl') {
-                              void runAction(
-                                `wl-${peer.peerId}`,
-                                () =>
-                                  invoke(
-                                    isWhitelisted
-                                      ? 'lobbies_remove_whitelist'
-                                      : 'lobbies_add_whitelist',
-                                    {
-                                      lobbyId: activeGameNetwork.lobbyId,
-                                      peerId: peer.peerId,
-                                    },
-                                  ),
-                                isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
-                              );
-                            }
-                            if (item.id === 'kick') {
-                              void runAction(
-                                `kick-${peer.peerId}`,
-                                () =>
-                                  invoke('lobbies_kick_peer', {
-                                    lobbyId: activeGameNetwork.lobbyId,
-                                    peerId: peer.peerId,
-                                    reason: 'Kicked by host',
-                                  }),
-                                `Kicked ${peer.displayName}.`,
-                              );
-                            }
-                            if (item.id === 'block') {
-                              void runAction(
-                                `block-${peer.peerId}`,
-                                () =>
-                                  invoke('lobbies_block_peer', {
-                                    lobbyId: activeGameNetwork.lobbyId,
-                                    peerId: peer.peerId,
-                                    reason: 'Blocked by host',
-                                  }),
-                                `Blocked ${peer.displayName}.`,
-                              );
-                            }
+                            runPeerModeration(item.id, peer, isWhitelisted);
                           }}
                           items={[
                             {
@@ -1608,13 +1631,19 @@ export function LobbiesView({
                           subtitle={liveSubtitle}
                           isLive={Boolean(live)}
                           actionLabel={
-                            isHosted
-                              ? 'MANAGE'
-                              : isJoined
-                                ? 'CONNECTED'
-                                : room.role === 'host'
-                                  ? 'HOST'
-                                  : 'JOIN'
+                            busyKey === `host-rec-${room.lobbyId}`
+                              ? 'HOSTING'
+                              : busyKey === `join-rec-${room.lobbyId}`
+                                ? 'JOINING'
+                                : busyKey === `leave-rec-${room.lobbyId}`
+                                  ? 'CLOSING'
+                                  : isHosted
+                                    ? 'MANAGE'
+                                    : isJoined
+                                      ? 'CONNECTED'
+                                      : room.role === 'host'
+                                        ? 'HOST'
+                                        : 'JOIN'
                           }
                           actionTone={live ? 'live' : 'glass'}
                           busy={
