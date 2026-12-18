@@ -52,21 +52,6 @@ impl SingleInstanceState {
     pub(crate) fn release(&self) -> Option<single_instance::SingleInstanceGuard> {
         self.0.lock().ok().and_then(|mut g| g.take())
     }
-
-    pub(crate) fn restore_with_wakeup(
-        &self,
-        mut guard: single_instance::SingleInstanceGuard,
-        app: AppHandle,
-    ) {
-        if let Ok(mut g) = self.0.lock() {
-            if g.is_none() {
-                guard.start_wakeup_listener(move || {
-                    show_and_focus_main_window(&app);
-                });
-                *g = Some(guard);
-            }
-        }
-    }
 }
 
 pub(crate) fn shutdown_auxiliary_services(app_handle: &AppHandle) {
@@ -100,10 +85,81 @@ pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
 
 pub(crate) fn trigger_clean_exit_from_async(app_handle: &AppHandle) {
     ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
+    for (_, window) in app_handle.webview_windows() {
+        let _ = window.destroy();
+    }
     if !SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
         shutdown_auxiliary_services(app_handle);
     }
     app_handle.exit(0);
+}
+
+#[cfg(windows)]
+fn parse_relaunch_wait_pid_from_args<I>(args: I) -> Option<u32>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if let Some(rest) = arg.strip_prefix("--relaunch-wait-pid=") {
+            if let Ok(pid) = rest.trim().parse::<u32>() {
+                return (pid > 0).then_some(pid);
+            }
+        } else if arg == "--relaunch-wait-pid" {
+            if let Some(next) = iter.next() {
+                if let Ok(pid) = next.trim().parse::<u32>() {
+                    return (pid > 0).then_some(pid);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn wait_for_parent_relaunch_exit(pid: u32, timeout_ms: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            let waited = WaitForSingleObject(handle, timeout_ms);
+            CloseHandle(handle);
+            if waited == WAIT_OBJECT_0 {
+                // Allow out-of-process WebView2 helpers a moment to flush and release locks.
+                std::thread::sleep(std::time::Duration::from_millis(600));
+            }
+        }
+    }
+}
+
+fn log_fatal_startup_error(message: &str) {
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let dir = std::path::PathBuf::from(local_app_data).join("DeadStream");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("startup.log"), message);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let title: Vec<u16> = "DeadStream Startup Error\0".encode_utf16().collect();
+        let body: Vec<u16> = std::ffi::OsStr::new(message)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -3081,9 +3137,38 @@ async fn resolve_discord_game_logo(app_id: u32) -> Result<Option<String>, String
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    let relaunch_wait_pid = parse_relaunch_wait_pid_from_args(std::env::args().skip(1));
+    #[cfg(windows)]
+    if let Some(parent_pid) = relaunch_wait_pid {
+        wait_for_parent_relaunch_exit(parent_pid, 15_000);
+    }
+
     let mut single_instance_guard = match single_instance::acquire_single_instance() {
         single_instance::SingleInstanceAcquire::Primary(guard) => guard,
-        single_instance::SingleInstanceAcquire::AlreadyRunning => return,
+        single_instance::SingleInstanceAcquire::AlreadyRunning => {
+            #[cfg(windows)]
+            if relaunch_wait_pid.is_some() {
+                let mut acquired = None;
+                for _ in 0..25 {
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    if let single_instance::SingleInstanceAcquire::Primary(guard) =
+                        single_instance::acquire_single_instance()
+                    {
+                        acquired = Some(guard);
+                        break;
+                    }
+                }
+                match acquired {
+                    Some(guard) => guard,
+                    None => return,
+                }
+            } else {
+                return;
+            }
+            #[cfg(not(windows))]
+            return;
+        }
     };
     let single_instance_app_handle = std::sync::Arc::new(OnceLock::<AppHandle>::new());
     let wakeup_target = std::sync::Arc::clone(&single_instance_app_handle);
@@ -3345,7 +3430,11 @@ pub fn run() {
             lobbies::lobbies_relaunch_as_admin,
         ])
         .build(tauri::generate_context!())
-        .expect("error while running DeadStream");
+        .unwrap_or_else(|err| {
+            let msg = format!("error while running DeadStream: {err}");
+            log_fatal_startup_error(&msg);
+            panic!("{msg}");
+        });
     app.run(|app_handle, event| {
         match event {
             tauri::RunEvent::WindowEvent {
@@ -3636,5 +3725,44 @@ mod tests {
         assert_eq!(stats[0].app_id, 3164500);
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_parse_relaunch_wait_pid_from_args_variants() {
+        assert_eq!(
+            parse_relaunch_wait_pid_from_args(vec![
+                "--relaunch-wait-pid".to_string(),
+                "4242".to_string()
+            ]),
+            Some(4242)
+        );
+        assert_eq!(
+            parse_relaunch_wait_pid_from_args(vec!["--relaunch-wait-pid=9001".to_string()]),
+            Some(9001)
+        );
+        assert_eq!(
+            parse_relaunch_wait_pid_from_args(vec![
+                "--relaunch-wait-pid".to_string(),
+                "0".to_string()
+            ]),
+            None
+        );
+        assert_eq!(
+            parse_relaunch_wait_pid_from_args(vec!["--other".to_string()]),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_wait_for_parent_relaunch_exit_waits_for_child_process() {
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .expect("spawn exit cmd");
+        let pid = child.id();
+        drop(child);
+        wait_for_parent_relaunch_exit(pid, 5_000);
     }
 }

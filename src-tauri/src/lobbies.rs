@@ -33,7 +33,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tokio::sync::{oneshot, Mutex, Semaphore};
 
 const CACHE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
@@ -3298,6 +3298,9 @@ pub async fn lobbies_relaunch_as_admin(
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -3310,35 +3313,41 @@ pub async fn lobbies_relaunch_as_admin(
             }
         };
 
-        let released_guard = app
-            .try_state::<crate::SingleInstanceState>()
-            .and_then(|state| state.release());
-        drop(released_guard);
+        let exe_dir = exe.parent().map(|p| p.to_path_buf());
+        let parent_pid = std::process::id();
+        let params_str = format!("--relaunch-wait-pid {parent_pid}");
 
-        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
-        let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
-        let res = unsafe {
-            ShellExecuteW(
+        let shell_ok = tokio::task::spawn_blocking(move || unsafe {
+            let com_hr = CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+            let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+            let params: Vec<u16> = params_str.encode_utf16().chain(Some(0)).collect();
+            let dir: Option<Vec<u16>> = exe_dir
+                .as_ref()
+                .map(|p| p.as_os_str().encode_wide().chain(Some(0)).collect());
+            let dir_ptr = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+            let res = ShellExecuteW(
                 std::ptr::null_mut(),
                 verb.as_ptr(),
                 file.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
+                params.as_ptr(),
+                dir_ptr,
                 SW_SHOWNORMAL,
-            )
-        };
-        if (res as isize) <= 32 {
-            {
-                let mut guard = service.inner.lock().await;
-                guard.relaunching = false;
+            );
+            if com_hr >= 0 {
+                CoUninitialize();
             }
-            if let crate::single_instance::SingleInstanceAcquire::Primary(new_guard) =
-                crate::single_instance::acquire_single_instance()
-            {
-                if let Some(state) = app.try_state::<crate::SingleInstanceState>() {
-                    state.restore_with_wakeup(new_guard, app.clone());
-                }
-            }
+            (res as isize) > 32
+        })
+        .await
+        .map_err(|e| format!("Failed starting elevated process: {e}"))?;
+
+        if !shell_ok {
+            let mut guard = service.inner.lock().await;
+            guard.relaunching = false;
             return Err("Elevation was cancelled or failed.".into());
         }
         let late_drained = {
