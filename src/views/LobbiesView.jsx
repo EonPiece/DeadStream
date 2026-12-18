@@ -1130,132 +1130,149 @@ export function LobbiesView({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          {filteredPeers.map((peer) => {
-            const isSelf = peer.peerId === lobbyState?.identity?.peerId;
-            const isWhitelisted =
-              isHostView && activeGameNetwork.whitelist.includes(peer.peerId);
-            const menuOpen = openPeerMenuId === peer.peerId;
-            const actingOnPeer =
-              isHostView &&
-              (busyKey === `wl-${peer.peerId}` ||
-                busyKey === `kick-${peer.peerId}` ||
-                busyKey === `block-${peer.peerId}`);
-            return (
-              <div
-                key={peer.peerId}
-                className="group relative flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#222324] px-4 py-3 transition-colors hover:bg-[#27282a]"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="truncate text-sm font-normal text-white">
-                      {peer.displayName}
-                    </span>
-                    {peer.isHost && <span className="text-xs text-emerald-400">Host</span>}
-                    {isWhitelisted && <span className="text-xs text-gray-400">Whitelisted</span>}
-                    {isSelf && <span className="text-xs text-gray-500">You</span>}
-                  </div>
-                  <div className="flex items-center gap-2.5 font-mono text-[11px] text-gray-400">
-                    <button
-                      type="button"
-                      onClick={() => copyText(`p-ip-${peer.peerId}`, peer.virtualIp)}
-                      className="transition-colors hover:text-white"
-                      title="Copy virtual IP"
-                    >
-                      {copiedKey === `p-ip-${peer.peerId}` ? 'Copied' : peer.virtualIp}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyText(`pid-${peer.peerId}`, peer.peerId)}
-                      className="text-gray-500 transition-colors hover:text-gray-200"
-                      title={`Peer ID: ${peer.peerId} (Click to copy)`}
-                    >
-                      {copiedKey === `pid-${peer.peerId}`
-                        ? 'Copied'
-                        : formatShortPeerTag(peer.peerId)}
-                    </button>
-                    {!peer.isHost && peer.pingMs != null && (
-                      <span className="tabular-nums text-gray-400">{peer.pingMs}ms</span>
+        <div className="rounded-lg border border-white/[0.07] bg-[#222324]">
+          <div className="flex items-center justify-between gap-4 rounded-t-lg border-b border-white/[0.06] bg-white/[0.025] px-4 py-2.5 text-xs font-medium text-gray-400">
+            <span>Player</span>
+            {isHostView && <span>Actions</span>}
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {filteredPeers.length === 0 ? (
+              <div className="rounded-b-lg px-4 py-6 text-center text-xs text-gray-500">
+                No players match &ldquo;{peerFilter}&rdquo;.
+              </div>
+            ) : (
+              filteredPeers.map((peer) => {
+                const isSelf = peer.peerId === lobbyState?.identity?.peerId;
+                const isWhitelisted =
+                  isHostView && activeGameNetwork.whitelist.includes(peer.peerId);
+                const menuOpen = openPeerMenuId === peer.peerId;
+                const actingOnPeer =
+                  isHostView &&
+                  (busyKey === `wl-${peer.peerId}` ||
+                    busyKey === `kick-${peer.peerId}` ||
+                    busyKey === `block-${peer.peerId}`);
+                return (
+                  <div
+                    key={peer.peerId}
+                    className="group relative flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-white/[0.025] last:rounded-b-lg"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="truncate text-sm font-normal text-white">
+                          {peer.displayName}
+                        </span>
+                        {peer.isHost && <span className="text-xs text-emerald-400">Host</span>}
+                        {isWhitelisted && <span className="text-xs text-gray-400">Whitelisted</span>}
+                        {isSelf && <span className="text-xs text-gray-500">You</span>}
+                      </div>
+                      <div className="flex items-center gap-2 font-mono text-[11px] text-gray-400">
+                        <button
+                          type="button"
+                          onClick={() => copyText(`p-ip-${peer.peerId}`, peer.virtualIp)}
+                          className="transition-colors hover:text-white"
+                          title="Copy virtual IP"
+                        >
+                          {copiedKey === `p-ip-${peer.peerId}` ? 'Copied' : peer.virtualIp}
+                        </button>
+                        <span className="text-gray-600">&middot;</span>
+                        <button
+                          type="button"
+                          onClick={() => copyText(`pid-${peer.peerId}`, peer.peerId)}
+                          className="text-gray-500 transition-colors hover:text-gray-200"
+                          title={`Peer ID: ${peer.peerId} (Click to copy)`}
+                        >
+                          {copiedKey === `pid-${peer.peerId}`
+                            ? 'Copied'
+                            : formatShortPeerTag(peer.peerId)}
+                        </button>
+                        {!peer.isHost && peer.pingMs != null && (
+                          <>
+                            <span className="text-gray-600">&middot;</span>
+                            <span className="tabular-nums text-gray-400">{peer.pingMs}ms</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {isHostView && !peer.isHost && !isSelf && (
+                      <div className="relative shrink-0 font-sans" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          disabled={actingOnPeer}
+                          onClick={() => setOpenPeerMenuId(menuOpen ? null : peer.peerId)}
+                          aria-label={`Manage ${peer.displayName}`}
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-45"
+                        >
+                          {actingOnPeer ? (
+                            <LoaderCircle size={14} className="animate-spin" />
+                          ) : (
+                            <MoreHorizontal size={16} />
+                          )}
+                        </button>
+                        <FluidMenu
+                          open={menuOpen}
+                          onSelect={(item) => {
+                            setOpenPeerMenuId(null);
+                            if (item.id === 'wl') {
+                              void runAction(
+                                `wl-${peer.peerId}`,
+                                () =>
+                                  invoke(
+                                    isWhitelisted
+                                      ? 'lobbies_remove_whitelist'
+                                      : 'lobbies_add_whitelist',
+                                    {
+                                      lobbyId: activeGameNetwork.lobbyId,
+                                      peerId: peer.peerId,
+                                    },
+                                  ),
+                                isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
+                              );
+                            }
+                            if (item.id === 'kick') {
+                              void runAction(
+                                `kick-${peer.peerId}`,
+                                () =>
+                                  invoke('lobbies_kick_peer', {
+                                    lobbyId: activeGameNetwork.lobbyId,
+                                    peerId: peer.peerId,
+                                    reason: 'Kicked by host',
+                                  }),
+                                `Kicked ${peer.displayName}.`,
+                              );
+                            }
+                            if (item.id === 'block') {
+                              void runAction(
+                                `block-${peer.peerId}`,
+                                () =>
+                                  invoke('lobbies_block_peer', {
+                                    lobbyId: activeGameNetwork.lobbyId,
+                                    peerId: peer.peerId,
+                                    reason: 'Blocked by host',
+                                  }),
+                                `Blocked ${peer.displayName}.`,
+                              );
+                            }
+                          }}
+                          items={[
+                            {
+                              id: 'wl',
+                              label: isWhitelisted
+                                ? 'Remove from Whitelist'
+                                : 'Add to Whitelist',
+                            },
+                            { id: 'kick', label: 'Kick Player' },
+                            { id: 'block', label: 'Block Player', danger: true },
+                          ]}
+                        />
+                      </div>
                     )}
                   </div>
-                </div>
-
-                {isHostView && !peer.isHost && !isSelf && (
-                  <div className="relative shrink-0 font-sans" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      disabled={actingOnPeer}
-                      onClick={() => setOpenPeerMenuId(menuOpen ? null : peer.peerId)}
-                      aria-label={`Manage ${peer.displayName}`}
-                      className="flex h-7 w-7 items-center justify-center text-gray-400 transition-colors hover:text-white disabled:opacity-45"
-                    >
-                      {actingOnPeer ? (
-                        <LoaderCircle size={14} className="animate-spin" />
-                      ) : (
-                        <MoreHorizontal size={16} />
-                      )}
-                    </button>
-                    <FluidMenu
-                      open={menuOpen}
-                      onSelect={(item) => {
-                        setOpenPeerMenuId(null);
-                        if (item.id === 'wl') {
-                          void runAction(
-                            `wl-${peer.peerId}`,
-                            () =>
-                              invoke(
-                                isWhitelisted
-                                  ? 'lobbies_remove_whitelist'
-                                  : 'lobbies_add_whitelist',
-                                {
-                                  lobbyId: activeGameNetwork.lobbyId,
-                                  peerId: peer.peerId,
-                                },
-                              ),
-                            isWhitelisted ? 'Removed from whitelist.' : 'Added to whitelist.',
-                          );
-                        }
-                        if (item.id === 'kick') {
-                          void runAction(
-                            `kick-${peer.peerId}`,
-                            () =>
-                              invoke('lobbies_kick_peer', {
-                                lobbyId: activeGameNetwork.lobbyId,
-                                peerId: peer.peerId,
-                                reason: 'Kicked by host',
-                              }),
-                            `Kicked ${peer.displayName}.`,
-                          );
-                        }
-                        if (item.id === 'block') {
-                          void runAction(
-                            `block-${peer.peerId}`,
-                            () =>
-                              invoke('lobbies_block_peer', {
-                                lobbyId: activeGameNetwork.lobbyId,
-                                peerId: peer.peerId,
-                                reason: 'Blocked by host',
-                              }),
-                            `Blocked ${peer.displayName}.`,
-                          );
-                        }
-                      }}
-                      items={[
-                        {
-                          id: 'wl',
-                          label: isWhitelisted
-                            ? 'Remove from Whitelist'
-                            : 'Add to Whitelist',
-                        },
-                        { id: 'kick', label: 'Kick Player' },
-                        { id: 'block', label: 'Block Player', danger: true },
-                      ]}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              })
+            )}
+          </div>
         </div>
       </section>
     );
