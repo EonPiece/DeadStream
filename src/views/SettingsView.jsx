@@ -704,8 +704,8 @@ export const SettingsView = ({
                   autoUpdater?.updateInfo?.update_available
                     ? `DeadStream v${autoUpdater.updateInfo.latest_version} is available for download. All your profiles, games, and settings will remain intact.`
                     : autoUpdater?.lastChecked
-                      ? `Up to date (v${autoUpdater.updateInfo?.current_version || '1.2.4'}). Checked ${autoUpdater.lastChecked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
-                      : `Installed: v${autoUpdater?.updateInfo?.current_version || '1.2.4'}.`
+                      ? `Up to date (v${autoUpdater.updateInfo?.current_version || '1.3.0'}). Checked ${autoUpdater.lastChecked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+                      : `Installed: v${autoUpdater?.updateInfo?.current_version || '1.3.0'}.`
                 }
               >
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
