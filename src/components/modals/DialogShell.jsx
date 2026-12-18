@@ -22,7 +22,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
     return () => {
       window.cancelAnimationFrame(raf);
       const prev = previousFocusRef.current;
-      if (prev && prev.isConnected) {
+      if (prev && prev.isConnected && !prev.closest('[inert], [aria-hidden="true"]')) {
         prev.focus({ preventScroll: true });
       }
       previousFocusRef.current = null;
@@ -41,14 +41,20 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
 
     if (event.key === 'Tab') {
       const focusable = [...event.currentTarget.querySelectorAll(FOCUSABLE_SELECTOR)];
-      if (focusable.length === 0) return;
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
 
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      if (event.shiftKey) {
+        if (active === first || active === event.currentTarget || !focusable.includes(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || active === event.currentTarget || !focusable.includes(active)) {
         event.preventDefault();
         first.focus();
       }

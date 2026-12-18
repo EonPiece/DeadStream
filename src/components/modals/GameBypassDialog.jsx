@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { Checkbox } from '../ui/Checkbox';
+import { DialogShell } from './DialogShell';
 
 export const GameBypassDialog = ({
   open,
@@ -21,66 +21,53 @@ export const GameBypassDialog = ({
 
   useEffect(() => {
     if (open) {
-      const savedPref = window.localStorage.getItem('deadstream:prefer-auto-bypass') === 'true';
+      let savedPref = false;
+      try {
+        savedPref = window.localStorage.getItem('deadstream:prefer-auto-bypass') === 'true';
+      } catch {}
       setPreferByDefault(savedPref);
+      setNickname('DeadStream Player');
       setProgress(null);
     }
-  }, [open]);
+  }, [open, game?.appId]);
 
   useEffect(() => {
     if (!open) return undefined;
+    let active = true;
     let unlisten;
     if (window.__TAURI_INTERNALS__) {
       listen('game-bypass-progress', (event) => {
+        if (!active) return;
         const payload = event?.payload;
         if (payload && (!payload.appId || Number(payload.appId) === Number(game?.appId))) {
           setProgress(payload);
         }
       })
         .then((fn) => {
-          unlisten = fn;
+          if (active) {
+            unlisten = fn;
+          } else if (typeof fn === 'function') {
+            fn();
+          }
         })
         .catch(() => {});
     }
     return () => {
+      active = false;
       unlisten?.();
     };
   }, [open, game?.appId]);
 
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && open && !applying) {
-        event.preventDefault();
-        onCancel?.();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, applying, onCancel]);
-
   if (!open) return null;
 
-  const dialogContent = (
-    /* Modal Backdrop */
-    <div
-      className="fixed inset-0 flex items-center justify-center p-4 z-50 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !applying) {
-          onCancel?.();
-        }
-      }}
-      role="presentation"
+  return (
+    <DialogShell
+      open={open}
+      onDismiss={applying ? undefined : onCancel}
+      labelledBy="bypass-dialog-title"
+      className="w-full max-w-lg overflow-hidden rounded-xl border border-white/10 bg-[#2F3030] p-7 shadow-2xl"
     >
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/75 backdrop-blur-md" />
-      {/* Dialogue Card */}
-      <div
-        className="frosted-menu-surface bg-[#2F3030] rounded-xl p-7 w-full max-w-lg shadow-2xl transform transition-all border border-white/10 relative z-10 overflow-hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="bypass-dialog-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div id="bypass-view" className="flex flex-col h-full animate-fade-in">
+      <div id="bypass-view" className="flex flex-col h-full animate-fade-in">
           {/* Header */}
           <div className="mb-5">
             <h2 id="bypass-dialog-title" className="text-xl font-semibold text-white tracking-tight mb-1.5">
@@ -230,9 +217,6 @@ export const GameBypassDialog = ({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
-
-  return typeof document !== 'undefined' ? createPortal(dialogContent, document.body) : dialogContent;
 };

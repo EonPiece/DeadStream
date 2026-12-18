@@ -141,6 +141,7 @@ export const SettingsView = ({
     syncGoldbergGameSettings: true,
   });
   const syncSettingsRef = useRef(syncSettings);
+  const lastCommittedSyncSettingsRef = useRef(syncSettings);
   syncSettingsRef.current = syncSettings;
   const [syncScopeExpanded, setSyncScopeExpanded] = useState(true);
   const [backupBusy, setBackupBusy] = useState('');
@@ -207,6 +208,7 @@ export const SettingsView = ({
       .then((res) => {
         if (mountedRef.current && res && typeof res === 'object') {
           syncSettingsRef.current = res;
+          lastCommittedSyncSettingsRef.current = res;
           setSyncSettings(res);
         }
       })
@@ -393,8 +395,7 @@ export const SettingsView = ({
   const syncSeqRef = useRef(0);
 
   const updateSyncSettings = (patch) => {
-    const previous = syncSettingsRef.current;
-    const nextSnapshot = { ...previous, ...patch };
+    const nextSnapshot = { ...syncSettingsRef.current, ...patch };
     syncSettingsRef.current = nextSnapshot;
     setSyncSettings(nextSnapshot);
     if (!window.__TAURI_INTERNALS__) return;
@@ -402,14 +403,18 @@ export const SettingsView = ({
     syncSettingsQueueRef.current = syncSettingsQueueRef.current.then(async () => {
       try {
         const saved = await invoke('set_sync_settings', { settings: nextSnapshot });
-        if (mountedRef.current && saved && seq === syncSeqRef.current) {
-          syncSettingsRef.current = saved;
-          setSyncSettings(saved);
+        if (mountedRef.current && saved) {
+          lastCommittedSyncSettingsRef.current = saved;
+          if (seq === syncSeqRef.current) {
+            syncSettingsRef.current = saved;
+            setSyncSettings(saved);
+          }
         }
       } catch (err) {
         if (mountedRef.current && seq === syncSeqRef.current) {
-          syncSettingsRef.current = previous;
-          setSyncSettings(previous);
+          const rollback = lastCommittedSyncSettingsRef.current;
+          syncSettingsRef.current = rollback;
+          setSyncSettings(rollback);
         }
         if (mountedRef.current) {
           setBackupStatus({

@@ -199,6 +199,11 @@ export async function flushToPersistentStorage() {
 
 export async function reloadLocalStorageFromDisk() {
   if (!window.__TAURI_INTERNALS__) return;
+  if (pendingStorageTimer) {
+    clearTimeout(pendingStorageTimer);
+    pendingStorageTimer = null;
+  }
+  pendingStorageQueue.clear();
   const persisted = await invoke('load_persistent_storage');
   const keysToRemove = [];
   for (let i = 0; i < window.localStorage.length; i++) {

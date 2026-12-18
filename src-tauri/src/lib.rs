@@ -44,19 +44,34 @@ fn show_and_focus_main_window(app: &AppHandle) {
 
 static SHUTDOWN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
-    if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
-        return;
+pub(crate) struct SingleInstanceState(
+    std::sync::Mutex<Option<single_instance::SingleInstanceGuard>>,
+);
+
+impl SingleInstanceState {
+    pub(crate) fn release(&self) -> Option<single_instance::SingleInstanceGuard> {
+        self.0.lock().ok().and_then(|mut g| g.take())
     }
+
+    pub(crate) fn restore(&self, guard: single_instance::SingleInstanceGuard) {
+        if let Ok(mut g) = self.0.lock() {
+            if g.is_none() {
+                *g = Some(guard);
+            }
+        }
+    }
+}
+
+pub(crate) fn shutdown_auxiliary_services(app_handle: &AppHandle) {
     app_handle
         .state::<discord_rpc::DiscordRpcService>()
         .clear();
     app_handle
         .state::<aria2_engine::Aria2Service>()
         .graceful_shutdown();
-    app_handle
-        .state::<lobbies::LobbyService>()
-        .shutdown_blocking();
+    if let Some(state) = app_handle.try_state::<SingleInstanceState>() {
+        drop(state.release());
+    }
     for (win_label, window) in app_handle.webview_windows() {
         if win_label != "main" {
             let _ = window.close();
@@ -64,9 +79,22 @@ pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
     }
 }
 
-pub(crate) fn trigger_clean_exit(app_handle: &AppHandle) {
+pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
+    if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    shutdown_auxiliary_services(app_handle);
+    if tokio::runtime::Handle::try_current().is_err() {
+        app_handle
+            .state::<lobbies::LobbyService>()
+            .shutdown_blocking();
+    }
+}
+
+pub(crate) fn trigger_clean_exit_from_async(app_handle: &AppHandle) {
     ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
-    shutdown_app_services(app_handle);
+    SHUTDOWN_STARTED.store(true, Ordering::SeqCst);
+    shutdown_auxiliary_services(app_handle);
     app_handle.exit(0);
 }
 
@@ -3069,6 +3097,9 @@ pub fn run() {
 
     let focus_handle_slot = std::sync::Arc::clone(&single_instance_app_handle);
     let app = tauri::Builder::default()
+        .manage(SingleInstanceState(std::sync::Mutex::new(Some(
+            single_instance_guard,
+        ))))
         .manage(aria2_engine::Aria2Service::default())
         .manage(discord_rpc::DiscordRpcService::default())
         .manage(lobbies::LobbyService::default())

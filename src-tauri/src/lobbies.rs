@@ -33,7 +33,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::{oneshot, Mutex, Semaphore};
 
 const CACHE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
@@ -92,6 +92,8 @@ pub struct SavedLobbyEntry {
     pub mode_tag: Option<String>,
     #[serde(default)]
     pub host_token: Option<String>,
+    #[serde(default)]
+    pub has_password: bool,
     #[serde(default)]
     pub blocked_peers: Vec<BlockEntry>,
     #[serde(default)]
@@ -294,6 +296,8 @@ pub struct LobbyInner {
     pub in_flight_adapters: HashSet<String>,
     pub in_flight_ports: HashSet<u16>,
     pub in_flight_lobby_ids: HashSet<String>,
+    pub in_flight_host_names: HashSet<(u32, String)>,
+    pub in_flight_guest_lobby: Option<String>,
 }
 
 fn write_json_atomic(path: &Path, json: &str) {
@@ -395,6 +399,8 @@ impl LobbyService {
             in_flight_adapters: HashSet::new(),
             in_flight_ports: HashSet::new(),
             in_flight_lobby_ids: HashSet::new(),
+            in_flight_host_names: HashSet::new(),
+            in_flight_guest_lobby: None,
         };
         if config_missing_or_corrupt {
             inner.save_config();
@@ -613,6 +619,8 @@ impl LobbyInner {
         adapter_name: &str,
         bind_port: u16,
         lobby_id: &str,
+        host_name: Option<&(u32, String)>,
+        is_guest: bool,
     ) {
         self.in_flight_octets.remove(&octet);
         self.in_flight_adapters.remove(adapter_name);
@@ -620,6 +628,12 @@ impl LobbyInner {
             self.in_flight_ports.remove(&bind_port);
         }
         self.in_flight_lobby_ids.remove(lobby_id);
+        if let Some(key) = host_name {
+            self.in_flight_host_names.remove(key);
+        }
+        if is_guest && self.in_flight_guest_lobby.as_deref() == Some(lobby_id) {
+            self.in_flight_guest_lobby = None;
+        }
     }
 
     pub fn find_host(&self, lobby_id: Option<&str>) -> Result<&HostRuntime, String> {
@@ -1811,6 +1825,8 @@ struct InFlightReservation {
     adapter_name: String,
     bind_port: u16,
     lobby_id: String,
+    host_name: Option<(u32, String)>,
+    is_guest: bool,
     released: bool,
 }
 
@@ -1822,6 +1838,8 @@ impl InFlightReservation {
                 &self.adapter_name,
                 self.bind_port,
                 &self.lobby_id,
+                self.host_name.as_ref(),
+                self.is_guest,
             );
             self.released = true;
         }
@@ -1846,10 +1864,19 @@ impl Drop for InFlightReservation {
         let adapter_name = std::mem::take(&mut self.adapter_name);
         let bind_port = self.bind_port;
         let lobby_id = std::mem::take(&mut self.lobby_id);
+        let host_name = self.host_name.take();
+        let is_guest = self.is_guest;
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
                 let mut guard = inner.lock().await;
-                guard.release_reservation(octet, &adapter_name, bind_port, &lobby_id);
+                guard.release_reservation(
+                    octet,
+                    &adapter_name,
+                    bind_port,
+                    &lobby_id,
+                    host_name.as_ref(),
+                    is_guest,
+                );
             });
         }
     }
@@ -1898,6 +1925,9 @@ pub async fn lobbies_host_room(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
 
+    let host_name_key = (app_id, normalize_lobby_name(&clean_name));
+    let has_password = password.as_deref().is_some_and(|p| !p.trim().is_empty());
+
     let (
         subnet_octet,
         adapter_name,
@@ -1918,6 +1948,12 @@ pub async fn lobbies_host_room(
             {
                 return Err(format!("Lobby \"{clean_name}\" is already live."));
             }
+        }
+
+        if guard.in_flight_host_names.contains(&host_name_key) {
+            return Err(format!(
+                "You already have an active \"{clean_name}\" lobby for this game."
+            ));
         }
 
         match find_duplicate_hosted_name(
@@ -1988,6 +2024,7 @@ pub async fn lobbies_host_room(
             guard.in_flight_ports.insert(bind_port);
         }
         guard.in_flight_lobby_ids.insert(resolved_lobby_id.clone());
+        guard.in_flight_host_names.insert(host_name_key.clone());
 
         (
             subnet_octet,
@@ -2007,6 +2044,8 @@ pub async fn lobbies_host_room(
         adapter_name: adapter_name.clone(),
         bind_port,
         lobby_id: resolved_lobby_id.clone(),
+        host_name: Some(host_name_key),
+        is_guest: false,
         released: false,
     };
 
@@ -2215,18 +2254,34 @@ pub async fn lobbies_host_room(
     let mut guard = service.inner.lock().await;
     reservation.release_locked(&mut guard);
 
-    if guard
+    let same_id_active = guard
         .sessions
         .iter()
-        .any(|s| LobbyInner::session_lobby_id(s) == resolved_lobby_id)
-    {
+        .any(|s| LobbyInner::session_lobby_id(s) == resolved_lobby_id);
+    let duplicate_name_conflict = find_duplicate_hosted_name(
+        &guard.recent_rooms,
+        &guard.sessions,
+        app_id,
+        &clean_name,
+        provided_id.as_deref(),
+    );
+
+    if same_id_active || duplicate_name_conflict.is_some() {
         drop(guard);
         let _ = hb_stop_tx.send(());
         let _ = hb_task.await;
         handle.shutdown().await;
         shutdown_platform_nic(wintun_nic).await;
-        let _ = close_directory_lobby(&base_url, &resolved_lobby_id, &host_token).await;
-        return Err(format!("Lobby \"{clean_name}\" is already live."));
+        if !same_id_active {
+            let _ = close_directory_lobby(&base_url, &resolved_lobby_id, &host_token).await;
+        }
+        let msg = match duplicate_name_conflict {
+            Some(DuplicateNameReason::Saved) => format!(
+                "A lobby named \"{clean_name}\" is already saved for this game. Host it from Saved Lobbies or choose a different name."
+            ),
+            _ => format!("Lobby \"{clean_name}\" is already live."),
+        };
+        return Err(msg);
     }
 
     guard.upsert_recent(
@@ -2244,6 +2299,7 @@ pub async fn lobbies_host_room(
             visibility: Some(visibility_str(lobby_vis).into()),
             mode_tag: Some(clean_mode_tag.clone()),
             host_token: Some(host_token.clone()),
+            has_password,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         },
@@ -2291,6 +2347,20 @@ pub async fn lobbies_join_room(
     if trimmed.is_empty() {
         return Err("Enter a Room ID or pb1: invite code.".into());
     }
+    {
+        let guard = service.inner.lock().await;
+        if guard.in_flight_guest_lobby.is_some() {
+            return Err("Already connecting to a lobby.".into());
+        }
+        if let Some(existing) = guard.sessions.iter().find_map(|s| match s {
+            ActiveSession::Guest(rt) => Some(rt.room_name.clone()),
+            _ => None,
+        }) {
+            return Err(format!(
+                "You can only join one lobby at a time. Leave \"{existing}\" first."
+            ));
+        }
+    }
     let join_base_url = normalize_backend_url(backend_url.as_deref());
     let resolved_ticket_str = if trimmed
         .get(..4)
@@ -2337,8 +2407,11 @@ pub async fn lobbies_join_room(
     let (subnet_octet, adapter_name, settings_snapshot, identity) = {
         let mut guard = service.inner.lock().await;
         check_single_joined_lobby_limit(&guard.sessions, &ticket.lobby_id)?;
-        if guard.in_flight_lobby_ids.contains(&ticket.lobby_id) {
+        if guard.in_flight_guest_lobby.is_some() {
             return Err("Already connecting to a lobby.".into());
+        }
+        if guard.in_flight_lobby_ids.contains(&ticket.lobby_id) {
+            return Err("You are already hosting this lobby.".into());
         }
         if ticket.host_peer_id == guard.identity.peer_id {
             return Err("You cannot join your own lobby as a guest.".into());
@@ -2352,6 +2425,7 @@ pub async fn lobbies_join_room(
         guard.in_flight_octets.insert(subnet_octet);
         guard.in_flight_adapters.insert(adapter_name.clone());
         guard.in_flight_lobby_ids.insert(ticket.lobby_id.clone());
+        guard.in_flight_guest_lobby = Some(ticket.lobby_id.clone());
 
         (subnet_octet, adapter_name, settings_snapshot, identity)
     };
@@ -2362,6 +2436,8 @@ pub async fn lobbies_join_room(
         adapter_name: adapter_name.clone(),
         bind_port: 0,
         lobby_id: ticket.lobby_id.clone(),
+        host_name: None,
+        is_guest: true,
         released: false,
     };
 
@@ -2466,6 +2542,7 @@ pub async fn lobbies_join_room(
             visibility: None,
             mode_tag: None,
             host_token: None,
+            has_password: false,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         },
@@ -2517,24 +2594,33 @@ pub async fn lobbies_set_password(
     password: Option<String>,
     service: State<'_, LobbyService>,
 ) -> Result<LobbiesSnapshot, String> {
+    let has_pw = password.as_deref().is_some_and(|p| !p.trim().is_empty());
     let (info, ticket, backend_url, host_token, meta) = {
-        let guard = service.inner.lock().await;
-        let rt = guard.find_host(lobby_id.as_deref())?;
-        rt.handle
-            .set_password(password)
-            .await
-            .map_err(|e| e.to_string())?;
-        let (info_res, ticket_res) = tokio::join!(
-            rt.handle.lobby_info(),
-            rt.handle.invite_ticket(),
-        );
-        (
-            info_res.ok(),
-            ticket_res.ok(),
-            rt.backend_url.clone(),
-            rt.host_token.clone(),
-            rt.directory_meta.clone(),
-        )
+        let mut guard = service.inner.lock().await;
+        let (target_id, info, ticket, backend_url, host_token, meta) = {
+            let rt = guard.find_host(lobby_id.as_deref())?;
+            rt.handle
+                .set_password(password)
+                .await
+                .map_err(|e| e.to_string())?;
+            let (info_res, ticket_res) = tokio::join!(
+                rt.handle.lobby_info(),
+                rt.handle.invite_ticket(),
+            );
+            (
+                rt.lobby_id.clone(),
+                info_res.ok(),
+                ticket_res.ok(),
+                rt.backend_url.clone(),
+                rt.host_token.clone(),
+                rt.directory_meta.clone(),
+            )
+        };
+        if let Some(room) = guard.recent_rooms.iter_mut().find(|r| r.lobby_id == target_id) {
+            room.has_password = has_pw;
+            guard.save_config();
+        }
+        (info, ticket, backend_url, host_token, meta)
     };
     if let Some(info) = info {
         let mode_tag = meta
@@ -2974,6 +3060,7 @@ pub async fn lobbies_save_room(
         .unwrap_or_else(generate_room_id);
     let preserved_last_used = existing_by_id.as_ref().map(|r| r.last_used_at).unwrap_or(0);
     let preserved_host_token = existing_by_id.as_ref().and_then(|r| r.host_token.clone());
+    let preserved_has_password = existing_by_id.as_ref().is_some_and(|r| r.has_password);
     let invite_ticket = existing_by_id.and_then(|r| r.invite_ticket);
 
     guard.upsert_recent(
@@ -2991,6 +3078,7 @@ pub async fn lobbies_save_room(
             visibility: visibility.or_else(|| Some("public".into())),
             mode_tag: mode_tag.or_else(|| Some("LAN".into())),
             host_token: preserved_host_token,
+            has_password: preserved_has_password,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         },
@@ -3045,6 +3133,7 @@ pub async fn lobbies_set_room_saved(
                     visibility: None,
                     mode_tag: None,
                     host_token: None,
+                    has_password: false,
                     blocked_peers: Vec::new(),
                     whitelist: Vec::new(),
                 },
@@ -3186,6 +3275,11 @@ pub async fn lobbies_relaunch_as_admin(
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+        let released_guard = app
+            .try_state::<crate::SingleInstanceState>()
+            .and_then(|state| state.release());
+        drop(released_guard);
+
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let verb: Vec<u16> = "runas\0".encode_utf16().collect();
         let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -3200,9 +3294,16 @@ pub async fn lobbies_relaunch_as_admin(
             )
         };
         if (res as isize) <= 32 {
+            if let crate::single_instance::SingleInstanceAcquire::Primary(new_guard) =
+                crate::single_instance::acquire_single_instance()
+            {
+                if let Some(state) = app.try_state::<crate::SingleInstanceState>() {
+                    state.restore(new_guard);
+                }
+            }
             return Err("Elevation was cancelled or failed.".into());
         }
-        crate::trigger_clean_exit(&app);
+        crate::trigger_clean_exit_from_async(&app);
         return Ok(());
     }
     #[cfg(not(windows))]
@@ -3475,6 +3576,7 @@ mod tests {
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
             host_token: None,
+            has_password: false,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         };
@@ -3492,6 +3594,7 @@ mod tests {
             visibility: Some("public".into()),
             mode_tag: Some("Co-op".into()),
             host_token: None,
+            has_password: false,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         };
@@ -3509,6 +3612,7 @@ mod tests {
             visibility: None,
             mode_tag: None,
             host_token: None,
+            has_password: false,
             blocked_peers: Vec::new(),
             whitelist: Vec::new(),
         };

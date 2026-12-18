@@ -5,6 +5,7 @@ import { useSteamArtwork, gameMediaUrl, handleGameImageError, SteamArtworkImage 
 import { toGame } from '../data/gameCatalog';
 import { sanitizeBackendUrl } from '../lib/preferences';
 import { isValidGameId } from '../lib/gameIds';
+import { bindInert } from '../lib/dom';
 import { INSTALLED_NO_EXE_TOOLTIP } from '../lib/directGames';
 import { typeClass } from '../components/ui/Button';
 import { FloatingTooltip } from '../components/ui/FloatingTooltip';
@@ -44,6 +45,10 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
   const [isRecentOpen, setIsRecentOpen] = useState(true);
   const [isNewsOpen, setIsNewsOpen] = useState(true);
   const [failedNewsImageIds, setFailedNewsImageIds] = useState(() => new Set());
+
+  useEffect(() => {
+    setFailedNewsImageIds(new Set());
+  }, [newsItems, backendApiUrl]);
   const [selectedRecentGameId, setSelectedRecentGameId] = useState(null);
   const [heroManifest, setHeroManifest] = useState(() => {
     try {
@@ -161,7 +166,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
           <div
             key={game.id}
             aria-hidden={!isCurrent}
-            inert={!isCurrent ? '' : undefined}
+            ref={bindInert(!isCurrent)}
             className={`absolute inset-0 transition-opacity duration-300 ${
               isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
@@ -240,7 +245,11 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
         </div>
 
         {/* Collapsible Content */}
-        <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isRecentOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+        <div
+          aria-hidden={!isRecentOpen}
+          ref={bindInert(!isRecentOpen)}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isRecentOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+        >
           <div className="overflow-hidden">
             {/* Horizontal Games Row */}
             <div
@@ -277,7 +286,7 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
                     <div aria-hidden="true" className="frosted-fade recent-frosted-fade" />
 
                     {/* Active State Overlay (Frosted Glass & Controls) */}
-                    <div aria-hidden={!isActive} inert={!isActive ? '' : undefined} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
+                    <div aria-hidden={!isActive} ref={bindInert(!isActive)} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-200 ${isActive ? 'opacity-100 z-20' : 'opacity-0 z-0 pointer-events-none'}`}>
                       <div className="relative z-10 p-4 flex items-center justify-between gap-3">
                         <div className="flex flex-col overflow-hidden">
                           <span className={`${typeClass('caption')} text-white font-medium truncate mb-0.5 drop-shadow-md`}>{game.title}</span>
@@ -391,7 +400,11 @@ export const HomeView = ({ featuredGames, recentGames: steamRecentGames = [], st
         </div>
 
         {/* Collapsible Content */}
-        <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isNewsOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+        <div
+          aria-hidden={!isNewsOpen}
+          ref={bindInert(!isNewsOpen)}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isNewsOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+        >
           <div className="overflow-hidden">
             {/* Subheader */}
             <div className={`${typeClass('caption')} text-gray-500 mb-4 mt-2`}>Announcements and updates</div>

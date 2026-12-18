@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { OverlayScrollbar, useOverlayScrollbar } from '../hooks/useOverlayScrollbar';
 import { SteamArtworkImage, useSteamArtwork } from '../lib/gameMedia';
+import { bindInert } from '../lib/dom';
 import { typeClass } from '../components/ui/Button';
 import { ToggleSwitch } from '../components/ui/ToggleSwitch';
 import { CleanSelect } from '../components/ui/CleanSelect';
@@ -81,7 +82,7 @@ const FluidMenu = ({ open, items, onSelect, align = 'right' }) => {
     <div
       data-open={open}
       aria-hidden={!open}
-      inert={!open ? '' : undefined}
+      ref={bindInert(!open)}
       className={`library-menu-panel frosted-menu-surface absolute top-full z-50 mt-1.5 min-w-[12.5rem] rounded-md border border-white/[0.08] bg-[#2c2d2f] py-1 shadow-2xl shadow-black/50 ${
         align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left'
       }`}
@@ -263,6 +264,8 @@ export function LobbiesView({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [busyKeys, setBusyKeys] = useState(() => new Set());
+  const busyKeysRef = useRef(busyKeys);
+  busyKeysRef.current = busyKeys;
   const isBusy = useCallback((key) => busyKeys.has(key), [busyKeys]);
   const [copiedKey, setCopiedKey] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -765,7 +768,8 @@ export function LobbiesView({
   };
 
   const runAction = async (key, fn, okMessage = '', onError = null) => {
-    const modalScoped = hasModalErrorScopeRef.current;
+    if (busyKeysRef.current.has(key)) return null;
+    busyKeysRef.current.add(key);
     setBusyKeys((curr) => {
       const next = new Set(curr);
       next.add(key);
@@ -781,19 +785,20 @@ export function LobbiesView({
       if (okMessage) {
         pushToast(okMessage, 'success');
       }
-      return res;
+      return res === undefined || res === null ? true : res;
     } catch (e) {
       const msg = typeof e === 'string' ? e : String(e);
       if (onError?.(msg) === true) {
         return null;
       }
-      if (modalScoped) {
+      if (hasModalErrorScopeRef.current) {
         setErrorMsg(msg);
       } else {
         pushToast(msg, 'error');
       }
       return null;
     } finally {
+      busyKeysRef.current.delete(key);
       setBusyKeys((curr) => {
         if (!curr.has(key)) return curr;
         const next = new Set(curr);
@@ -806,7 +811,7 @@ export function LobbiesView({
   const handleApplyGoldberg = async (targetGame = activeManageGame) => {
     if (!targetGame) return;
     const ok = await runAction(
-      'apply-goldberg',
+      `apply-goldberg-${targetGame.appId}`,
       () =>
         invoke('lobbies_apply_goldberg', {
           appId: targetGame.appId,
@@ -930,7 +935,7 @@ export function LobbiesView({
       'Connected to lobby.',
       !hasPw && promptFallbackMeta
         ? (msg) => {
-            if (/password\s+required|invalid\s+password/i.test(msg)) {
+            if (/password\s+required|invalid\s+password|incorrect\s+lobby\s+password/i.test(msg)) {
               setErrorMsg('');
               setPromptPassword('');
               setPasswordPromptLobby({
@@ -993,33 +998,61 @@ export function LobbiesView({
     );
   };
 
-  const handleSavedOrRecentTrigger = (room, keyPrefix) => {
+  const rehostSavedOrRecent = (room, passwordOverride = null) => {
+    const game = gamesById.get(Number(room.appId));
+    return runAction(
+      `lobby-op-${room.lobbyId}`,
+      () =>
+        invoke('lobbies_host_room', {
+          appId: room.appId,
+          gameTitle: room.gameTitle,
+          name: room.name,
+          password: passwordOverride && passwordOverride.trim() ? passwordOverride : null,
+          maxPlayers: room.maxPlayers || 8,
+          whitelistOnly: Boolean(room.whitelistOnly),
+          visibility: room.visibility || 'public',
+          modeTag: room.modeTag || 'LAN',
+          lobbyId: room.lobbyId,
+          steamFolder,
+          customTargetFolder: game?.customTargetFolder || null,
+          backendUrl: backendApiUrl || null,
+        }),
+      'Lobby is live.',
+    ).then((res) => {
+      if (res) {
+        setPasswordPromptLobby(null);
+        setPromptPassword('');
+        void fetchPublicLobbies(false);
+      }
+      return res;
+    });
+  };
+
+  const handleSavedOrRecentTrigger = (room) => {
     const live = activeByLobbyId.get(room.lobbyId);
     if (live) {
       setSelectedLobbyId(live.lobbyId);
       return;
     }
-    const game = gamesById.get(Number(room.appId));
     if (room.role === 'host') {
-      void runAction(
-        `host-${keyPrefix}-${room.lobbyId}`,
-        () =>
-          invoke('lobbies_host_room', {
-            appId: room.appId,
-            gameTitle: room.gameTitle,
-            name: room.name,
-            password: null,
-            maxPlayers: room.maxPlayers || 8,
-            whitelistOnly: Boolean(room.whitelistOnly),
-            visibility: room.visibility || 'public',
-            modeTag: room.modeTag || 'Co-op',
-            lobbyId: room.lobbyId,
-            steamFolder,
-            customTargetFolder: game?.customTargetFolder || null,
-            backendUrl: backendApiUrl || null,
-          }),
-        'Lobby is live.',
-      ).then(() => void fetchPublicLobbies(false));
+      if (room.hasPassword) {
+        setErrorMsg('');
+        setPromptPassword('');
+        setPasswordPromptLobby({
+          lobbyId: room.lobbyId,
+          appId: room.appId,
+          gameTitle: room.gameTitle,
+          name: room.name,
+          maxPlayers: room.maxPlayers || 8,
+          whitelistOnly: Boolean(room.whitelistOnly),
+          visibility: room.visibility || 'public',
+          modeTag: room.modeTag || 'LAN',
+          role: 'host',
+          hasPassword: true,
+        });
+        return;
+      }
+      void rehostSavedOrRecent(room, null);
       return;
     }
     const pub = publicByLobbyId.get(room.lobbyId);
@@ -1034,7 +1067,7 @@ export function LobbiesView({
       targetCode,
       null,
       Number(room.appId),
-      `join-${keyPrefix}-${room.lobbyId}`,
+      `lobby-op-${room.lobbyId}`,
       {
         lobbyId: targetCode,
         name: room.name || room.gameTitle || 'Private Lobby',
@@ -1440,9 +1473,7 @@ export function LobbiesView({
                       const isJoined = live?.mode === 'guest';
                       const game = gamesById.get(Number(room.appId));
                       const menuKey = `saved-${room.lobbyId}`;
-                      const savingBusy =
-                        isBusy(`host-saved-${room.lobbyId}`) ||
-                        isBusy(`join-saved-${room.lobbyId}`);
+                      const savingBusy = isBusy(`lobby-op-${room.lobbyId}`);
 
                       const statusSubtext = live
                         ? `${room.gameTitle} · ${live.peers.length}/${live.lobbyInfo.maxPlayers}`
@@ -1453,7 +1484,7 @@ export function LobbiesView({
                       const handleCoverAction = (e) => {
                         e?.stopPropagation();
                         if (savingBusy) return;
-                        handleSavedOrRecentTrigger(room, 'saved');
+                        handleSavedOrRecentTrigger(room);
                       };
 
                       return (
@@ -1533,7 +1564,7 @@ export function LobbiesView({
                                   if (item.id === 'gb-settings' && game) openGoldbergModalFor(game);
                                   if (item.id === 'unsave') {
                                     void runAction(
-                                      `unsave-${room.lobbyId}`,
+                                      `lobby-op-${room.lobbyId}`,
                                       () =>
                                         invoke('lobbies_set_room_saved', {
                                           lobbyId: room.lobbyId,
@@ -1549,12 +1580,12 @@ export function LobbiesView({
                                         const stopped = await handleStopOrLeaveRoom(
                                           room.lobbyId,
                                           isHosted,
-                                          `stop-rm-${room.lobbyId}`,
+                                          `lobby-op-${room.lobbyId}`,
                                         );
                                         if (!stopped) return;
                                       }
                                       await runAction(
-                                        `rm-${room.lobbyId}`,
+                                        `lobby-op-${room.lobbyId}`,
                                         () => invoke('lobbies_remove_room', { lobbyId: room.lobbyId }),
                                         'Lobby removed.',
                                       );
@@ -1573,11 +1604,11 @@ export function LobbiesView({
 
                             <button
                               type="button"
-                              disabled={isBusy(`unsave-${room.lobbyId}`)}
+                              disabled={savingBusy}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 void runAction(
-                                  `unsave-${room.lobbyId}`,
+                                  `lobby-op-${room.lobbyId}`,
                                   () =>
                                     invoke('lobbies_set_room_saved', {
                                       lobbyId: room.lobbyId,
@@ -1589,12 +1620,12 @@ export function LobbiesView({
                               aria-label="Remove from saved"
                               title="Remove from saved"
                               className={`absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-gray-200 transition-colors hover:bg-black/90 hover:text-white disabled:cursor-wait disabled:opacity-70 ${
-                                openCardMenuKey === menuKey || isBusy(`unsave-${room.lobbyId}`)
+                                openCardMenuKey === menuKey || savingBusy
                                   ? 'md:opacity-100'
                                   : 'md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100'
                               }`}
                             >
-                              {isBusy(`unsave-${room.lobbyId}`) ? (
+                              {savingBusy ? (
                                 <LoaderCircle size={13} className="animate-spin" />
                               ) : (
                                 <FilledBookmarkMinusIcon size={14} />
@@ -1679,30 +1710,26 @@ export function LobbiesView({
                           subtitle={liveSubtitle}
                           isLive={Boolean(live)}
                           actionLabel={
-                            isBusy(`host-rec-${room.lobbyId}`)
-                              ? 'HOSTING'
-                              : isBusy(`join-rec-${room.lobbyId}`)
-                                ? 'JOINING'
-                                : isBusy(`leave-rec-${room.lobbyId}`)
-                                  ? 'CLOSING'
-                                  : isHosted
-                                    ? 'MANAGE'
-                                    : isJoined
-                                      ? 'CONNECTED'
-                                      : room.role === 'host'
-                                        ? 'HOST'
-                                        : 'JOIN'
+                            isBusy(`lobby-op-${room.lobbyId}`)
+                              ? isHosted
+                                ? 'CLOSING'
+                                : room.role === 'host'
+                                  ? 'HOSTING'
+                                  : 'JOINING'
+                              : isHosted
+                                ? 'MANAGE'
+                                : isJoined
+                                  ? 'CONNECTED'
+                                  : room.role === 'host'
+                                    ? 'HOST'
+                                    : 'JOIN'
                           }
                           actionTone={live ? 'live' : 'glass'}
-                          busy={
-                            isBusy(`host-rec-${room.lobbyId}`) ||
-                            isBusy(`join-rec-${room.lobbyId}`) ||
-                            isBusy(`leave-rec-${room.lobbyId}`)
-                          }
+                          busy={isBusy(`lobby-op-${room.lobbyId}`)}
                           artworkById={artworkById}
                           backendApiUrl={backendApiUrl}
-                          onCardClick={() => handleSavedOrRecentTrigger(room, 'rec')}
-                          onAction={() => handleSavedOrRecentTrigger(room, 'rec')}
+                          onCardClick={() => handleSavedOrRecentTrigger(room)}
+                          onAction={() => handleSavedOrRecentTrigger(room)}
                           menuOpen={openCardMenuKey === menuKey}
                           onToggleMenu={() => {
                             setHeroMenuOpen(false);
@@ -1721,7 +1748,7 @@ export function LobbiesView({
                             if (item.id === 'save' || item.id === 'unsave') {
                               const nextSaved = item.id === 'save';
                               void runAction(
-                                `saverec-${room.lobbyId}`,
+                                `lobby-op-${room.lobbyId}`,
                                 () =>
                                   invoke('lobbies_set_room_saved', {
                                     lobbyId: room.lobbyId,
@@ -1738,12 +1765,12 @@ export function LobbiesView({
                               void handleStopOrLeaveRoom(
                                 room.lobbyId,
                                 isHosted,
-                                `leave-rec-${room.lobbyId}`,
+                                `lobby-op-${room.lobbyId}`,
                               );
                             }
                             if (item.id === 'remove') {
                               void runAction(
-                                `rmrec-${room.lobbyId}`,
+                                `lobby-op-${room.lobbyId}`,
                                 () => invoke('lobbies_remove_room', { lobbyId: room.lobbyId }),
                                 'Lobby removed.',
                               );
@@ -1958,6 +1985,7 @@ export function LobbiesView({
                             {
                               id: 'apply-gb',
                               label: game.goldbergApplied ? 'Re-apply Goldberg' : 'Apply Goldberg',
+                              disabled: isBusy(`apply-goldberg-${game.appId}`),
                             },
                           ]}
                           onSelectMenu={(item) => {
@@ -1974,7 +2002,7 @@ export function LobbiesView({
                 </section>
               )}
 
-              {(scanningGames || steamScanStatus === 'loading') && eligibleGames.length === 0 ? (
+              {(scanningGames || steamScanStatus === 'loading' || steamScanStatus === 'refreshing') && eligibleGames.length === 0 ? (
                 <div className="flex min-h-[260px] items-center justify-center gap-2.5 text-sm text-gray-400">
                   <LoaderCircle size={18} className="animate-spin text-gray-300" />
                   <span>Scanning installed games…</span>
@@ -2084,6 +2112,7 @@ export function LobbiesView({
                             label: activeManageGame.goldbergApplied
                               ? 'Re-apply Goldberg'
                               : 'Apply Goldberg',
+                            disabled: isBusy(`apply-goldberg-${activeManageGame.appId}`),
                           },
                         ]}
                       />
@@ -2161,15 +2190,15 @@ export function LobbiesView({
                       {!activeManageGame.goldbergApplied && (
                         <button
                           type="button"
-                          disabled={isBusy('apply-goldberg')}
+                          disabled={isBusy(`apply-goldberg-${activeManageGame.appId}`)}
                           onClick={() => void handleApplyGoldberg(activeManageGame)}
                           className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-white/10 px-3.5 text-[14px] font-normal text-white transition-[color,background-color,transform] duration-150 hover:bg-white/20 active:scale-95 disabled:opacity-45 whitespace-nowrap"
                         >
-                          {isBusy('apply-goldberg') && (
+                          {isBusy(`apply-goldberg-${activeManageGame.appId}`) && (
                             <LoaderCircle size={14} className="animate-spin" />
                           )}
                           <span>
-                            {isBusy('apply-goldberg') ? 'Applying...' : 'Apply Goldberg'}
+                            {isBusy(`apply-goldberg-${activeManageGame.appId}`) ? 'Applying...' : 'Apply Goldberg'}
                           </span>
                         </button>
                       )}
@@ -2513,9 +2542,9 @@ export function LobbiesView({
                                 </span>
                                 <button
                                   type="button"
-                                  disabled={isBusy(`wl-rm-${pid}`)}
+                                  disabled={isBusy(`wl-${pid}`)}
                                   onClick={() =>
-                                    void runAction(`wl-rm-${pid}`, () =>
+                                    void runAction(`wl-${pid}`, () =>
                                       invoke('lobbies_remove_whitelist', {
                                         lobbyId: activeGameNetwork.lobbyId,
                                         peerId: pid,
@@ -2524,7 +2553,7 @@ export function LobbiesView({
                                   }
                                   className="text-xs text-gray-400 transition-colors hover:text-white disabled:opacity-45"
                                 >
-                                  {isBusy(`wl-rm-${pid}`) ? 'Removing...' : 'Remove'}
+                                  {isBusy(`wl-${pid}`) ? 'Removing...' : 'Remove'}
                                 </button>
                               </div>
                             ))}
@@ -2812,6 +2841,10 @@ export function LobbiesView({
           onSubmit={(e) => {
             e.preventDefault();
             if (!passwordPromptLobby) return;
+            if (passwordPromptLobby.role === 'host') {
+              void rehostSavedOrRecent(passwordPromptLobby, promptPassword);
+              return;
+            }
             void connectWithTicketOrId(
               passwordPromptLobby.inviteTicket || passwordPromptLobby.lobbyId,
               promptPassword,
@@ -2830,12 +2863,20 @@ export function LobbiesView({
             </div>
           )}
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-normal text-zinc-400">Lobby Password</label>
+            <label className="block text-[12px] font-normal text-zinc-400">
+              {passwordPromptLobby?.role === 'host'
+                ? 'Lobby Password (leave blank for open)'
+                : 'Lobby Password'}
+            </label>
             <input
               type="password"
               value={promptPassword}
               onChange={(e) => setPromptPassword(e.target.value)}
-              placeholder="Enter password to connect"
+              placeholder={
+                passwordPromptLobby?.role === 'host'
+                  ? 'Leave empty to host without password'
+                  : 'Enter password to connect'
+              }
               autoFocus
               className={INPUT_CLASS}
             />
@@ -2854,14 +2895,24 @@ export function LobbiesView({
             </button>
             <button
               type="submit"
-              disabled={isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`)}
+              disabled={
+                isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`) ||
+                isBusy(`lobby-op-${passwordPromptLobby?.lobbyId}`)
+              }
               className={`${BTN_PRIMARY} gap-1.5`}
             >
-              {isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`) ? (
+              {isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`) ||
+              isBusy(`lobby-op-${passwordPromptLobby?.lobbyId}`) ? (
                 <LoaderCircle size={12} className="animate-spin" />
               ) : null}
               <span>
-                {isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`) ? 'Connecting...' : 'Connect'}
+                {isBusy(`lobby-op-${passwordPromptLobby?.lobbyId}`)
+                  ? 'Starting...'
+                  : isBusy(`join-pub-${passwordPromptLobby?.lobbyId}`)
+                    ? 'Connecting...'
+                    : passwordPromptLobby?.role === 'host'
+                      ? 'Start Lobby'
+                      : 'Connect'}
               </span>
             </button>
           </div>

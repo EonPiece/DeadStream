@@ -48,12 +48,12 @@ const CleanSelectMenu = ({ menuRef, menuStyle, listboxId, ariaLabel, options, va
   });
 
   useEffect(() => {
-    if (activeIndex >= 0 && activeIndex < options.length) {
+    if (activeIndex >= 0 && activeIndex < options.length && activeIndex !== selectedIndex) {
       hover.setHovered(activeIndex);
     } else {
       hover.hide();
     }
-  }, [activeIndex, options.length, hover.setHovered, hover.hide]);
+  }, [activeIndex, selectedIndex, options.length, hover.setHovered, hover.hide]);
 
   return (
     <div
@@ -141,10 +141,17 @@ export const CleanSelect = ({
     if (disabled && open) setOpen(false);
   }, [disabled, open]);
 
+  const prevOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
-  }, [open, selectedIndex]);
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    if (options.length === 0) {
+      setActiveIndex(-1);
+    } else {
+      setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+    }
+  }, [open, selectedIndex, options.length]);
 
   useEffect(() => {
     if (!open) return undefined;

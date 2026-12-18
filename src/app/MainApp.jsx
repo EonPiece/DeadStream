@@ -145,6 +145,7 @@ export default function MainApp() {
     }
 
     let cancelled = false;
+    let settled = false;
     const openOnce = () => {
       if (!cancelled) {
         startupNewsEvaluatedRef.current = true;
@@ -155,6 +156,10 @@ export default function MainApp() {
     img.decoding = 'async';
     const fallbackTimer = window.setTimeout(openOnce, 2500);
     const settle = () => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
       window.clearTimeout(fallbackTimer);
       if (typeof img.decode === 'function') {
         img.decode().catch(() => {}).finally(openOnce);
@@ -164,6 +169,10 @@ export default function MainApp() {
     };
     img.onload = settle;
     img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
       window.clearTimeout(fallbackTimer);
       openOnce();
     };

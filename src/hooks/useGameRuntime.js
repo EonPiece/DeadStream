@@ -268,7 +268,11 @@ export function useGameRuntime({
         });
       }
       setPendingBypassGame(null);
-      await launchAfterSyncCheck(numId);
+      try {
+        await launchAfterSyncCheck(numId);
+      } catch (launchErr) {
+        setLaunchError(String(launchErr?.message || launchErr || 'Failed to launch game.'));
+      }
     } catch (err) {
       setBypassError(String(err?.message || err || 'Failed to apply game bypass.'));
     } finally {
@@ -379,6 +383,7 @@ export function useGameRuntime({
                 appId,
                 title: `Game ${appId}`,
               };
+              setBypassError('');
               setPendingBypassGame({
                 appId,
                 game,
@@ -412,6 +417,7 @@ export function useGameRuntime({
                 appId,
                 title: `Game ${appId}`,
               };
+              setBypassError('');
               setPendingBypassGame({
                 appId,
                 game,

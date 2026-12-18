@@ -526,11 +526,11 @@ export default function AppShell({
           <SetSteamFolderModal
             defaultPath={customSteamFolder || steamSnapshot?.steamRoot || 'C:\\Program Files (x86)\\Steam'}
             onClose={() => setPendingSteamFolderInstall(null)}
-            onSave={async (folderPath) => {
+            onSave={(folderPath) => {
               setCustomSteamFolder(folderPath);
               const gameToInstall = pendingSteamFolderInstall;
-              await executeInstall(gameToInstall, folderPath);
               setPendingSteamFolderInstall(null);
+              void executeInstall(gameToInstall, folderPath);
             }}
           />
         )}

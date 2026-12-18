@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense } from 'react';
+import { Component, lazy, Suspense, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import MainApp from './app/MainApp';
 import { toGame } from './data/gameCatalog';
+import { initStorageSync, isStorageHydrated } from './lib/storage';
 import { loadBackendApiUrl, loadCachedSteamAppDetails } from './lib/preferences';
 import { getDirectGame } from './lib/directGames';
 
@@ -81,9 +82,27 @@ const ManageGameWindowRoute = () => {
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
+  const isManage = params.get('window') === 'manage';
+  const [storageReady, setStorageReady] = useState(() => isManage || isStorageHydrated());
+
+  useEffect(() => {
+    if (storageReady) return undefined;
+    let active = true;
+    initStorageSync().finally(() => {
+      if (active) setStorageReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [storageReady]);
+
+  if (!storageReady) {
+    return <main className="h-screen w-screen bg-[#161616]" />;
+  }
+
   return (
     <ErrorBoundary>
-      {params.get('window') === 'manage' ? <ManageGameWindowRoute /> : <MainApp />}
+      {isManage ? <ManageGameWindowRoute /> : <MainApp />}
     </ErrorBoundary>
   );
 }
