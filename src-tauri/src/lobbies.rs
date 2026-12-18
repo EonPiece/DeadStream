@@ -298,6 +298,7 @@ pub struct LobbyInner {
     pub in_flight_lobby_ids: HashSet<String>,
     pub in_flight_host_names: HashSet<(u32, String)>,
     pub in_flight_guest_lobby: Option<String>,
+    pub relaunching: bool,
 }
 
 fn write_json_atomic(path: &Path, json: &str) {
@@ -401,6 +402,7 @@ impl LobbyService {
             in_flight_lobby_ids: HashSet::new(),
             in_flight_host_names: HashSet::new(),
             in_flight_guest_lobby: None,
+            relaunching: false,
         };
         if config_missing_or_corrupt {
             inner.save_config();
@@ -1939,6 +1941,9 @@ pub async fn lobbies_host_room(
         restored_acl,
     ) = {
         let mut guard = service.inner.lock().await;
+        if guard.relaunching {
+            return Err("DeadStream is restarting as Administrator.".into());
+        }
         if let Some(ref id) = provided_id {
             if guard.in_flight_lobby_ids.contains(id)
                 || guard
@@ -2254,6 +2259,16 @@ pub async fn lobbies_host_room(
     let mut guard = service.inner.lock().await;
     reservation.release_locked(&mut guard);
 
+    if guard.relaunching {
+        drop(guard);
+        let _ = hb_stop_tx.send(());
+        let _ = hb_task.await;
+        handle.shutdown().await;
+        shutdown_platform_nic(wintun_nic).await;
+        let _ = close_directory_lobby(&base_url, &resolved_lobby_id, &host_token).await;
+        return Err("DeadStream is restarting as Administrator.".into());
+    }
+
     let same_id_active = guard
         .sessions
         .iter()
@@ -2349,6 +2364,9 @@ pub async fn lobbies_join_room(
     }
     {
         let guard = service.inner.lock().await;
+        if guard.relaunching {
+            return Err("DeadStream is restarting as Administrator.".into());
+        }
         if guard.in_flight_guest_lobby.is_some() {
             return Err("Already connecting to a lobby.".into());
         }
@@ -2519,6 +2537,13 @@ pub async fn lobbies_join_room(
 
     let mut guard = service.inner.lock().await;
     reservation.release_locked(&mut guard);
+
+    if guard.relaunching {
+        drop(guard);
+        let _ = tokio::time::timeout(Duration::from_secs(3), handle.disconnect()).await;
+        shutdown_platform_nic(wintun_nic).await;
+        return Err("DeadStream is restarting as Administrator.".into());
+    }
 
     if let Err(err) = check_single_joined_lobby_limit(&guard.sessions, &ticket.lobby_id) {
         drop(guard);
@@ -3264,6 +3289,7 @@ pub async fn lobbies_relaunch_as_admin(
 ) -> Result<(), String> {
     let drained = {
         let mut guard = service.inner.lock().await;
+        guard.relaunching = true;
         let taken = guard.take_all();
         guard.cleanup_unused_goldberg_broadcasts(&taken);
         taken
@@ -3275,12 +3301,20 @@ pub async fn lobbies_relaunch_as_admin(
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+        let exe = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(err) => {
+                let mut guard = service.inner.lock().await;
+                guard.relaunching = false;
+                return Err(err.to_string());
+            }
+        };
+
         let released_guard = app
             .try_state::<crate::SingleInstanceState>()
             .and_then(|state| state.release());
         drop(released_guard);
 
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let verb: Vec<u16> = "runas\0".encode_utf16().collect();
         let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
         let res = unsafe {
@@ -3294,15 +3328,26 @@ pub async fn lobbies_relaunch_as_admin(
             )
         };
         if (res as isize) <= 32 {
+            {
+                let mut guard = service.inner.lock().await;
+                guard.relaunching = false;
+            }
             if let crate::single_instance::SingleInstanceAcquire::Primary(new_guard) =
                 crate::single_instance::acquire_single_instance()
             {
                 if let Some(state) = app.try_state::<crate::SingleInstanceState>() {
-                    state.restore(new_guard);
+                    state.restore_with_wakeup(new_guard, app.clone());
                 }
             }
             return Err("Elevation was cancelled or failed.".into());
         }
+        let late_drained = {
+            let mut guard = service.inner.lock().await;
+            let taken = guard.take_all();
+            guard.cleanup_unused_goldberg_broadcasts(&taken);
+            taken
+        };
+        LobbyInner::shutdown_many(late_drained).await;
         crate::trigger_clean_exit_from_async(&app);
         return Ok(());
     }

@@ -154,13 +154,19 @@ export default function MainApp() {
     };
     const img = new Image();
     img.decoding = 'async';
-    const fallbackTimer = window.setTimeout(openOnce, 2500);
-    const settle = () => {
-      if (settled) return;
+    const markSettled = () => {
+      if (settled) return false;
       settled = true;
       img.onload = null;
       img.onerror = null;
       window.clearTimeout(fallbackTimer);
+      return true;
+    };
+    const fallbackTimer = window.setTimeout(() => {
+      if (markSettled()) openOnce();
+    }, 2500);
+    const settle = () => {
+      if (!markSettled()) return;
       if (typeof img.decode === 'function') {
         img.decode().catch(() => {}).finally(openOnce);
       } else {
@@ -169,12 +175,7 @@ export default function MainApp() {
     };
     img.onload = settle;
     img.onerror = () => {
-      if (settled) return;
-      settled = true;
-      img.onload = null;
-      img.onerror = null;
-      window.clearTimeout(fallbackTimer);
-      openOnce();
+      if (markSettled()) openOnce();
     };
     img.src = previewUrl;
     if (img.complete && img.naturalWidth > 0) {

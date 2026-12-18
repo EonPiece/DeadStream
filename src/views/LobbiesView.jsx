@@ -264,8 +264,7 @@ export function LobbiesView({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [busyKeys, setBusyKeys] = useState(() => new Set());
-  const busyKeysRef = useRef(busyKeys);
-  busyKeysRef.current = busyKeys;
+  const busyKeysRef = useRef(new Set());
   const isBusy = useCallback((key) => busyKeys.has(key), [busyKeys]);
   const [copiedKey, setCopiedKey] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -770,11 +769,7 @@ export function LobbiesView({
   const runAction = async (key, fn, okMessage = '', onError = null) => {
     if (busyKeysRef.current.has(key)) return null;
     busyKeysRef.current.add(key);
-    setBusyKeys((curr) => {
-      const next = new Set(curr);
-      next.add(key);
-      return next;
-    });
+    setBusyKeys(new Set(busyKeysRef.current));
     setErrorMsg('');
     try {
       const res = await fn();
@@ -799,12 +794,7 @@ export function LobbiesView({
       return null;
     } finally {
       busyKeysRef.current.delete(key);
-      setBusyKeys((curr) => {
-        if (!curr.has(key)) return curr;
-        const next = new Set(curr);
-        next.delete(key);
-        return next;
-      });
+      setBusyKeys(new Set(busyKeysRef.current));
     }
   };
 
@@ -1713,9 +1703,11 @@ export function LobbiesView({
                             isBusy(`lobby-op-${room.lobbyId}`)
                               ? isHosted
                                 ? 'CLOSING'
-                                : room.role === 'host'
-                                  ? 'HOSTING'
-                                  : 'JOINING'
+                                : isJoined
+                                  ? 'LEAVING'
+                                  : room.role === 'host'
+                                    ? 'HOSTING'
+                                    : 'JOINING'
                               : isHosted
                                 ? 'MANAGE'
                                 : isJoined

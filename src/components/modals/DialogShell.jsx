@@ -4,18 +4,31 @@ import { createPortal } from 'react-dom';
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const getFocusableElements = (root) =>
+  [...root.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
+    (el) =>
+      el.getAttribute('type') !== 'hidden' &&
+      el.getClientRects().length > 0 &&
+      window.getComputedStyle(el).visibility !== 'hidden',
+  );
+
 export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, className, children }) => {
   const sectionRef = useRef(null);
   const previousFocusRef = useRef(null);
+  const wasOpenRef = useRef(false);
+
+  if (open && !wasOpenRef.current && typeof document !== 'undefined') {
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  wasOpenRef.current = Boolean(open);
 
   useEffect(() => {
     if (!open) return undefined;
-    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const raf = window.requestAnimationFrame(() => {
       const el = sectionRef.current;
       if (!el) return;
       if (!el.contains(document.activeElement)) {
-        const firstFocusable = el.querySelector(FOCUSABLE_SELECTOR);
+        const firstFocusable = getFocusableElements(el)[0];
         (firstFocusable || el).focus({ preventScroll: true });
       }
     });
@@ -40,7 +53,7 @@ export const DialogShell = ({ open, onDismiss, labelledBy, describedBy, classNam
     }
 
     if (event.key === 'Tab') {
-      const focusable = [...event.currentTarget.querySelectorAll(FOCUSABLE_SELECTOR)];
+      const focusable = getFocusableElements(event.currentTarget);
       if (focusable.length === 0) {
         event.preventDefault();
         return;

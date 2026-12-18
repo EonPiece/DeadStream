@@ -53,9 +53,16 @@ impl SingleInstanceState {
         self.0.lock().ok().and_then(|mut g| g.take())
     }
 
-    pub(crate) fn restore(&self, guard: single_instance::SingleInstanceGuard) {
+    pub(crate) fn restore_with_wakeup(
+        &self,
+        mut guard: single_instance::SingleInstanceGuard,
+        app: AppHandle,
+    ) {
         if let Ok(mut g) = self.0.lock() {
             if g.is_none() {
+                guard.start_wakeup_listener(move || {
+                    show_and_focus_main_window(&app);
+                });
                 *g = Some(guard);
             }
         }
@@ -93,8 +100,9 @@ pub(crate) fn shutdown_app_services(app_handle: &AppHandle) {
 
 pub(crate) fn trigger_clean_exit_from_async(app_handle: &AppHandle) {
     ALLOW_APP_EXIT.store(true, Ordering::SeqCst);
-    SHUTDOWN_STARTED.store(true, Ordering::SeqCst);
-    shutdown_auxiliary_services(app_handle);
+    if !SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+        shutdown_auxiliary_services(app_handle);
+    }
     app_handle.exit(0);
 }
 
